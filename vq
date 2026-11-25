@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Talk to the running VeriQoS controller (the "app" for the router).
+#
+#   sudo ./vq status                         what is VeriQoS doing right now?
+#   sudo ./vq intent 10.0.1.10 60            prioritise the call laptop for 60 minutes
+#   sudo ./vq cancel                         cancel the intent
+#   sudo ./vq bad-change                     DEMO: push a bad setting (speed limit 120 Mbit/s,
+#                                            auto-adjust off) and watch VeriQoS undo it
+#   sudo ./vq auto                           turn auto-adjust back on
+#   sudo ./vq log                            show the decision "receipts"
+set -euo pipefail
+API=http://127.0.0.1:8080
+call() { ip netns exec vq-rtr curl -s -X "$1" "$API$2" -H 'Content-Type: application/json' ${3:+-d "$3"}; echo; }
+
+case ${1:-help} in
+  status) call GET /status ;;
+  intent)
+    host=${2:?give the device address, e.g. 10.0.1.10}; mins=${3:-60}
+    hosts="\"$host\""
+    [ "$host" = "10.0.1.10" ] && hosts="\"10.0.1.10\", \"fd00:1::10\""   # same laptop, IPv4 + IPv6
+    call POST /intent "{\"hosts\": [$hosts], \"minutes\": $mins, \"who\": \"user\"}" ;;
+  cancel) call DELETE /intent ;;
+  bad-change) call POST /policy '{"autorate": false, "down_mbit": 120, "who": "demo-operator"}' ;;
+  auto) call POST /policy '{"autorate": true, "who": "user"}' ;;
+  log) f=$(ls -t results/*/*/*/decisions.jsonl results/manual/decisions.jsonl 2>/dev/null | head -1)
+       [ -n "$f" ] && grep -h receipt "$f" | python3 -c 'import sys,json;[print(json.loads(l)["receipt"]) for l in sys.stdin]' || echo "no receipts yet" ;;
+  *) sed -n '2,11p' "$0" ;;
+esac
