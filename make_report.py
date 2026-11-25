@@ -29,7 +29,15 @@ STYLE = {
     "veriqos":        dict(color="#2a78d6", lw=2.4, ls="-",  label="VeriQoS (adaptive + self-check)"),
     "veriqos_intent": dict(color="#eb6834", lw=2.4, ls="-",  label="VeriQoS + 'prioritise my call'"),
     "veriqos_intent_bad": dict(color="#e34948", lw=2.4, ls="-", label="Priority in the WRONG lane (guard test)"),
+    # Round 2 settings
+    "cake_autorate":  dict(color="#8b5cf6", lw=1.8, ls="-",  label="cake-autorate (open-source adaptive CAKE)"),
+    "veriqos_auto":   dict(color="#1baf7a", lw=2.4, ls="-",  label="VeriQoS finds the call by itself (auto-protect)"),
+    "veriqos_icmp":   dict(color="#1baf7a", lw=2.0, ls="--", label="VeriQoS, real-router mode (ICMP + nftables)"),
+    "veriqos_nowatchdog": dict(color="#e34948", lw=1.8, ls="-", label="VeriQoS crashes, NO watchdog"),
 }
+SHORT = {"fifo": "Normal router", "cake_static": "CAKE fixed 95", "cake_low": "CAKE fixed 18", "veriqos": "VeriQoS",
+         "cake_autorate": "cake-autorate", "veriqos_auto": "VeriQoS auto", "veriqos_icmp": "VeriQoS real-mode",
+         "veriqos_nowatchdog": "No watchdog"}
 BAD_MS = 15        # "noticeable" extra delay for a call
 LINE_RTT_MS = 20   # the emulated line adds 10 ms each way
 
@@ -339,10 +347,10 @@ def fig_timeline(runs_by_mode, path, title):
         st = STYLE[m]
         draw_band(a1, band(runs, lambda r: r["call"], 0.5), st)
         draw_band(a2, band(runs, lambda r: r["rate"], 1.0, statistics.mean), st, label="_")
-        if m == "veriqos" and runs[0].get("shaper"):
+        if m in ("veriqos", "veriqos_icmp") and runs[0].get("shaper"):
             sp = band(runs, lambda r: r["shaper"], 0.5)
             a2.plot([p[0] for p in sp], [p[1] for p in sp], color=st["color"], lw=1.0, ls=":",
-                    label="VeriQoS speed limit (its own estimate, median)")
+                    label=f"{SHORT[m]} speed limit (its own estimate, median)")
     cap = any_run["meta"]["capacity_down_mbit"]
     xs, ys = [], []
     for (ta, ca), (tb, _) in zip(cap, cap[1:] + [(D, None)]):
@@ -369,7 +377,7 @@ def fig_timeline(runs_by_mode, path, title):
     plt.close(fig)
 
 
-def report_drop(root, runs_by_mode):
+def report_drop(root, runs_by_mode, extra_metrics=(), title=None):
     any_run = next(iter(runs_by_mode.values()))[0]
     t_drop = event_time(any_run, "wan 20") or 30
     t_back = event_time(any_run, "wan 100") or 60
@@ -387,7 +395,7 @@ def report_drop(root, runs_by_mode):
         ("Line-speed estimate error, full speed (%)", lambda r: est_err(r, 15, t_drop, any_run["meta"]["plan_mbit"][0]), "{:+.1f}"),
         ("Line-speed estimate error, during drop (%)", lambda r: est_err(r, t_drop + 3, t_back, 20), "{:+.1f}"),
         ("Controller CPU (% of 1 core)", lambda r: r.get("cpu"), "{:.1f}"),
-    ]
+    ] + list(extra_metrics)
     return table_report(root, runs_by_mode, metrics, "internet speed drop test", any_run, extra_md=[
         "'Extra delay' = call delay minus the line's normal delay (lowest 1% of call delays in that run, "
         "about the 20 ms round trip of the emulated line).\n",
@@ -396,7 +404,32 @@ def report_drop(root, runs_by_mode):
         "'Download, after speed returns' = average from 10 s after the speed returns until 2 s before the end. "
         "The line is 100 Mbit/s; a router must stay a little below it to keep the queue (and the lag) away.\n"],
         fig=lambda: fig_timeline(runs_by_mode, os.path.join(root, "timeline.png"),
-                                 "A work call during a big download, when the internet suddenly slows down"))
+                                 title or "A work call during a big download, when the internet suddenly slows down"))
+
+
+def watchdog_s(r):
+    """Seconds from the controller being killed until the watchdog put the safe limits on."""
+    t_kill = event_time(r, "kill-controller")
+    wf = os.path.join(r["dir"], "watchdog.jsonl")
+    if t_kill is None or not os.path.exists(wf):
+        return None
+    ev = [json.loads(l) for l in open(wf)]
+    fs = [e for e in ev if e["event"] == "failsafe"]
+    return fs[0]["t"] - r["meta"]["t0"] - t_kill if fs else None
+
+
+def report_crash(root, runs_by_mode):
+    hdr, rows, md = report_drop(root, runs_by_mode, extra_metrics=[
+        ("Watchdog put safe limits on (s after crash)", watchdog_s, "{:.1f}")],
+        title="The VeriQoS controller is killed at 20 s; the internet slows down at 30 s")
+    rec = []
+    for r in runs_by_mode.get("veriqos", [])[:3]:
+        wf = os.path.join(r["dir"], "watchdog.jsonl")
+        if os.path.exists(wf):
+            rec += [json.loads(l)["receipt"] for l in open(wf) if '"failsafe"' in l]
+    if rec:
+        md.append("\nWatchdog receipts (first runs):\n" + "\n".join(f"- `{x}`" for x in rec))
+    return hdr, rows, md
 
 
 def table_report(root, runs_by_mode, metrics, name, any_run, extra_md=(), fig=None):
@@ -406,9 +439,10 @@ def table_report(root, runs_by_mode, metrics, name, any_run, extra_md=(), fig=No
         row = [STYLE[mode]["label"]]
         for title, fn, fmt in metrics:
             vals = [fn(r) for r in runs]
-            if all(v is None for v in vals) and (title.startswith(("Controller CPU", "Line-speed", "Guard"))):
+            if all(v is None for v in vals) and (title.startswith(("Controller CPU", "Line-speed", "Guard", "Auto-",
+                                                                   "Watchdog", "Detector"))):
                 row.append("-"); continue
-            none_word = "never" if title.startswith("Back to 90") else "not recovered"
+            none_word = "never" if title.startswith(("Back to 90", "Auto-", "Watchdog")) else "not recovered"
             row.append(agg(vals, fmt, none_word))
             csv_rows.append([STYLE[mode]["label"], title] + csv_cells(vals))
         rows.append(row)
@@ -426,7 +460,7 @@ def table_report(root, runs_by_mode, metrics, name, any_run, extra_md=(), fig=No
 
 # ------------------------------------------------------------------ scenario: household (busy evening)
 TV_RED = "#e34948"     # marks a LATE TV chunk (always labelled, never colour alone)
-GAME_ROWS = ["fifo", "cake_low", "veriqos"]    # the graph shows 3 settings; the table shows all 4
+GAME_ROWS = ["fifo", "cake_low", "cake_autorate", "veriqos"]    # the graph leaves out CAKE fixed 95 (table has it)
 
 
 def s_idle(series):
@@ -476,7 +510,7 @@ def fig_household(runs_by_mode, path, title):
     fig, (a1, a2, a3) = plt.subplots(3, 1, figsize=(12, 8.6), sharex=True,
                                      gridspec_kw={"height_ratios": [3, 1.15, 1.9]})
     fig.patch.set_facecolor(SURFACE)
-    modes = [m for m in GAME_ROWS if m in runs_by_mode]
+    modes = [m for m in GAME_ROWS if m in runs_by_mode] or list(runs_by_mode)
     any_run = next(iter(runs_by_mode.values()))[0]
     D = any_run["meta"]["duration"]
     t_tv = event_time(any_run, "tvs")
@@ -519,8 +553,7 @@ def fig_household(runs_by_mode, path, title):
         a2.text(D - 1.3, y, f"{per_run:g} late / run", va="center", ha="right", fontsize=8.5, color=INK,
                 bbox=dict(facecolor=SURFACE, edgecolor="none", pad=1.5))
     a2.set_yticks(range(len(modes)))
-    short = {"fifo": "Normal router", "cake_static": "CAKE fixed 95", "cake_low": "CAKE fixed 18", "veriqos": "VeriQoS"}
-    a2.set_yticklabels([short[m] for m in reversed(modes)], fontsize=8.5)
+    a2.set_yticklabels([SHORT[m] for m in reversed(modes)], fontsize=8.5)
     a2.set_ylim(-0.6, len(modes) - 0.4)
     a2.set_ylabel("TV picture\nfreezes\n(late chunks)", color=INK2, fontsize=9.5)
     a2.scatter([], [], s=40, color=TV_RED, marker="s", label="TV chunk arrived late (bigger = more TVs/runs)")
@@ -663,7 +696,50 @@ def intent_metrics():
         ("PC bulk download, average (Mbit/s)", lambda r: series_mean(r.get("pc", []), 15, r["meta"]["duration"] - 3), "{:.1f}"),
         ("PC bulk download, worst second (Mbit/s)", lambda r: series_min(r.get("pc", []), 15, r["meta"]["duration"] - 3), "{:.1f}"),
         ("Laptop file sync, average (Mbit/s)", lambda r: series_mean(r.get("sync", []), 15, r["meta"]["duration"] - 3), "{:.1f}"),
+        ("Auto-protect: call protected after (s from call start)", auto_protect_s, "{:.1f}"),
+        ("Auto-protect: wrong flows protected (count)", auto_wrong, "{:.0f}"),
     ]
+
+
+def auto_commits(r):
+    return [d for d in r["decisions"] if d["event"] == "commit" and d.get("detail", "").startswith("auto-protect")]
+
+
+def video_home_ports(r):
+    """Ground truth for grading only: the video call is the flow to the test server's port 9100."""
+    ports = set()
+    ff = os.path.join(r["dir"], "flows.jsonl")
+    if os.path.exists(ff):
+        for line in open(ff):
+            for f in json.loads(line)["flows"]:
+                if f["proto"] == "udp" and f["flow"].endswith(":9100"):
+                    ports.add(f["home_port"])
+    return ports
+
+
+def auto_protect_s(r):
+    """Seconds from the start of the video call until the detector's protection of THAT flow was KEPT by the
+    self-checker (applied + 5 s check). None if it never happened or the run had no auto-protect."""
+    if not r["meta"]["mode"].endswith("_auto"):
+        return None
+    t_call = r["meta"].get("params", {}).get("video_at") or 0
+    for d in auto_commits(r):
+        if any(f"10.0.1.10 udp:{p}" in d["detail"] for p in video_home_ports(r)):
+            return d["t"] - r["meta"]["t0"] - t_call
+    return None
+
+
+def auto_wrong(r):
+    """Flows protected automatically that were NOT the call (e.g. a download). Ground truth: the call laptop's
+    UDP is the only real-time flow in this test."""
+    if not r["meta"]["mode"].endswith("_auto"):
+        return None
+    wrong = 0
+    for d in auto_commits(r):
+        for part in d["detail"][len("auto-protect "):].split(", "):
+            if " udp:" not in part or not part.startswith(("10.0.1.10 ", "fd00:1::10 ")):
+                wrong += 1
+    return wrong
 
 
 def fig_intent(runs_by_mode, path, title, top_label, top_getter, top_log=True, floor=None,
@@ -734,7 +810,9 @@ def report_intent(root, runs_by_mode):
     note = (f"Video-call packets lost (median of {n} runs)\n"
             f"   without priority:  {med_loss('veriqos'):.1f}%\n"
             f"   with 'prioritise my call':  {med_loss('veriqos_intent'):.1f}%\n"
-            "The user switched the priority on before the call started.")
+            + (f"   found by VeriQoS itself (no button):  {med_loss('veriqos_auto'):.1f}%\n"
+               if "veriqos_auto" in runs_by_mode else "")
+            + "The user switched the priority on before the call started.")
     return table_report(root, runs_by_mode, intent_metrics(), "'prioritise my call' test", any_run, extra_md=[
         "The bulk download must keep running (no starvation): see the PC columns.\n"],
         fig=lambda: fig_intent(runs_by_mode, os.path.join(root, "intent.png"),
@@ -985,7 +1063,8 @@ def main():
     hdr, rows, md = {"drop": report_drop, "rollback": report_rollback, "intent": report_intent,
                      "guard": report_guard, "greedy": report_greedy, "idle": report_idle,
                      "classify": report_classify, "greedy_up": report_greedy_up,
-                     "household": report_household}[sc](root, runs_by_mode)
+                     "household": report_household, "detect": report_intent, "detect_late": report_intent, "crash": report_crash,
+                     "drop6": report_drop, "h2h": report_household, "realmode": report_drop}[sc](root, runs_by_mode)
     if paused:   # be open about every run that was left out
         md.append("\nLeft out (the virtual machine itself paused, so nothing in that run was measured): " +
                   ", ".join(f"{STYLE[m]['label']} {r} ({g:.1f} s pause)" for m, r, g in paused) +

@@ -17,13 +17,28 @@ Four jobs, in plain words:
                       If delay got worse, or CAKE starts dropping the
                       prioritised traffic, the change is undone automatically.
 
-Only packet timing and byte counters are used. No user data is read.
-Talk to it with ./vq (it listens on 127.0.0.1:8080 inside vq-rtr).
+  5. Detector       - (optional) watches packet headers only and labels each flow
+                      interactive / video_call / bulk / unknown, with a confidence.
+                      The user can correct it. With auto_protect on, confident
+                      interactive / video-call flows are put in the priority lane
+                      - through the same self-checker, so a bad guess is undone.
+  6. Guards         - the priority lane is switched off if CAKE starts dropping it,
+                      or if it squeezes everyone else below a guaranteed minimum
+                      share (bulk floor). A separate watchdog (watchdog.py) puts the
+                      router in a safe fixed setting if this program ever stops.
+
+Only packet timing, header fields and byte counters are used. No user data is read.
+Where it runs (lab, Ubuntu laptop router, OpenWrt) is set by a config file
+(see config.py and configs/). Talk to it with ./vq (127.0.0.1:8080 on the router).
 """
 import argparse, ipaddress, json, os, resource, signal, socket, statistics
-import struct, subprocess, threading, time
+import struct, subprocess, sys, threading, time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config as CFG
+from marker import Marker
 
 # ---------------- settings (all in one place, all explainable) ----------------
 TICK_S = 0.2              # how often the controller decides
@@ -90,12 +105,19 @@ GUARD_HARD_PCT = 10.0     # ...or one 5 s check above 10% loss -> switch off at 
 VERIFY_BUSY_LOAD = 0.5    # a change can only be judged on delay if the line was at least half used
 MAX_INTENT_MIN = 120      # intent can last at most 2 hours
 SAFE_MODE_ROLLBACKS = 3   # 3 rollbacks within 60 s = stop accepting changes
-LAN_PREFIXES = [ipaddress.ip_network("10.0.1.0/24"), ipaddress.ip_network("fd00:1::/64")]
+AUTO_MIN_CONF = 0.60      # detector: act only on flows seen as call/game with confidence >= 0.6 in 2 windows in a row
+AUTO_MAX_FLOWS = 4        # at most 4 flows protected automatically at once
+AUTO_PAUSE_S = 60.0       # after a guard switched the priority off, no automatic priority for 60 s
+FLOOR_SHARE = 0.25        # bulk floor: everyone else keeps >= 25% of the speed limit while a priority is on...
+FLOOR_BAD_S = 2           # ...checked every second; 2 bad seconds in a row (while they had data waiting) = switch off
+HEARTBEAT_EVERY_S = 0.2   # the watchdog expects a heartbeat at least every 2 s
 # CAKE diffserv4 lanes: 1:1 Bulk, 1:2 Best effort, 1:3 Video, 1:4 Voice.
 # Measured in this lab: the Voice lane serves data in 300-byte turns, so a
 # bursty video call queues up there (more delay, some loss). The Video lane
 # has normal-size turns and priority up to 50% of the line.
 INTENT_LANE = os.environ.get("VQ_LANE", "1:3")
+ICMP_EVERY_S = 0.05       # ICMP mode: 20 timestamp requests per second in total, spread over the reflectors
+ICMP_BASE_WINDOW_S = 60.0 # per reflector, "normal" = lowest one-way delay seen in the last 60 s
 INTENT_TIN = int(INTENT_LANE.split(":")[1]) - 1     # index in CAKE's statistics
 
 HDR = struct.Struct("!Qdd")
@@ -155,8 +177,16 @@ class Direction:
         self.slow_check = None               # {"t", "before", "tid"}: a "line slower" cut waiting for its check
 
     def tx_bytes(self):
-        with open(f"/sys/class/net/{self.dev}/statistics/tx_bytes") as f:
-            return int(f.read())
+        try:
+            with open(f"/sys/class/net/{self.dev}/statistics/tx_bytes") as f:
+                return int(f.read())
+        except OSError:                      # /sys not mounted for this network namespace: same counter via /proc
+            with open("/proc/net/dev") as f:
+                for line in f:
+                    name, _, rest = line.partition(":")
+                    if name.strip() == self.dev:
+                        return int(rest.split()[8])
+            raise
 
     def set_rate(self, kbit, bound_max=None):
         hi = bound_max if bound_max is not None else self.max_kbit
@@ -173,12 +203,21 @@ class Controller:
     def __init__(self, a):
         self.a = a
         self.lock = threading.RLock()
+        self.cfg = a.cfg
+        self.lan = CFG.lan_networks(a.cfg)
         self.dirs = {
-            "down": Direction("down", "lan0", a.plan_down * 1000 * START_FRACTION,
+            "down": Direction("down", a.cfg["down_dev"], a.plan_down * 1000 * START_FRACTION,
                               a.plan_down * 1000 * CEILING_FRACTION, a.min_down * 1000),
-            "up": Direction("up", "wan0", a.plan_up * 1000 * START_FRACTION,
+            "up": Direction("up", a.cfg["up_dev"], a.plan_up * 1000 * START_FRACTION,
                             a.plan_up * 1000 * CEILING_FRACTION, a.min_up * 1000),
         }
+        self.marker = Marker(a.cfg["marker"], a.cfg["down_dev"], a.cfg["up_dev"], INTENT_LANE)
+        self.auto = []                       # flows protected automatically (rules)
+        self.auto_pause_until = 0.0
+        self.floor = None                    # bulk-floor guard state
+        self.watch = None                    # live detector (FlowWatch) if enabled
+        self.state_dir = a.state_dir
+        os.makedirs(self.state_dir, exist_ok=True)
         self.policy = {"autorate": True}
         self.intent = None                   # {"hosts": [...], "expires": t}
         self.guard = None                    # (time, lane counters) for the running intent check
@@ -209,6 +248,8 @@ class Controller:
 
     # ---------------- job 1: speed checker ----------------
     def start_probes(self):
+        if self.cfg["probe"]["mode"] == "icmp":
+            return self.start_icmp_probes()
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.bind((self.a.probe_src, 0))
         s.settimeout(0.2)
@@ -251,6 +292,112 @@ class Controller:
                 _, t_send, t_srv = HDR.unpack_from(data)
                 with self.lock:
                     self.samples.append((t_srv - t_send, t - t_srv))
+                    self.last_reply = t
+
+        for f in (sender, receiver):
+            threading.Thread(target=f, daemon=True).start()
+
+    def start_icmp_probes(self):
+        """Real-home speed checker: ICMP timestamp requests (type 13) to public reflectors.
+        The reply carries the time the reflector received and sent it, so delay can be split
+        into upload and download like in the lab. Reflector clocks are not in sync with ours,
+        but that offset is constant: each reflector's lowest delay of the last 60 s is taken
+        as its "normal" and only the rise above it is used. A reflector that ignores
+        timestamp requests is pinged normally instead (round trip, split half and half).
+        No speed bursts are possible here (public servers), so the controller climbs back by
+        probing only; the delay checks work exactly as in the lab."""
+        refl = list(self.cfg["probe"]["reflectors"])
+        s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+        s.settimeout(0.2)
+        enable_kernel_ts(s)
+        ident = os.getpid() & 0xFFFF
+        sent = {}                             # seq -> (reflector, t_send, kind)
+        base = {r: deque() for r in refl}     # reflector -> monotonic deque of (t, up, down) minima
+        ts_ok = {r: None for r in refl}       # None = unknown, True = answers timestamps, False = echo only
+        self.icmp_reflectors = ts_ok
+
+        def csum(b):
+            if len(b) % 2:
+                b += b"\0"
+            v = sum(struct.unpack(f"!{len(b) // 2}H", b))
+            v = (v >> 16) + (v & 0xFFFF)
+            v += v >> 16
+            return (~v) & 0xFFFF
+
+        def ms_of_day(t):
+            return int((t % 86400) * 1000)
+
+        def sender():
+            seq, nxt, i = 0, time.time(), 0
+            t_start = time.time()
+            while self.running:
+                now = time.time()
+                if now < nxt:
+                    time.sleep(nxt - now)
+                r = refl[i % len(refl)]
+                i += 1
+                seq = (seq + 1) & 0xFFFF
+                if ts_ok[r] is None and time.time() - t_start > 3.0:
+                    ts_ok[r] = False          # no timestamp reply within 3 s: use normal ping
+                t = time.time()
+                if ts_ok[r] is False:
+                    hdr = struct.pack("!BBHHHd", 8, 0, 0, ident, seq, t)
+                    pkt = struct.pack("!BBHHHd", 8, 0, csum(hdr), ident, seq, t)
+                    kind = "echo"
+                else:
+                    hdr = struct.pack("!BBHHHIII", 13, 0, 0, ident, seq, ms_of_day(t), 0, 0)
+                    pkt = struct.pack("!BBHHHIII", 13, 0, csum(hdr), ident, seq, ms_of_day(t), 0, 0)
+                    kind = "ts"
+                sent[seq] = (r, t, kind)
+                if len(sent) > 2000:
+                    for k in list(sent)[:1000]:
+                        sent.pop(k, None)
+                try:
+                    s.sendto(pkt, (r, 0))
+                except OSError:
+                    pass
+                nxt += ICMP_EVERY_S
+
+        def push_min(r, t, up, down):
+            dq = base[r]
+            while dq and dq[-1][1] + dq[-1][2] >= up + down:
+                dq.pop()
+            dq.append((t, up, down))
+            while dq and dq[0][0] < t - ICMP_BASE_WINDOW_S:
+                dq.popleft()
+            return dq[0][1], dq[0][2]
+
+        def receiver():
+            while self.running:
+                try:
+                    data, addr, t = recv_ts(s, 2048)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    continue
+                ihl = (data[0] & 0x0F) * 4
+                icmp = data[ihl:]
+                if len(icmp) < 8:
+                    continue
+                typ, _, _, rid, rseq = struct.unpack_from("!BBHHH", icmp)
+                if rid != ident or rseq not in sent or typ not in (0, 14):
+                    continue
+                r, t_send, kind = sent.pop(rseq)
+                if typ == 14 and len(icmp) >= 20:
+                    orig, recv, xmit = struct.unpack_from("!III", icmp, 8)
+                    if (recv | xmit) & 0x80000000:
+                        continue              # reflector says its clock is not standard: skip
+                    ts_ok[r] = True
+                    up = ((recv - orig + 43200000) % 86400000 - 43200000) / 1000
+                    down = ((ms_of_day(t) - xmit + 43200000) % 86400000 - 43200000) / 1000
+                elif typ == 0:
+                    up = down = (t - t_send) / 2
+                else:
+                    continue
+                b_up, b_down = push_min(r, t, up, down)
+                with self.lock:
+                    # (upload delay, download delay) above this reflector's normal, same shape as the lab probe
+                    self.samples.append((up - b_up, down - b_down))
                     self.last_reply = t
 
         for f in (sender, receiver):
@@ -526,46 +673,137 @@ class Controller:
         """Real-time (UDP) traffic of the given devices -> CAKE's Video lane.
         Only addresses and the protocol number are read (header fields), never payload.
         Downloads and file sync (TCP) from the same device stay in the normal lane."""
-        ok_all = True
-        for h in hosts:
-            ip = ipaddress.ip_address(h)
-            proto, prio, field = ("ip", "10", "ip") if ip.version == 4 else ("ipv6", "11", "ip6")
-            plen = 32 if ip.version == 4 else 128
-            for dev, where in (("lan0", "dst"), ("wan0", "src")):
-                if add:
-                    ok, err = tc("filter", "add", "dev", dev, "parent", "1:", "protocol", proto,
-                                 "prio", prio, "u32", "match", field, where, f"{h}/{plen}",
-                                 "match", field, "protocol", "17", "0xff",
-                                 "action", "skbedit", "priority", INTENT_LANE)
-                else:
-                    ok, err = tc("filter", "del", "dev", dev, "parent", "1:", "prio", prio)
-                ok_all = ok_all and ok
-        return ok_all
+        rules = [{"host": h, "proto": 17, "port": None} for h in hosts] if add else []
+        ok, _ = self.marker.set_group("intent", rules)
+        return ok
+
+    def cake_tins(self, dev):
+        r = subprocess.run(["tc", "-s", "-j", "qdisc", "show", "dev", dev], capture_output=True, text=True)
+        try:
+            for q in json.loads(r.stdout):
+                if q.get("kind") == "cake":
+                    return q["tins"]
+        except ValueError:
+            pass
+        return None
 
     def lane_counters(self):
         """CAKE's own counters for the intent lane, both directions: (sent packets, drops)."""
         sent = drops = 0
         found = False
-        for dev in ("lan0", "wan0"):
-            r = subprocess.run(["tc", "-s", "-j", "qdisc", "show", "dev", dev], capture_output=True, text=True)
+        for d in self.dirs.values():
             try:
-                for q in json.loads(r.stdout):
-                    if q.get("kind") == "cake":
-                        tin = q["tins"][INTENT_TIN]
-                        sent += tin["sent_packets"]; drops += tin["drops"]; found = True
-            except (ValueError, KeyError, IndexError):
+                tin = (self.cake_tins(d.dev) or [])[INTENT_TIN]
+                sent += tin["sent_packets"]; drops += tin["drops"]; found = True
+            except (KeyError, IndexError):
                 pass
         return (sent, drops) if found else None
 
+    def priority_on(self):
+        return bool(self.intent or self.auto)
+
+    def drop_priority(self, now, why, receipt):
+        """Guards call this: every priority (user intent and automatic) off, back to fair sharing."""
+        self.marker.set_group("intent", [])
+        self.marker.set_group("auto", [])
+        self.intent, self.auto = None, []
+        self.auto_pause_until = now + AUTO_PAUSE_S
+        self.decide("rollback", why, receipt)
+
+    # ---------------- job 5: detector + automatic protection ----------------
+    def rule_txt(self, r):
+        proto = {17: "udp", 6: "tcp"}.get(r.get("proto"), "any")
+        return f"{r['host']} {proto}:{r['port']}" if r.get("port") else f"{r['host']} {proto}"
+
+    def auto_protect(self, now):
+        if not self.watch or not self.cfg["detect"].get("auto_protect") or self.pending or now < self.auto_pause_until:
+            return
+        if now < self.safe_until:
+            return
+        want = self.watch.protect_candidates(AUTO_MIN_CONF, AUTO_MAX_FLOWS)
+        if self.intent:                       # the user's own request already covers these devices
+            want = [r for r in want if r["host"] not in self.intent["hosts"]]
+        key = lambda r: (r["host"], r["proto"], r["port"])
+        have = {key(r) for r in self.auto}
+        live = {(r["host"], r["proto"], r["port"]) for r in want}
+        # flows that ended (detector no longer sees them): remove quietly, removing priority is always safe
+        gone = [r for r in self.auto if key(r) not in live and not self.watch_has(r)]
+        if gone:
+            self.auto = [r for r in self.auto if r not in gone]
+            self.marker.set_group("auto", self.auto)
+            self.decide("auto_release", ", ".join(self.rule_txt(r) for r in gone) + " ended")
+        new = [r for r in want if key(r) not in have]
+        if not new:
+            return
+        rules = self.auto + [{"host": r["host"], "proto": r["proto"], "port": r["port"]} for r in new]
+        why = ", ".join(f"{self.rule_txt(r)} looks like {r['label']}"
+                        + (" (user said so)" if r["corrected"] else f" (confidence {r['conf']:.2f})") for r in new)
+        def apply():
+            ok, err = self.marker.set_group("auto", rules)
+            if ok:
+                self.auto = rules
+            return ok, err
+        self.propose("detector", f"auto-protect {why}", apply)
+
+    def watch_has(self, r):
+        with self.watch.lock:
+            return any(k[1] == r["host"] and k[2] == r["port"] and (17 if k[0] == "udp" else 6) == r["proto"]
+                       for k in self.watch.flows)
+
+    # ---------------- job 6: bulk floor ----------------
+    def floor_guard(self, now):
+        """While any priority is on, everyone else must keep >= FLOOR_SHARE of the speed limit
+        whenever they have data waiting. Measured from CAKE's own per-lane counters, once a second."""
+        if not self.priority_on():
+            self.floor = None
+            return
+        if self.floor and now < self.floor["t"] + 1.0:
+            return
+        cur = {}
+        for name, d in self.dirs.items():
+            tins = self.cake_tins(d.dev)
+            if not tins:
+                return
+            other = [t for i, t in enumerate(tins) if i != INTENT_TIN]
+            cur[name] = (sum(t["sent_bytes"] for t in other), sum(t.get("backlog_bytes", 0) for t in other),
+                         tins[INTENT_TIN]["sent_bytes"])
+        if not self.floor:
+            self.floor = {"t": now, "cur": cur, "bad": {k: 0 for k in cur}}
+            return
+        dt = now - self.floor["t"]
+        worst = None
+        for name, (b_other, backlog, b_prio) in cur.items():
+            d = self.dirs[name]
+            o_kbit = (b_other - self.floor["cur"][name][0]) * 8 / 1000 / dt
+            p_kbit = (b_prio - self.floor["cur"][name][2]) * 8 / 1000 / dt
+            squeezed = backlog > 0 and p_kbit > 0.25 * d.rate_kbit and o_kbit < FLOOR_SHARE * d.rate_kbit
+            self.floor["bad"][name] = self.floor["bad"][name] + 1 if squeezed else 0
+            if self.floor["bad"][name] >= FLOOR_BAD_S:
+                worst = (name, o_kbit, p_kbit, d.rate_kbit)
+        self.floor["t"], self.floor["cur"] = now, cur
+        if worst:
+            name, o, p, rate = worst
+            who = ", ".join(([f"prioritise {', '.join(self.intent['hosts'])}"] if self.intent else [])
+                            + [f"auto {self.rule_txt(r)}" for r in self.auto])
+            clock = time.strftime("%H:%M:%S", time.localtime(now))
+            self.drop_priority(now, f"bulk floor: {who}",
+                               f"{clock} bulk-floor guard ({name}): '{who}' left everyone else {o/1000:.1f} Mbit/s "
+                               f"(< {FLOOR_SHARE*100:.0f}% of {rate/1000:.1f}) for {FLOOR_BAD_S} s while priority used "
+                               f"{p/1000:.1f} -> SWITCHED OFF (back to fair sharing)")
+
     # ---------------- job 4: self-checker ----------------
     def snapshot(self):
-        return {"policy": dict(self.policy), "intent": self.intent,
+        return {"policy": dict(self.policy), "intent": self.intent, "auto": list(self.auto),
                 "rates": {k: d.rate_kbit for k, d in self.dirs.items()}}
 
     def restore(self, snap):
         if self.intent and not snap["intent"]:
             self.intent_filters(self.intent["hosts"], add=False)
-        self.policy, self.intent = snap["policy"], snap["intent"]
+        if self.auto != snap["auto"]:
+            self.marker.set_group("auto", snap["auto"])
+            if len(snap["auto"]) < len(self.auto):
+                self.auto_pause_until = time.time() + AUTO_PAUSE_S   # do not retry the same guess at once
+        self.policy, self.intent, self.auto = snap["policy"], snap["intent"], list(snap["auto"])
         for k, d in self.dirs.items():
             hi = max(d.max_kbit, snap["rates"][k])
             d.set_rate(snap["rates"][k], bound_max=hi)
@@ -643,7 +881,7 @@ class Controller:
         """While an intent is on, check it every 5 s: if CAKE drops more than 10% of the
         prioritised traffic in one check, or more than 2% in two checks in a row, the intent
         is switched off and a receipt is written. (One short burst of loss is tolerated.)"""
-        if not self.intent or self.pending:
+        if not self.priority_on() or self.pending:
             self.guard = None
             return
         if self.guard is None:
@@ -662,13 +900,12 @@ class Controller:
         loss = 100 * drops / (sent + drops)
         self.guard_strikes = self.guard_strikes + 1 if loss > GUARD_SOFT_PCT else 0
         if loss > GUARD_HARD_PCT or self.guard_strikes >= 2:
-            hosts = ", ".join(self.intent["hosts"])
-            self.intent_filters(self.intent["hosts"], add=False)
-            self.intent = None
+            hosts = ", ".join(([f"prioritise {', '.join(self.intent['hosts'])}"] if self.intent else [])
+                              + [f"auto {self.rule_txt(r)}" for r in self.auto])
             clock = time.strftime("%H:%M:%S", time.localtime(now))
-            self.decide("rollback", f"intent guard: {hosts}",
-                        f"{clock} intent guard: 'prioritise {hosts}' -> priority-lane loss {loss:.1f}% "
-                        f"-> SWITCHED OFF (back to normal fair sharing)")
+            self.drop_priority(now, f"intent guard: {hosts}",
+                               f"{clock} intent guard: '{hosts}' -> priority-lane loss {loss:.1f}% "
+                               f"-> SWITCHED OFF (back to normal fair sharing)")
 
     # ---------------- API handlers ----------------
     def api_policy(self, body):
@@ -700,7 +937,7 @@ class Controller:
             return 400, {"error": "give at least one device address"}
         if not 0 < minutes <= MAX_INTENT_MIN:
             return 400, {"error": f"minutes must be between 1 and {MAX_INTENT_MIN}"}
-        if any(not any(ipaddress.ip_address(h) in n for n in LAN_PREFIXES) for h in hosts):
+        if any(not any(ipaddress.ip_address(h) in n for n in self.lan) for h in hosts):
             return 400, {"error": "only devices inside the home network can be prioritised"}
         if self.intent:
             return 409, {"error": "one intent at a time; cancel the current one first"}
@@ -730,13 +967,59 @@ class Controller:
             "intent": None if not self.intent else {
                 "hosts": self.intent["hosts"],
                 "minutes_left": round((self.intent["expires"] - now) / 60, 1)},
+            "auto_protected": [self.rule_txt(r) for r in self.auto],
             "checking_change": self.pending["desc"] if self.pending else None,
             "safe_mode": now < self.safe_until,
+            "detector": (None if not self.watch else
+                         {"devices": self.watch.devices(), "error": self.watch.error,
+                          "auto_protect": bool(self.cfg["detect"].get("auto_protect"))}),
             "recent_decisions": list(self.decisions)[-8:]}
+
+    def api_flows(self):
+        if not self.watch:
+            return 404, {"error": "detector is off (config: detect.enabled)"}
+        return 200, {"flows": self.watch.snapshot(), "corrections": self.watch.overrides,
+                     "note": "header fields only (sizes, timing, direction, protocol); no payload is read"}
+
+    def api_correct(self, body):
+        if not self.watch:
+            return 404, {"error": "detector is off (config: detect.enabled)"}
+        target, label = str(body.get("target", "")), str(body.get("label", ""))
+        ok, err = self.watch.correct(target, label)
+        if not ok:
+            return 400, {"error": err}
+        self.decide("user_correction", f"{target} -> {label}",
+                    f"{time.strftime('%H:%M:%S')} user correction: {target} is '{label}' (wins over the detector)")
+        return 200, {"status": "saved", "corrections": self.watch.overrides}
+
+    def heartbeat(self, now):
+        """The watchdog (watchdog.py) reads this. If it stops changing, the router goes to a safe fixed setting."""
+        if now - getattr(self, "_hb_t", 0) < HEARTBEAT_EVERY_S:
+            return
+        self._hb_t = now
+        tmp = os.path.join(self.state_dir, "heartbeat.tmp")
+        with open(tmp, "w") as f:
+            json.dump({"t": now, "pid": os.getpid(),
+                       "rates_kbit": {k: d.rate_kbit for k, d in self.dirs.items()},
+                       "devs": {k: d.dev for k, d in self.dirs.items()}}, f)
+        os.replace(tmp, os.path.join(self.state_dir, "heartbeat.json"))
+
+    def log_flows(self):
+        if self.watch and self.watch.windows_done != getattr(self, "_flows_logged", 0):
+            self._flows_logged = self.watch.windows_done
+            self.flow_log.write(json.dumps({"t": round(time.time(), 3), "flows": self.watch.snapshot()}) + "\n")
+            self.flow_log.flush()
 
     # ---------------- main loop ----------------
     def loop(self):
         self.start_probes()
+        if self.cfg["detect"].get("enabled"):
+            from flowwatch import FlowWatch
+            side = self.cfg["detect"].get("side", "wan")
+            dev = self.cfg["up_dev"] if side == "wan" else self.cfg["lan_dev"]
+            self.watch = FlowWatch(dev, self.lan, self.state_dir, side=side)
+            self.watch.start()
+            self.flow_log = open(os.path.join(self.a.logdir, "flows.jsonl"), "w")
         self.decide("start", f"plan {self.a.plan_down}/{self.a.plan_up} Mbit/s; "
                              f"start limits {self.dirs['down'].rate_kbit/1000:.1f}/{self.dirs['up'].rate_kbit/1000:.1f}")
         nxt, warned = time.time(), False
@@ -759,6 +1042,10 @@ class Controller:
                     self.health.popleft()
                 self.verify(now)
                 self.intent_guard(now)
+                self.floor_guard(now)
+                self.auto_protect(now)
+                self.log_flows()
+                self.heartbeat(now)
                 if self.intent and now > self.intent["expires"]:
                     self.intent_filters(self.intent["hosts"], add=False)
                     self.decide("intent_expired", ", ".join(self.intent["hosts"]))
@@ -768,14 +1055,20 @@ class Controller:
     def shutdown(self):
         """Known safe state: CAKE stays on at the last speed limit; intents removed."""
         with self.lock:
-            if self.intent:
-                self.intent_filters(self.intent["hosts"], add=False)
-            self.decide("stop", "controller stopped; CAKE left on at last limits (safe state)")
+            self.marker.clear_all()
+            if self.watch:
+                self.watch.running = False
+            self.decide("stop", "controller stopped; priorities removed, CAKE left on at last limits (safe state)")
+            try:
+                os.remove(os.path.join(self.state_dir, "heartbeat.json"))   # clean stop: watchdog stands down
+            except OSError:
+                pass
         ru = resource.getrusage(resource.RUSAGE_SELF)
         wall = time.time() - self.t_start
         with open(os.path.join(self.a.logdir, "controller_cpu.json"), "w") as f:
             json.dump({"cpu_seconds": ru.ru_utime + ru.ru_stime, "wall_seconds": wall,
-                       "cpu_percent_of_one_core": 100 * (ru.ru_utime + ru.ru_stime) / max(wall, 1e-9)}, f)
+                       "cpu_percent_of_one_core": 100 * (ru.ru_utime + ru.ru_stime) / max(wall, 1e-9),
+                       "detector_cpu_seconds": round(self.watch.cpu_s, 3) if self.watch else None}, f)
         self.tick_log.close(); self.dec_log.close()
 
 
@@ -803,7 +1096,12 @@ def make_handler(ctl):
 
         def do_GET(self):
             with ctl.lock:
-                self.reply(*ctl.api_status() if self.path == "/status" else (404, {"error": "not found"}))
+                if self.path == "/status":
+                    self.reply(*ctl.api_status())
+                elif self.path == "/flows":
+                    self.reply(*ctl.api_flows())
+                else:
+                    self.reply(404, {"error": "not found"})
 
         def do_POST(self):
             b = self.body()
@@ -814,6 +1112,8 @@ def make_handler(ctl):
                     self.reply(*ctl.api_policy(b))
                 elif self.path == "/intent":
                     self.reply(*ctl.api_intent(b))
+                elif self.path == "/correct":
+                    self.reply(*ctl.api_correct(b))
                 else:
                     self.reply(404, {"error": "not found"})
 
@@ -824,16 +1124,34 @@ def make_handler(ctl):
 
 
 def main():
-    p = argparse.ArgumentParser(description="VeriQoS controller (run inside vq-rtr)")
-    p.add_argument("--plan-down", type=float, default=float(os.environ.get("PLAN_DOWN_MBIT", 100)))
-    p.add_argument("--plan-up", type=float, default=float(os.environ.get("PLAN_UP_MBIT", 20)))
-    p.add_argument("--min-down", type=float, default=5)
-    p.add_argument("--min-up", type=float, default=2)
-    p.add_argument("--reflector", default="198.51.100.10")
-    p.add_argument("--probe-src", default="198.51.100.1")
+    p = argparse.ArgumentParser(description="VeriQoS controller (lab: run inside vq-rtr; real router: see router/)")
+    p.add_argument("--config", help="site config JSON (default: lab settings, see configs/)")
+    p.add_argument("--plan-down", type=float, help="override plan_down_mbit")
+    p.add_argument("--plan-up", type=float, help="override plan_up_mbit")
     p.add_argument("--logdir", default="results/controller")
-    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--state-dir", help="heartbeat + corrections (default: config state_dir)")
+    p.add_argument("--auto-protect", action="store_true", help="act on the detector (same as detect.auto_protect)")
+    p.add_argument("--no-detect", action="store_true", help="turn the live detector off")
     a = p.parse_args()
+    cfg = CFG.load(a.config)
+    if a.plan_down:
+        cfg["plan_down_mbit"] = a.plan_down
+    if a.plan_up:
+        cfg["plan_up_mbit"] = a.plan_up
+    if a.auto_protect:
+        cfg["detect"]["auto_protect"] = True
+    if a.no_detect:
+        cfg["detect"]["enabled"] = False
+    CFG.validate(cfg)
+    a.cfg = cfg
+    a.plan_down, a.plan_up = float(cfg["plan_down_mbit"]), float(cfg["plan_up_mbit"])
+    a.min_down, a.min_up = float(cfg["min_down_mbit"]), float(cfg["min_up_mbit"])
+    a.reflector = cfg["probe"].get("reflector")
+    a.probe_src = cfg["probe"].get("src")
+    a.port = int(cfg["api_port"])
+    a.state_dir = a.state_dir or cfg["state_dir"]
+    os.makedirs(a.logdir, exist_ok=True)
+    json.dump(cfg, open(os.path.join(a.logdir, "config_used.json"), "w"), indent=2)
     ctl = Controller(a)
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(ctl))
     threading.Thread(target=srv.serve_forever, daemon=True).start()

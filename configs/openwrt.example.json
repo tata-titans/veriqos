@@ -1,0 +1,14 @@
+{
+  "_about": "OpenWrt router (e.g. TP-Link Archer C6 v3). LAN bridge br-lan carries Wi-Fi + LAN ports; WAN port is 'wan' on DSA builds. Turn OFF SQM's own instance and software/hardware flow offloading first (see PORTING.md).",
+  "name": "openwrt",
+  "plan_down_mbit": 100, "plan_up_mbit": 50,
+  "min_down_mbit": 5, "min_up_mbit": 2,
+  "down_dev": "br-lan", "up_dev": "wan", "lan_dev": "br-lan",
+  "lan_prefixes": ["192.168.1.0/24", "fd00::/8"],
+  "probe": {"mode": "icmp", "reflectors": ["1.1.1.1", "1.0.0.1", "9.9.9.9", "8.8.8.8"]},
+  "marker": "nft",
+  "cake_down_opts": "diffserv4 dual-dsthost",
+  "cake_up_opts": "diffserv4 dual-srchost nat",
+  "detect": {"enabled": true, "auto_protect": false},
+  "state_dir": "/var/run/veriqos"
+}

@@ -12,10 +12,10 @@ fi
 echo "== 1/3  Installing tools (this can take a few minutes) =="
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q iproute2 iputils-ping iperf3 ethtool python3 python3-matplotlib curl
+apt-get install -y -q iproute2 iputils-ping iperf3 ethtool python3 python3-matplotlib curl nftables fping procps conntrack
 
 echo "== 2/3  Loading kernel features (CAKE, netem) =="
-MODULES="sch_cake sch_netem cls_u32 act_skbedit veth bridge"
+MODULES="sch_cake sch_netem cls_u32 act_skbedit veth bridge nf_tables"
 load_all() {
   local ok=1
   for m in $MODULES; do
@@ -47,10 +47,18 @@ ip -n vq-selftest link set vt0 up
 check "network namespaces + virtual cables" ip -n vq-selftest link show vt0
 check "CAKE (smart queue manager)" ip netns exec vq-selftest tc qdisc add dev vt0 root handle 1: cake bandwidth 10mbit diffserv4
 check "tc filter -> CAKE priority lane" ip netns exec vq-selftest tc filter add dev vt0 parent 1: protocol ip prio 10 u32 match ip dst 10.9.9.9/32 action skbedit priority 1:4
+check "nftables priority marking" ip netns exec vq-selftest nft add table inet vqtest
 check "netem (fake internet line)" ip netns exec vq-selftest tc qdisc replace dev vt1 root netem rate 10mbit delay 10ms limit 1000
 check "iperf3 (download generator)" iperf3 -v
 check "python3 + matplotlib (graphs)" python3 -c "import matplotlib"
 ip netns del vq-selftest 2>/dev/null
+
+echo "== optional: cake-autorate (only for the head-to-head test 'h2h') =="
+if [ -f "$(dirname "$0")/third_party/cake-autorate/cake-autorate.sh" ]; then
+  echo "  OK    cake-autorate already downloaded"
+else
+  sudo -u "${SUDO_USER:-root}" "$(dirname "$0")/tools/get_cake_autorate.sh" || echo "  SKIP  could not download cake-autorate (h2h test only)"
+fi
 
 echo
 if [ "$PASS" -eq 1 ]; then

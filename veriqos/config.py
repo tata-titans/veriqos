@@ -1,0 +1,104 @@
+"""VeriQoS site configuration: one small JSON file says WHERE VeriQoS runs.
+
+The same controller code runs in three places; only this file changes:
+  configs/lab.json             the network-namespace lab (default, used by all experiments)
+  configs/laptop-router.json   an Ubuntu laptop acting as the home router (Ethernet WAN, Wi-Fi LAN)
+  configs/openwrt.json         a real OpenWrt router (e.g. TP-Link Archer C6 v3)
+
+Keys (all optional; missing keys take the lab values below):
+  plan_down_mbit / plan_up_mbit  the speed on the bill
+  min_down_mbit / min_up_mbit    VeriQoS never shapes below this
+  down_dev    interface whose EGRESS carries the download to the home (LAN side: lan0, br-lan, wlan0)
+  up_dev      interface whose EGRESS carries the upload to the internet (WAN side: wan0, eth0, wan)
+  lan_dev     interface the traffic detector listens on (normally = down_dev)
+  lan_prefixes  home address ranges, IPv4 and IPv6 (only these devices can be prioritised)
+  probe       {"mode": "veriqos", "reflector": ip, "src": ip}   own echo server (lab): one-way delays + speed bursts
+              {"mode": "icmp", "reflectors": [ip, ...]}         public servers (real homes): ICMP timestamps
+  marker      "tc"  = tc u32 filters on down_dev/up_dev (lab; works without NAT)
+              "nft" = nftables rules in the forward path (real routers: sees home addresses before NAT)
+  cake_down_opts / cake_up_opts  extra CAKE words, e.g. "nat" on a router that does NAT
+  failsafe_down_mbit / failsafe_up_mbit  fixed safe limits the watchdog applies if the controller dies
+  detect      {"enabled": true, "auto_protect": false, "side": "wan"}  live traffic detection; auto_protect =
+              act on it; side = where it listens: "wan" (up_dev, before our own shaper: recommended, measured
+              better) or "lan" (lan_dev)
+  state_dir   where heartbeat, user corrections and logs live
+"""
+import ipaddress, json, os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+DEFAULTS = {
+    "name": "lab",
+    "plan_down_mbit": 100, "plan_up_mbit": 20,
+    "min_down_mbit": 5, "min_up_mbit": 2,
+    "down_dev": "lan0", "up_dev": "wan0", "lan_dev": None,
+    "lan_prefixes": ["10.0.1.0/24", "fd00:1::/64"],
+    "probe": {"mode": "veriqos", "reflector": "198.51.100.10", "src": "198.51.100.1"},
+    "marker": "tc",
+    "cake_down_opts": "diffserv4 dual-dsthost", "cake_up_opts": "diffserv4 dual-srchost",
+    "failsafe_down_mbit": None, "failsafe_up_mbit": None,      # None = 18% of the plan (the "CAKE fixed low" setting)
+    "detect": {"enabled": True, "auto_protect": False, "side": "wan"},
+    "api_port": 8080,
+    "state_dir": "/run/veriqos",
+}
+
+
+def load(path=None):
+    cfg = json.loads(json.dumps(DEFAULTS))
+    if path:
+        with open(path) as f:
+            user = json.load(f)
+        for k, v in user.items():
+            if k.startswith("_"):
+                continue                     # comments
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    for env, key in (("PLAN_DOWN_MBIT", "plan_down_mbit"), ("PLAN_UP_MBIT", "plan_up_mbit")):
+        if os.environ.get(env):
+            cfg[key] = float(os.environ[env])
+    if not cfg["lan_dev"]:
+        cfg["lan_dev"] = cfg["down_dev"]
+    if cfg["failsafe_down_mbit"] is None:
+        cfg["failsafe_down_mbit"] = round(0.18 * cfg["plan_down_mbit"], 1)
+    if cfg["failsafe_up_mbit"] is None:
+        cfg["failsafe_up_mbit"] = round(0.18 * cfg["plan_up_mbit"], 1)
+    validate(cfg)
+    return cfg
+
+
+def validate(cfg):
+    for k in ("plan_down_mbit", "plan_up_mbit", "min_down_mbit", "min_up_mbit"):
+        if not float(cfg[k]) > 0:
+            raise ValueError(f"config: {k} must be > 0")
+    if cfg["min_down_mbit"] >= cfg["plan_down_mbit"] or cfg["min_up_mbit"] >= cfg["plan_up_mbit"]:
+        raise ValueError("config: minimum speed must be below the plan speed")
+    for p in cfg["lan_prefixes"]:
+        ipaddress.ip_network(p)
+    if cfg["marker"] not in ("tc", "nft"):
+        raise ValueError("config: marker must be 'tc' or 'nft'")
+    mode = cfg["probe"].get("mode")
+    if mode == "veriqos":
+        ipaddress.ip_address(cfg["probe"]["reflector"])
+    elif mode == "icmp":
+        if not cfg["probe"].get("reflectors"):
+            raise ValueError("config: probe.reflectors needs at least one address")
+        for r in cfg["probe"]["reflectors"]:
+            if ipaddress.ip_address(r).version != 4:
+                raise ValueError("config: ICMP timestamp reflectors must be IPv4 addresses")
+    else:
+        raise ValueError("config: probe.mode must be 'veriqos' or 'icmp'")
+
+
+def lan_networks(cfg):
+    return [ipaddress.ip_network(p) for p in cfg["lan_prefixes"]]
+
+
+def in_lan(cfg, ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in lan_networks(cfg))

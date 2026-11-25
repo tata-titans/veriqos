@@ -11,25 +11,37 @@
   sudo python3 run_experiment.py greedy     same, download direction (shows the limit of shaping at home)
   sudo python3 run_experiment.py classify   classifier accuracy on labelled, randomised traffic
   sudo python3 run_experiment.py idle       idle-line delay check (add --keepawake to compare)
+  -- added for Round 2 --
+  sudo python3 run_experiment.py detect     intent test, plus VeriQoS finding the call BY ITSELF (auto-protect)
+  sudo python3 run_experiment.py crash      the controller is killed mid-test: with vs without the fail-safe watchdog
+  sudo python3 run_experiment.py drop6      the speed-drop test with the call and download over IPv6
+  sudo python3 run_experiment.py h2h        busy evening: cake-autorate (open-source rival) vs VeriQoS
+  sudo python3 run_experiment.py realmode   speed drop, VeriQoS in REAL-ROUTER mode (ICMP reflector + nftables)
 Every scenario runs 10 times by default (--repeats N to change).
 
 Every run starts from a clean, freshly built lab (reset), sets the fake
 internet line, starts the traffic, makes the change at a fixed second,
 collects the data, and tears everything down. A report is written at the end.
 """
-import argparse, json, os, platform, random, signal, subprocess, sys, time
+import argparse, json, os, platform, random, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAB = os.path.join(HERE, "lab.sh")
 PROBE = os.path.join(HERE, "veriqos", "probe.py")
 CTRL = os.path.join(HERE, "veriqos", "controller.py")
 CLASSIFIER = os.path.join(HERE, "veriqos", "classifier.py")
-CTRL_V5 = os.path.join(HERE, "tools", "v5_controller.py")   # previous controller, only for the 'spike' comparison
+WATCHDOG = os.path.join(HERE, "veriqos", "watchdog.py")
+CONFIGS = os.path.join(HERE, "configs")
+AUTORATE_DIR = os.environ.get("CAKE_AUTORATE_DIR", os.path.join(HERE, "third_party", "cake-autorate"))
+IPERF3 = os.environ.get("IPERF3", "iperf3")
+# controller config per VeriQoS mode (all modes not listed use configs/lab.json)
+MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json"}
 # Ground truth for the classifier test: server port -> what the traffic really is.
 # (Ports are only used to grade the classifier; the classifier itself never looks at them.)
 TRUTH = {9000: "interactive", 9001: "interactive", 9100: "video_call",
          5201: "bulk", 5202: "bulk", 5203: "bulk"}
 SRV4, CALL4, DL4 = "198.51.100.10", "10.0.1.10", "10.0.1.20"
+SRV6, CALL6, DL6 = "2001:db8::10", "fd00:1::10", "fd00:1::20"
 GAME4 = "10.0.1.30"                                   # games console (household test)
 TV4 = ["10.0.1.41", "10.0.1.42", "10.0.1.43"]         # three TVs (household test)
 TV_KBIT, TV_CHUNK_S = 3000, 4.0   # our test choice: HD-like 3 Mbit/s video, 4-second chunks
@@ -95,14 +107,6 @@ SCENARIOS = {
         "events": [(2, "capture"), (3, "game"), (3, "bulk_mix")],
         "video": True, "randomise": True,
     },
-    "spike": {
-        "about": ("False-alarm test: call + PC download (8 streams) on a 100 Mbit/s line. At 15, 25 and 35 s the ISP "
-                  "line's delay jumps by 35 ms for 0.3 s (a short hiccup); its SPEED never changes. A good controller "
-                  "may cut for safety but must give the speed back at once"),
-        "plan": (100, 20), "duration": 45,
-        "modes": ["veriqos_v5", "veriqos"],
-        "events": [(5, "download"), (15, "spike"), (25, "spike"), (35, "spike")],
-    },
     "guard": {
         "about": ("Same traffic as the intent test, but the priority is deliberately put in the WRONG CAKE lane "
                   "(the low-priority Bulk lane). The intent guard must notice the loss and switch it off"),
@@ -110,6 +114,56 @@ SCENARIOS = {
         "modes": ["veriqos_intent_bad"],
         "events": [(10, "download"), (10, "sync")],
         "video": True,
+    },
+    # ---------------- Round 2 additions ----------------
+    "detect": {
+        "about": ("Same traffic as the intent test (20 Mbit/s line; laptop on a 2.5 Mbit/s video call while it syncs "
+                  "files and a PC downloads). Third setting: nobody presses anything - VeriQoS's detector (packet "
+                  "sizes and timing only) finds the call and protects it, through the self-checker"),
+        "plan": (20, 20), "duration": 60,
+        "modes": ["veriqos", "veriqos_intent", "veriqos_auto"],
+        "events": [(10, "download"), (10, "sync")],
+        "video": True,
+    },
+    "detect_late": {
+        "about": ("Harder detection test: the PC download and the laptop's file sync start FIRST (line already congested); "
+                  "the video call starts at 15 s. Can the detector still recognise the call when its packets already "
+                  "arrive late and in clumps?"),
+        "plan": (20, 20), "duration": 60,
+        "modes": ["veriqos", "veriqos_auto"],
+        "events": [(2, "download"), (2, "sync"), (15, "video")],
+        # analysis only: add  --events-extra capture capture:wan0  to also record headers on both router sides
+        "video": True, "video_at": 15,
+    },
+    "crash": {
+        "about": ("Call + big download; at 20 s the VeriQoS controller is killed (kill -9); the internet drops "
+                  "100->20 Mbit/s at 30 s and comes back at 60 s. Without vs with the fail-safe watchdog"),
+        "plan": (100, 20), "duration": 80,
+        "modes": ["veriqos_nowatchdog", "veriqos"],
+        "events": [(10, "download"), (20, "kill-controller"), (30, "wan 20 20"), (60, "wan 100 20")],
+    },
+    "drop6": {
+        "about": ("IPv6: call and big download both over IPv6; internet drops 100->20 Mbit/s at 30 s; back to 100 at 60 s"),
+        "plan": (100, 20), "duration": 80,
+        "modes": ["fifo", "cake_static", "cake_low", "veriqos"],
+        "events": [(10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
+        "ipv6": True,
+    },
+    "h2h": {
+        "about": ("Head-to-head on the busy-evening test (call + game + 3 TVs + 8-stream download, 100->20->100 Mbit/s): "
+                  "cake-autorate (open-source adaptive CAKE, default settings, same start/ceiling/minimum) vs VeriQoS"),
+        "plan": (100, 20), "duration": 80,
+        "modes": ["cake_static", "cake_autorate", "veriqos"],
+        "events": [(0, "game"), (5, "tvs"), (10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
+        "household": True,
+    },
+    "realmode": {
+        "about": ("Speed-drop test with VeriQoS in REAL-ROUTER mode: the speed checker uses plain ICMP timestamp "
+                  "requests (what it would send to public servers) and priorities go through nftables. "
+                  "Compared with lab mode (own echo server + speed bursts)"),
+        "plan": (100, 20), "duration": 80,
+        "modes": ["cake_static", "veriqos", "veriqos_icmp"],
+        "events": [(10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
     },
 }
 
@@ -123,7 +177,38 @@ def lab(*args, env=None):
 
 def bg(ns, args, out=None, env=None):
     f = open(out, "w") if out else subprocess.DEVNULL
+    if args and args[0] == "iperf3":
+        args = [IPERF3, *args[1:]]
     return subprocess.Popen(["ip", "netns", "exec", ns, *args], stdout=f, stderr=subprocess.STDOUT, env=env)
+
+
+def autorate_config(rundir, plan):
+    """cake-autorate config for the lab: its own defaults, except the interfaces, the one reflector we
+    have (the lab's server), and the same start / ceiling / minimum speeds VeriQoS uses (95% / 99% / 5-2 Mbit/s)."""
+    d, u = plan
+    rundir = os.path.abspath(rundir)
+    path = os.path.join(rundir, "config.lab.sh")
+    with open(path, "w") as f:
+        f.write(f"""dl_if=lan0
+ul_if=wan0
+adjust_dl_shaper_rate=1
+adjust_ul_shaper_rate=1
+min_dl_shaper_rate_kbps=5000
+base_dl_shaper_rate_kbps={int(d * 950)}
+max_dl_shaper_rate_kbps={int(d * 990)}
+min_ul_shaper_rate_kbps=2000
+base_ul_shaper_rate_kbps={int(u * 950)}
+max_ul_shaper_rate_kbps={int(u * 990)}
+pinger_method=fping
+reflectors=("{SRV4}")
+no_pingers=1
+randomize_reflectors=0
+reflector_ping_interval_s=0.05
+output_processing_stats=1
+output_summary_stats=1
+log_file_path_override="{rundir}"
+""")
+    return path
 
 
 def api(method, path, body=None):
@@ -151,7 +236,7 @@ def one_run(sc_name, sc, mode, rundir):
     if sc.get("household"):        # one address per device, so CAKE can share the line per device
         for ip in [GAME4] + TV4:
             subprocess.run(["ip", "-n", "vq-home", "addr", "add", f"{ip}/24", "dev", "eth0"], check=True)
-    lab("mode", "veriqos" if mode.startswith("veriqos") else mode, env=env)
+    lab("mode", "veriqos" if mode.startswith("veriqos") or mode == "cake_autorate" else mode, env=env)
     procs = [bg("vq-srv", ["python3", PROBE, "echo"]),
              bg("vq-srv", ["python3", PROBE, "vserver"]),
              bg("vq-srv", ["iperf3", "-s", "-B", SRV4]),
@@ -159,6 +244,8 @@ def one_run(sc_name, sc, mode, rundir):
              bg("vq-srv", ["iperf3", "-s", "-B", SRV4, "-p", "5203"]),
              bg("vq-srv", ["python3", PROBE, "echo", "--port", "9001"]),
              bg("vq-srv", ["python3", PROBE, "chunks"])]
+    if sc.get("ipv6"):
+        procs.append(bg("vq-srv", ["iperf3", "-s", "-B", SRV6, "-p", "5210"]))
     # Optional (--keepawake): keep the VM's CPUs busy at lowest priority. An idle VM wakes its
     # timers late (adds 15-70 ms to the emulated line when idle), but in our tests the busy
     # loops also delayed packets under load, so this is OFF by default.
@@ -167,13 +254,25 @@ def one_run(sc_name, sc, mode, rundir):
         for _ in range(os.cpu_count() or 1):
             awake.append(subprocess.Popen(["chrt", "-i", "0", "python3", "-c", "while True: pass"],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    ctrl = None
+    ctrl, wdog = None, None
     if mode.startswith("veriqos"):
         cenv = dict(env, VQ_LANE="1:1") if mode == "veriqos_intent_bad" else env
-        ctrl_path = CTRL_V5 if mode == "veriqos_v5" else CTRL
-        ctrl = bg("vq-rtr", ["python3", ctrl_path, "--plan-down", str(sc["plan"][0]), "--plan-up",
-                             str(sc["plan"][1]), "--logdir", rundir], out=os.path.join(rundir, "controller.out"),
-                  env=cenv)
+        cfg = os.path.join(CONFIGS, MODE_CONFIG.get(mode, "lab.json"))
+        cmd = ["python3", CTRL, "--config", cfg, "--plan-down", str(sc["plan"][0]), "--plan-up",
+               str(sc["plan"][1]), "--logdir", rundir, "--state-dir", rundir]
+        if mode == "veriqos_auto":
+            cmd.append("--auto-protect")
+        ctrl = bg("vq-rtr", cmd, out=os.path.join(rundir, "controller.out"), env=cenv)
+        if mode != "veriqos_nowatchdog":
+            wdog = bg("vq-rtr", ["python3", WATCHDOG, "--config", cfg, "--state-dir", rundir, "--logdir", rundir],
+                      out=os.path.join(rundir, "watchdog.out"), env=env)
+    elif mode == "cake_autorate":
+        script = os.path.join(AUTORATE_DIR, "cake-autorate.sh")
+        if not os.path.exists(script):
+            sys.exit(f"cake-autorate not found at {script}. Run:  ./tools/get_cake_autorate.sh")
+        aenv = dict(env, CAKE_AUTORATE_SCRIPT_PREFIX=AUTORATE_DIR, CAKE_AUTORATE_CONFIG_PREFIX=os.path.abspath(rundir))
+        ctrl = bg("vq-rtr", ["bash", script, autorate_config(rundir, sc["plan"])],
+                  out=os.path.join(rundir, "autorate.out"), env=aenv)
     time.sleep(3)                                   # let things settle, controller learns normal delay
     if mode.startswith("veriqos_intent"):
         r = api("POST", "/intent", {"hosts": [CALL4, "fd00:1::10"], "minutes": 60, "who": "user"})
@@ -181,7 +280,8 @@ def one_run(sc_name, sc, mode, rundir):
         time.sleep(6)                               # self-checker confirms the intent
     D = sc["duration"]
     rnd = random.Random(f"{sc_name}-{rundir}")
-    prm = {"voice_interval": 0.02, "voice_size": 172, "video_kbit": sc.get("video_kbit", 2500),
+    prm = {"video_at": sc.get("video_at", 0),
+           "voice_interval": 0.02, "voice_size": 172, "video_kbit": sc.get("video_kbit", 2500),
            "video_fps": sc.get("video_fps", 30), "video_size": 1200}
     if sc.get("randomise"):
         prm.update({"voice_interval": rnd.choice([0.02, 0.03]), "voice_size": rnd.randint(120, 200),
@@ -192,10 +292,11 @@ def one_run(sc_name, sc, mode, rundir):
     t0 = time.time()
     meas = [bg("vq-home", ["python3", PROBE, "counter", "--dev", "eth0", "--duration", str(D),
                            "--out", os.path.join(rundir, "download_counter.csv")]),
-            bg("vq-home", ["python3", PROBE, "call", "--dst", SRV4, "--src", CALL4, "--duration", str(D),
+            bg("vq-home", ["python3", PROBE, "call", "--dst", SRV6 if sc.get("ipv6") else SRV4,
+                           "--src", CALL6 if sc.get("ipv6") else CALL4, "--duration", str(D),
                            "--interval", str(prm["voice_interval"]), "--size", str(prm["voice_size"]),
                            "--out", os.path.join(rundir, "call.csv")])]
-    if sc.get("video"):
+    if sc.get("video") and not sc.get("video_at"):
         meas.append(bg("vq-home", ["python3", PROBE, "video", "--dst", SRV4, "--src", CALL4,
                                    "--kbit", str(prm["video_kbit"]), "--fps", str(prm["video_fps"]),
                                    "--size", str(prm["video_size"]),
@@ -206,16 +307,30 @@ def one_run(sc_name, sc, mode, rundir):
     for t, what in sc["events"]:
         time.sleep(max(0, t0 + t - time.time()))
         events.append({"t": round(time.time() - t0, 3), "what": what})
-        if what == "download":
+        if what == "download" and sc.get("ipv6"):
+            dl = bg("vq-home", ["iperf3", "-c", SRV6, "-B", DL6, "-p", "5210", "-R", "-P", "8", "-t", str(D - t - 1),
+                                "-J"], out=os.path.join(rundir, "iperf3.json"))
+        elif what == "download":
             dl = bg("vq-home", ["iperf3", "-c", SRV4, "-B", DL4, "-R", "-P", "8", "-t", str(D - t - 1), "-J"],
                     out=os.path.join(rundir, "iperf3.json"))
+        elif what == "video":              # video call starting later in the run
+            meas.append(bg("vq-home", ["python3", PROBE, "video", "--dst", SRV4, "--src", CALL4,
+                                       "--kbit", str(prm["video_kbit"]), "--fps", str(prm["video_fps"]),
+                                       "--size", str(prm["video_size"]), "--duration", str(D - t - 1),
+                                       "--out", os.path.join(rundir, "video.csv")]))
+        elif what == "kill-controller":    # simulate a crash: no clean shutdown, no goodbye
+            if ctrl and ctrl.poll() is None:
+                subprocess.run(["pkill", "-9", "-f", CTRL])
+                ctrl.wait()
         elif what == "sync":           # the call laptop itself also syncs files (TCP)
             sync = bg("vq-home", ["iperf3", "-c", SRV4, "-B", CALL4, "-p", "5202", "-R", "-P", "4",
                                   "-t", str(D - t - 1), "-J"], out=os.path.join(rundir, "iperf3_sync.json"))
-        elif what == "capture":        # classifier: record packet headers on the router's home side
-            extra.append(bg("vq-rtr", ["python3", CLASSIFIER, "capture", "--dev", "lan0", "--duration",
-                                       str(D - t - 3), "--out", os.path.join(rundir, "packets.csv")],
-                            out=os.path.join(rundir, "capture.out")))
+        elif what.startswith("capture"):   # classifier: record packet headers ("capture" = home side, "capture:wan0")
+            dev = what.split(":")[1] if ":" in what else "lan0"
+            name = "packets.csv" if dev == "lan0" else f"packets_{dev}.csv"
+            extra.append(bg("vq-rtr", ["python3", CLASSIFIER, "capture", "--dev", dev, "--duration",
+                                       str(D - t - 3), "--out", os.path.join(rundir, name)],
+                            out=os.path.join(rundir, f"capture_{dev}.out")))
         elif what == "upload_bulk":    # PC uploads files (TCP, 8 streams)
             dl = bg("vq-home", ["iperf3", "-c", SRV4, "-B", DL4, "-P", "8", "-t", str(D - t - 1), "-J"],
                     out=os.path.join(rundir, "iperf3.json"))
@@ -271,6 +386,7 @@ def one_run(sc_name, sc, mode, rundir):
         f.write(subprocess.run(["ip", "netns", "exec", "vq-rtr", "tc", "-s", "qdisc"], capture_output=True,
                                text=True).stdout)
     stop(ctrl)
+    stop(wdog)
     for p in procs + awake:
         stop(p)
     json.dump({"scenario": sc_name, "about": sc["about"], "mode": mode, "t0": t0, "duration": D,
@@ -293,7 +409,13 @@ def versions(path):
     with open(path, "w") as f:
         f.write(f"date: {time.strftime('%Y-%m-%d %H:%M:%S %Z')}\n")
         f.write(f"kernel: {platform.release()} ({platform.machine()})\n")
-        f.write(f"tc: {out(['tc', '-V'])}\niperf3: {out(['iperf3', '-v'])}\n")
+        f.write(f"tc: {out(['tc', '-V'])}\niperf3: {out([IPERF3, '-v'])}\n")
+        try:
+            git = subprocess.run(["git", "-C", HERE, "describe", "--always", "--dirty"], capture_output=True,
+                                 text=True).stdout.strip()
+        except OSError:
+            git = "n/a"
+        f.write(f"veriqos code version (git): {git or 'n/a'}\n")
         f.write(f"python: {platform.python_version()}\n")
 
 
@@ -307,12 +429,15 @@ def main():
     p.add_argument("--root", help="add runs to an existing results folder (one run at a time on slow machines)")
     p.add_argument("--start", type=int, default=1, help="number of the first run (with --root)")
     p.add_argument("--no-report", action="store_true")
+    p.add_argument("--events-extra", nargs="*", default=[], help="extra events at 2 s, e.g. capture capture:wan0")
     a = p.parse_args()
     global KEEP_AWAKE
     KEEP_AWAKE = a.keepawake
     if os.geteuid() != 0:
         sys.exit("Please run with sudo")
-    sc = SCENARIOS[a.scenario]
+    sc = dict(SCENARIOS[a.scenario])
+    if a.events_extra:
+        sc["events"] = sorted(sc["events"] + [(2, e) for e in a.events_extra], key=lambda x: x[0])
     modes = a.modes or sc["modes"]
     reps = 1 if a.quick else a.repeats
     tag = "_keepawake" if a.keepawake else ""

@@ -77,19 +77,25 @@ def parse(b):
 
 
 # ---------------------------------------------------------------- features
-def is_home(ip):
+def is_home(ip, lan=None):
     try:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return any(a in n for n in LAN)
+    return any(a in n for n in (lan or LAN))
 
 
-def flow_windows(packets_csv, t0=None):
+def flow_windows(packets_csv, t0=None, lan=None):
     """Yields dicts: {key, remote_port, window, features...} per flow per 2 s window."""
+    return flow_windows_rows(csv.DictReader(open(packets_csv)), t0, lan)
+
+
+def flow_windows_rows(rows, t0=None, lan=None):
+    """Same, from rows already in memory (the live detector inside the controller).
+    Each row: {"t", "dir", "proto", "src", "sport", "dst", "dport", "length"}."""
     flows = defaultdict(list)
-    for r in csv.DictReader(open(packets_csv)):
-        src_home = is_home(r["src"])
+    for r in rows:
+        src_home = is_home(r["src"], lan)
         home, hport, rem, rport = ((r["src"], r["sport"], r["dst"], r["dport"]) if src_home
                                    else (r["dst"], r["dport"], r["src"], r["sport"]))
         key = (r["proto"], home, int(hport), rem, int(rport))

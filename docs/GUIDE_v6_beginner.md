@@ -1,3 +1,5 @@
+> **Note (Nov 2026):** this is the original Round 1 beginner guide for the v6 lab. For the current code use `SETUP_VM.md` (VM) and `PORTING.md` (real routers). The commands below still work, but the folder is now `~/veriqos`.
+
 # VeriQoS Lab: step-by-step build guide (beginner friendly)
 
 You do **not** need to know networking to follow this. Copy each command exactly.

@@ -1,0 +1,12 @@
+{
+  "_about": "Network-namespace lab (lab.sh). All experiments use this unless the mode says otherwise.",
+  "name": "lab",
+  "plan_down_mbit": 100, "plan_up_mbit": 20,
+  "min_down_mbit": 5, "min_up_mbit": 2,
+  "down_dev": "lan0", "up_dev": "wan0", "lan_dev": "lan0",
+  "lan_prefixes": ["10.0.1.0/24", "fd00:1::/64"],
+  "probe": {"mode": "veriqos", "reflector": "198.51.100.10", "src": "198.51.100.1"},
+  "marker": "tc",
+  "detect": {"enabled": true, "auto_protect": false},
+  "state_dir": "/run/veriqos"
+}

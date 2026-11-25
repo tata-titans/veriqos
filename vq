@@ -2,18 +2,31 @@
 # Talk to the running VeriQoS controller (the "app" for the router).
 #
 #   sudo ./vq status                         what is VeriQoS doing right now?
+#   sudo ./vq flows                          what the detector sees: each flow, its label, confidence and why
+#   sudo ./vq correct 10.0.1.30 bulk         "that's not a call, it's a download" (also: 10.0.1.30/udp, or 'clear')
 #   sudo ./vq intent 10.0.1.10 60            prioritise the call laptop for 60 minutes
 #   sudo ./vq cancel                         cancel the intent
 #   sudo ./vq bad-change                     DEMO: push a bad setting (speed limit 120 Mbit/s,
 #                                            auto-adjust off) and watch VeriQoS undo it
 #   sudo ./vq auto                           turn auto-adjust back on
-#   sudo ./vq log                            show the decision "receipts"
+#   sudo ./vq log [folder]                   show the decision "receipts" (newest run, or the given folder)
+#
+# In the lab the controller runs inside the vq-rtr namespace; on a real router (no lab running) it talks
+# to the controller directly. Override with VQ_NS=<namespace> if needed.
 set -euo pipefail
-API=http://127.0.0.1:8080
-call() { ip netns exec vq-rtr curl -s -X "$1" "$API$2" -H 'Content-Type: application/json' ${3:+-d "$3"}; echo; }
+API=http://127.0.0.1:${VQ_PORT:-8080}
+if [ -z "${VQ_NS+x}" ]; then
+  if ip netns list 2>/dev/null | grep -qw vq-rtr; then NS=vq-rtr; else NS=""; fi
+else NS=$VQ_NS; fi
+run() { if [ -n "$NS" ]; then ip netns exec "$NS" "$@"; else "$@"; fi; }
+call() { run curl -s -X "$1" "$API$2" -H 'Content-Type: application/json' ${3:+-d "$3"}; echo; }
 
 case ${1:-help} in
   status) call GET /status ;;
+  flows) call GET /flows ;;
+  correct)
+    t=${2:?give a device address, e.g. 10.0.1.30 or 10.0.1.30/udp}; l=${3:?give a label: interactive, video_call, bulk or clear}
+    call POST /correct "{\"target\": \"$t\", \"label\": \"$l\"}" ;;
   intent)
     host=${2:?give the device address, e.g. 10.0.1.10}; mins=${3:-60}
     hosts="\"$host\""
@@ -22,7 +35,8 @@ case ${1:-help} in
   cancel) call DELETE /intent ;;
   bad-change) call POST /policy '{"autorate": false, "down_mbit": 120, "who": "demo-operator"}' ;;
   auto) call POST /policy '{"autorate": true, "who": "user"}' ;;
-  log) f=$(ls -t results/*/*/*/decisions.jsonl results/manual/decisions.jsonl 2>/dev/null | head -1)
+  log) if [ -n "${2:-}" ]; then f=$(ls -t "$2"/decisions.jsonl 2>/dev/null | head -1)
+       else f=$(ls -t results/manual/decisions.jsonl results/*/*/*/decisions.jsonl /run/veriqos/logs/decisions.jsonl 2>/dev/null | head -1); fi
        [ -n "$f" ] && grep -h receipt "$f" | python3 -c 'import sys,json;[print(json.loads(l)["receipt"]) for l in sys.stdin]' || echo "no receipts yet" ;;
-  *) sed -n '2,11p' "$0" ;;
+  *) sed -n '2,15p' "$0" ;;
 esac

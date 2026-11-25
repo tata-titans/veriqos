@@ -1,0 +1,18 @@
+{
+  "_about": "Ubuntu laptop as the home router: Ethernet = internet (WAN), Wi-Fi hotspot = home (LAN). Copy to laptop-router.json and edit the 4 marked lines. Run ./router/veriqos-router.sh start configs/laptop-router.json",
+  "name": "laptop-router",
+  "_edit1": "your real plan speed (Mbit/s)",
+  "plan_down_mbit": 100, "plan_up_mbit": 50,
+  "min_down_mbit": 5, "min_up_mbit": 2,
+  "_edit2": "LAN = the hotspot interface (see: ip -br link), WAN = the Ethernet interface",
+  "down_dev": "wlp2s0", "up_dev": "enp1s0", "lan_dev": "wlp2s0",
+  "_edit3": "the hotspot's address range (see: ip -br addr show wlp2s0). NetworkManager hotspot default is 10.42.0.0/24",
+  "lan_prefixes": ["10.42.0.0/24"],
+  "_edit4": "public servers that answer ICMP timestamp requests (check with: ./router/veriqos-router.sh check-reflectors)",
+  "probe": {"mode": "icmp", "reflectors": ["1.1.1.1", "1.0.0.1", "9.9.9.9", "8.8.8.8"]},
+  "marker": "nft",
+  "cake_down_opts": "diffserv4 dual-dsthost",
+  "cake_up_opts": "diffserv4 dual-srchost nat",
+  "detect": {"enabled": true, "auto_protect": false},
+  "state_dir": "/run/veriqos"
+}

@@ -1,0 +1,11 @@
+{
+  "_about": "Lab, but VeriQoS configured exactly as on a real router: ICMP timestamp reflector (no own echo server, no speed bursts) and nftables priority marking.",
+  "name": "lab-realmode",
+  "plan_down_mbit": 100, "plan_up_mbit": 20,
+  "down_dev": "lan0", "up_dev": "wan0", "lan_dev": "lan0",
+  "lan_prefixes": ["10.0.1.0/24", "fd00:1::/64"],
+  "probe": {"mode": "icmp", "reflectors": ["198.51.100.10"]},
+  "marker": "nft",
+  "detect": {"enabled": true, "auto_protect": false},
+  "state_dir": "/run/veriqos"
+}
