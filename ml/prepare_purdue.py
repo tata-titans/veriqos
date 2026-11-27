@@ -208,33 +208,35 @@ def label_bg_flow(proto, bytes_dn) -> str:
     return "bulk"
 
 
-def process_session(args) -> tuple[list[dict], Counter, str]:
-    src_path, (app, scen, trace, folder) = args
+def process_session(args) -> tuple[list[dict], Counter, str, tuple]:
+    src_path, (app, scen, trace, folder) = args[:2]
+    gateway = len(args) > 2 and args[2]
     src = Source(src_path)
     stats = Counter()
+    gw_steps, gw_halves = [], []
     sid = f"purdue:{app}/{scen}/{trace}"
     try:
         up = read_csv(src, f"{folder}/{UP_FILE}")
         dn = read_csv(src, f"{folder}/{DN_FILE}")
     except KeyError:
         stats["session_missing_file"] += 1
-        return [], stats, app
+        return [], stats, app, ([], [])
     except Exception:  # noqa: BLE001  corrupt / truncated / unreadable CSV
         stats["session_corrupt_file"] += 1
-        return [], stats, app
+        return [], stats, app, ([], [])
     up, dn = clean(up, stats), clean(dn, stats)
     if len(up) + len(dn) == 0:
         stats["session_empty"] += 1
-        return [], stats, app
+        return [], stats, app, ([], [])
 
     clients = sorted({ip for ip in up["src"].unique() if in_nets(ip, CLIENT_NETS)})
     if not clients and any(in_nets(ip, CLIENT_NETS) for ip in dn["dst"].unique()):
         # seen in some sessions: the uplink file is a byte-for-byte copy of the downlink file
         stats["session_uplink_missing"] += 1
-        return [], stats, app
+        return [], stats, app, ([], [])
     if len(clients) != 1:
         stats["session_client_ip_unknown"] += 1
-        return [], stats, app
+        return [], stats, app, ([], [])
     cli = clients[0]
 
     pk = pd.concat([up, dn], ignore_index=True)
@@ -283,34 +285,48 @@ def process_session(args) -> tuple[list[dict], Counter, str]:
         out = F.segment_rows(flow, meta)
         stats[f"flow_kept:{lab}"] += 1
         rows.extend(out)
+        if gateway:
+            import gateway_windows as G
+            st_, h_ = G.flatten(G.steps_for_flow(ts, flow["size"], d, int(proto)),
+                                {k: meta[k] for k in ("dataset", "session_id", "flow_id", "label", "app", "scenario")})
+            gw_steps.extend(st_)
+            gw_halves.extend(h_)
     stats["session_ok"] += 1
     if call_dur < 1.0:
         stats["session_call_under_1s"] += 1
     if not any(r["label"] == "call" for r in rows):
         stats["session_no_call_flow"] += 1
-    return rows, stats, app
+    return rows, stats, app, (gw_steps, gw_halves)
 
 
-def convert(src_path: str, workers: int = 8, limit: int | None = None):
+def convert(src_path: str, workers: int = 8, limit: int | None = None, gateway: bool = False):
+    """-> (rows, per_app accounting) or, with gateway=True, (rows, per_app, gw_steps, gw_halves)
+    where gw_* are the 2-second gateway steps of every kept flow (see gateway_windows.py)."""
     src = Source(src_path)
     sessions, skipped = find_sessions(src.names())
     if limit:
         sessions = sessions[:limit]
     per_app = {a: Counter() for a in list(APPS.values()) + ["(bad name)"]}
     per_app["(bad name)"].update(skipped)
-    rows = []
-    jobs = [(src_path, s) for s in sessions]
+    rows, gs, gh = [], [], []
+    jobs = [(src_path, s, gateway) for s in sessions]
+
+    def take(res):
+        r, st, app, (a, b) = res
+        rows.extend(r)
+        per_app[APPS[app]].update(st)
+        gs.extend(a)
+        gh.extend(b)
+
     if workers > 1 and len(jobs) > 1:
         with ProcessPoolExecutor(workers) as ex:
-            results = ex.map(process_session, jobs, chunksize=4)
-            for r, st, app in results:
-                rows.extend(r)
-                per_app[APPS[app]].update(st)
+            for res in ex.map(process_session, jobs, chunksize=4):
+                take(res)
     else:
         for j in jobs:
-            r, st, app = process_session(j)
-            rows.extend(r)
-            per_app[APPS[app]].update(st)
+            take(process_session(j))
+    if gateway:
+        return pd.DataFrame(rows), per_app, pd.DataFrame(gs), pd.DataFrame(gh)
     return pd.DataFrame(rows), per_app
 
 
@@ -327,10 +343,18 @@ def main():
     ap.add_argument("--out", default="features/purdue.parquet")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--limit", type=int, help="first N sessions only (smoke test)")
+    ap.add_argument("--gateway-out", help="also write <prefix>_steps.parquet and <prefix>_halves.parquet: the "
+                                          "2-second gateway steps of every kept flow, to compare with the rules")
     args = ap.parse_args()
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 
-    res, per_app = convert(os.path.expanduser(args.src), args.workers, args.limit)
+    out = convert(os.path.expanduser(args.src), args.workers, args.limit, gateway=bool(args.gateway_out))
+    res, per_app = out[:2]
+    if args.gateway_out:
+        out[2].to_parquet(args.gateway_out + "_steps.parquet", index=False)
+        out[3].to_parquet(args.gateway_out + "_halves.parquet", index=False)
+        print(f"gateway steps: {len(out[2])} -> {args.gateway_out}_steps.parquet; "
+              f"halves: {len(out[3])} -> {args.gateway_out}_halves.parquet")
     pd.set_option("display.width", 250)
     pd.set_option("display.max_rows", 200)
     print("\nAccounting (sessions, flows and packets) per app:")
