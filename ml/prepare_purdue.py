@@ -211,6 +211,8 @@ def label_bg_flow(proto, bytes_dn) -> str:
 def process_session(args) -> tuple[list[dict], Counter, str, tuple]:
     src_path, (app, scen, trace, folder) = args[:2]
     gateway = len(args) > 2 and args[2]
+    hook = args[3] if len(args) > 3 else None      # optional fn(meta, flow) run on every kept flow
+    hooked = []
     src = Source(src_path)
     stats = Counter()
     gw_steps, gw_halves = [], []
@@ -220,23 +222,23 @@ def process_session(args) -> tuple[list[dict], Counter, str, tuple]:
         dn = read_csv(src, f"{folder}/{DN_FILE}")
     except KeyError:
         stats["session_missing_file"] += 1
-        return [], stats, app, ([], [])
+        return [], stats, app, ([], []), []
     except Exception:  # noqa: BLE001  corrupt / truncated / unreadable CSV
         stats["session_corrupt_file"] += 1
-        return [], stats, app, ([], [])
+        return [], stats, app, ([], []), []
     up, dn = clean(up, stats), clean(dn, stats)
     if len(up) + len(dn) == 0:
         stats["session_empty"] += 1
-        return [], stats, app, ([], [])
+        return [], stats, app, ([], []), []
 
     clients = sorted({ip for ip in up["src"].unique() if in_nets(ip, CLIENT_NETS)})
     if not clients and any(in_nets(ip, CLIENT_NETS) for ip in dn["dst"].unique()):
         # seen in some sessions: the uplink file is a byte-for-byte copy of the downlink file
         stats["session_uplink_missing"] += 1
-        return [], stats, app, ([], [])
+        return [], stats, app, ([], []), []
     if len(clients) != 1:
         stats["session_client_ip_unknown"] += 1
-        return [], stats, app, ([], [])
+        return [], stats, app, ([], []), []
     cli = clients[0]
 
     pk = pd.concat([up, dn], ignore_index=True)
@@ -285,6 +287,8 @@ def process_session(args) -> tuple[list[dict], Counter, str, tuple]:
         out = F.segment_rows(flow, meta)
         stats[f"flow_kept:{lab}"] += 1
         rows.extend(out)
+        if hook is not None:
+            hooked.append(hook(meta, flow))
         if gateway:
             import gateway_windows as G
             st_, h_ = G.flatten(G.steps_for_flow(ts, flow["size"], d, int(proto)),
@@ -296,7 +300,7 @@ def process_session(args) -> tuple[list[dict], Counter, str, tuple]:
         stats["session_call_under_1s"] += 1
     if not any(r["label"] == "call" for r in rows):
         stats["session_no_call_flow"] += 1
-    return rows, stats, app, (gw_steps, gw_halves)
+    return rows, stats, app, (gw_steps, gw_halves), hooked
 
 
 def convert(src_path: str, workers: int = 8, limit: int | None = None, gateway: bool = False):
@@ -312,7 +316,7 @@ def convert(src_path: str, workers: int = 8, limit: int | None = None, gateway: 
     jobs = [(src_path, s, gateway) for s in sessions]
 
     def take(res):
-        r, st, app, (a, b) = res
+        r, st, app, (a, b) = res[:4]
         rows.extend(r)
         per_app[APPS[app]].update(st)
         gs.extend(a)
