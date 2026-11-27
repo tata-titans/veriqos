@@ -37,7 +37,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gateway_windows as G  # noqa: E402
 import train as T  # noqa: E402
 
-MODELS = ["port_baseline", "rule_baseline", "tree_d6", "random_forest_small", "lightgbm"]
+MODELS = ["port_baseline", "rule_baseline", "tree_d6", "random_forest_small", "lightgbm",
+          "random_forest_small[equal-weight]"]
+EQW = "random_forest_small[equal-weight]"
 CALL = T.CLASSES.index("call")
 TO_CTRL = {"call": "video_call", "streaming": "bulk", "bulk": "bulk", "interactive": "interactive"}
 CTRL = ["interactive", "video_call", "bulk"]
@@ -76,12 +78,22 @@ def folds_for(d, rep, k=5):
                 .split(d, d["y"].to_numpy(), d["session_id"].to_numpy()))
 
 
+def dataset_weights(d):
+    """Equal total weight per dataset: each row weighs N / (n_datasets * rows_in_its_dataset).
+    Purdue has ~5x more t1 windows than VNAT, so unweighted training is dominated by one lab."""
+    n = d["dataset"].map(d["dataset"].value_counts()).to_numpy(float)
+    return len(d) / (d["dataset"].nunique() * n)
+
+
 def fit(name, d, cols):
+    if name == EQW:
+        m = T.make_models()["random_forest_small"]
+        return m.fit(d[cols].fillna(-1.0), d["y"].to_numpy(), sample_weight=dataset_weights(d))
     return T.fit_model(name, T.make_models()[name], d[cols].fillna(-1.0), d["y"].to_numpy(), meta_of(d))
 
 
 def proba(name, m, d, cols):
-    return T.proba_full(m, d[cols].fillna(-1.0), meta_of(d), name)
+    return T.proba_full(m, d[cols].fillna(-1.0), meta_of(d), "" if name == EQW else name)
 
 
 def summarise(y, pred):
@@ -142,7 +154,7 @@ def false_alarms(df, oof):
 def calibration(df, oof, out):
     y = df["y"].to_numpy()
     rows, tables = [], {}
-    for n in ("tree_d6", "random_forest_small", "lightgbm", "random_forest_small[vnat-only]"):
+    for n in ("tree_d6", "random_forest_small", EQW, "lightgbm", "random_forest_small[vnat-only]"):
         P = oof[0][n]
         conf, pred = P.max(1), P.argmax(1)
         rel, ece = T.reliability(conf, pred == y)
@@ -176,7 +188,7 @@ def old_model_on_purdue(df, cols):
                      "call_recall": (pred[call] == CALL).mean(),
                      "call_sessions_majority_detected": (sess >= 0.5).mean(),
                      "bulk_recall": (pred[bulk] == T.CLASSES.index("bulk")).mean() if bulk.any() else np.nan,
-                     "purdue_predicted_as": dict(pd.Series(pred[call]).map(dict(enumerate(T.CLASSES))).value_counts())})
+                     "purdue_predicted_as": {k: int(v) for k, v in pd.Series(pred[call]).map(dict(enumerate(T.CLASSES))).value_counts().items()}})
     return pd.DataFrame(rows)
 
 
@@ -186,7 +198,7 @@ def leave_one_app_out(df, cols):
         te = (df["dataset"] == "purdue") & (df["app"] == app)
         tr, tt = df[~te], df[te]
         y = tt["y"].to_numpy()
-        for n in ("rule_baseline", "tree_d6", "random_forest_small", "lightgbm"):
+        for n in ("rule_baseline", "tree_d6", "random_forest_small", EQW, "lightgbm"):
             pred = proba(n, fit(n, tr, cols), tt, cols).argmax(1)
             call, bulk = y == CALL, y == T.CLASSES.index("bulk")
             sess = tt[call].assign(hit=(pred[call] == CALL)).groupby("session_id")["hit"].mean()
@@ -249,19 +261,23 @@ def gateway_eval(df, cols, gw, oof_folds):
     for k, (tr, va) in enumerate(oof_folds):
         st_k, h_k = steps[steps["fold"] == k], halves[halves["fold"] == k]
         res = {}
-        for n, sub in (("random_forest_small", df.iloc[tr]),
-                       ("random_forest_small[vnat-only]", df.iloc[tr][df.iloc[tr]["dataset"] == "vnat"])):
-            m = fit("random_forest_small", sub, cols)
+        for n, fitname, sub in (("random_forest_small", "random_forest_small", df.iloc[tr]),
+                                (EQW, EQW, df.iloc[tr]),
+                                ("random_forest_small[vnat-only]", "random_forest_small",
+                                 df.iloc[tr][df.iloc[tr]["dataset"] == "vnat"])):
+            m = fit(fitname, sub, cols)
             res[n] = G.score_steps(st_k, h_k, G.sklearn_proba(m, T.CLASSES, cols))
         out = res["random_forest_small"].rename(columns={"ml_label": "ml_combined", "ml_conf": "ml_combined_conf"})
         out["ml_vnat_only"] = res["random_forest_small[vnat-only]"]["ml_label"].to_numpy()
+        out["ml_equal_weight"] = res[EQW]["ml_label"].to_numpy()
         scored.append(out)
     s = pd.concat(scored, ignore_index=True)
     s["truth"] = s["label"].map(TO_CTRL)
     rows = []
     for who, col in (("gateway rules (rules_classify)", "rules_label"),
                      ("ML trained on VNAT only (current setting)", "ml_vnat_only"),
-                     ("ML trained on VNAT + Purdue", "ml_combined")):
+                     ("ML trained on VNAT + Purdue", "ml_combined"),
+                     ("ML trained on VNAT + Purdue, equal weight per dataset", "ml_equal_weight")):
         for part in ("vnat", "purdue", "all"):
             d = s if part == "all" else s[s["dataset"] == part]
             pred, tru = d[col].to_numpy(), d["truth"].to_numpy()
