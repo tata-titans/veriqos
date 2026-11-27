@@ -4,3 +4,21 @@ __pycache__/
 third_party/
 *.zip
 .DS_Store
+
+# Local runtime files and credentials
+/configs/laptop-router.json
+/configs/*.local.json
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+.pytest_cache/
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+.ssh/
+checkpoints/

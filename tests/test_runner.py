@@ -112,7 +112,7 @@ class MarkerInjectionTests(unittest.TestCase):
         self.assertTrue(ok)
         argv, script = f.calls[-1]
         self.assertEqual(argv, ["nft", "-f", "-"])
-        self.assertIn("ip daddr 10.0.1.10 meta l4proto udp udp dport 40000 meta priority set 1:3", script)
+        self.assertIn("ip daddr 10.0.1.10 meta l4proto udp udp dport 40000 counter meta priority set 1:3", script)
 
     def test_marker_failure_text_comes_from_remote_stderr(self):
         class Bad:
