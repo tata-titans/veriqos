@@ -1151,14 +1151,31 @@ class Controller:
             "safe_mode": now < self.safe_until,
             "detector": (None if not self.watch else
                          {"devices": self.watch.devices(), "error": self.watch.error,
-                          "auto_protect": bool(self.cfg["detect"].get("auto_protect"))}),
+                          "auto_protect": bool(self.cfg["detect"].get("auto_protect")),
+                          "classifier": self.watch.classifier_status()}),
             "recent_decisions": list(self.decisions)[-8:]}
 
     def api_flows(self):
         if not self.watch:
             return 404, {"error": "detector is off (config: detect.enabled)"}
         return 200, {"flows": self.watch.snapshot(), "corrections": self.watch.overrides,
+                     "classifier": self.watch.classifier_status(),
                      "note": "header fields only (sizes, timing, direction, protocol); no payload is read"}
+
+    def api_classifier(self, body):
+        """Switch the live classifier: {"mode": "rules"} or {"mode": "ml"} (EXPERIMENTAL)."""
+        if not self.watch:
+            return 404, {"error": "detector is off (config: detect.enabled)"}
+        mode = str(body.get("mode", ""))
+        old = self.watch.mode
+        ok, err = self.watch.set_mode(mode)
+        if not ok:
+            return 400, {"error": err}
+        if mode != old:
+            self.decide("classifier", f"{old} -> {mode}",
+                        f"{time.strftime('%H:%M:%S')} classifier switched from {old} to {mode} by "
+                        f"{str(body.get('who', 'api'))[:20]}; each flow's decision restarts")
+        return 200, {"status": "saved", "classifier": self.watch.classifier_status()}
 
     def api_correct(self, body):
         if not self.watch:
@@ -1455,7 +1472,8 @@ class Controller:
         if self.watch:
             import flowwatch
             fw = {"STREAK_NEEDED": flowwatch.STREAK_NEEDED, "RT_MIN_CONF": flowwatch.RT_MIN_CONF,
-                  "UNSTICK_BULK_WINDOWS": flowwatch.UNSTICK_BULK_WINDOWS, "WINDOW_S": flowwatch.C.WINDOW_S}
+                  "UNSTICK_BULK_WINDOWS": flowwatch.UNSTICK_BULK_WINDOWS, "WINDOW_S": flowwatch.C.WINDOW_S,
+                  "CLASSIFIER": self.watch.mode, "ML_UNKNOWN_BELOW": flowwatch.ML.UNKNOWN_BELOW}
         return {"controller": {n: g[n] for n in names}, "detector": fw,
                 "features": {"autorate": bool(self.policy.get("autorate")), "detector": bool(self.watch),
                              "auto_protect": bool(self.cfg["detect"].get("auto_protect")),
@@ -1628,7 +1646,11 @@ class Controller:
             from flowwatch import FlowWatch
             side = self.cfg["detect"].get("side", "wan")
             dev = self.cfg["up_dev"] if side == "wan" else self.cfg["lan_dev"]
-            self.watch = FlowWatch(dev, self.lan, self.state_dir, side=side)
+            self.watch = FlowWatch(dev, self.lan, self.state_dir, side=side,
+                                   classifier=self.cfg["detect"].get("classifier", "rules"),
+                                   ml_model=self.cfg["detect"].get("ml_model"))
+            if self.watch.ml_error:
+                print(self.watch.ml_error)
             self.watch.start()
             self.flow_log = open(os.path.join(self.a.logdir, "flows.jsonl"), "w")
         if self.cfg.get("inventory", {}).get("enabled", True) and not RUNNER.remote:
@@ -1857,6 +1879,8 @@ def make_handler(ctl):
                     self.reply(*ctl.api_experiment(b))
                 elif self.path == "/correct":
                     self.reply(*ctl.api_correct(b))
+                elif self.path == "/classifier":
+                    self.reply(*ctl.api_classifier(b))
                 else:
                     self.reply(404, {"error": "not found"})
 

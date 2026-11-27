@@ -15,11 +15,18 @@ the detector maps each flow back to the home device with the kernel's connection
 
 The user can correct any device or flow ("this console is bulk"); corrections are
 saved to disk and always win over the detector.
+
+Two classifiers (EXPERIMENTAL switch): "rules" (classifier.rules_classify, the default and the baseline the
+competition asks for) and "ml" (ml_classifier: a random forest trained on the VNAT dataset, 1-second windows).
+When the model file loads, BOTH run on every flow in every window, so the dashboard can show where they agree.
+Only the one switched on feeds the sticky logic below and so decides the priority lane. If "ml" has no answer
+for a flow (too few packets in each 1-second half, or an error) that flow uses the rules answer for that window.
 """
 import ipaddress, json, os, socket, subprocess, threading, time
 from collections import defaultdict
 
 import classifier as C
+import ml_classifier as ML
 
 STREAK_NEEDED = 2          # a flow must look the same in 2 windows in a row before anyone acts on it
 RT_MIN_CONF = 0.60         # ...with at least this confidence, to count as a real-time flow (call / game)
@@ -31,10 +38,11 @@ FORGET_S = 10.0            # a flow not seen for 10 s is forgotten
 # first stable verdict is kept unless there is strong, sustained evidence against it (or the user corrects it).
 LABELS = set(C.CLASSES) | {"unknown"}
 FEATURES_SHOWN = ("mean_len", "dom_mean_len", "kbps", "pps", "burst_rate", "gap_cv", "sym", "small_frac", "udp")
+MODES = ("rules", "ml")
 
 
 class FlowWatch:
-    def __init__(self, dev, lan_nets, state_dir, side="wan"):
+    def __init__(self, dev, lan_nets, state_dir, side="wan", classifier="rules", ml_model=None):
         self.dev, self.lan, self.side = dev, lan_nets, side
         self.nat = {}                      # (proto, public addr, public port, remote, rport) -> (home addr, home port)
         self.nat_t = 0.0
@@ -50,6 +58,49 @@ class FlowWatch:
             self.overrides = json.load(open(self.path))
         except (OSError, ValueError):
             self.overrides = {}
+        # classifier switch: the config gives the start value; a dashboard switch is saved in state_dir
+        self.ml, self.ml_error = ML.load(ml_model)
+        self.mode_path = os.path.join(state_dir, "classifier.json")
+        self.mode, self.mode_t, self.agree, self.compared = "rules", time.time(), 0, 0
+        try:
+            with open(self.mode_path) as fh:
+                saved = json.load(fh).get("mode")
+        except (OSError, ValueError, AttributeError):
+            saved = None
+        if (saved if saved in MODES else classifier) == "ml" and self.ml:
+            self.mode = "ml"              # asked for ML but the model did not load: stay on rules (ml_error says why)
+
+    # ---------------- classifier switch ----------------
+    def set_mode(self, mode):
+        """Switch which classifier decides. Each flow's decision state restarts so the new classifier earns
+        protection on its own; flows already in the priority lane stay there until they end (controller)."""
+        if mode not in MODES:
+            return False, "mode must be 'rules' or 'ml'"
+        if mode == "ml" and not self.ml:
+            return False, self.ml_error or "ML model not loaded"
+        with self.lock:
+            if mode != self.mode:
+                self.mode, self.mode_t, self.agree, self.compared = mode, time.time(), 0, 0
+                for v in self.flows.values():
+                    v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0)
+        tmp = self.mode_path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"mode": mode, "t": round(time.time(), 3)}, f)
+        os.replace(tmp, self.mode_path)
+        return True, ""
+
+    def classifier_status(self):
+        m = self.ml
+        return {"mode": self.mode, "since": round(self.mode_t, 3), "modes": list(MODES),
+                "ml_available": bool(m), "ml_error": self.ml_error,
+                "ml_model": None if not m else {"file": os.path.basename(m.path), "trees": len(m.trees),
+                                                "features": len(m.features), "window_s": ML.SUB_WINDOW_S,
+                                                "unknown_below": ML.UNKNOWN_BELOW,
+                                                "trained_on": m.meta.get("trained_on"),
+                                                "validation": m.meta.get("validation"),
+                                                "warning": m.meta.get("warning")},
+                "agreement": {"windows_compared": self.compared, "same_label": self.agree,
+                              "share": round(self.agree / self.compared, 3) if self.compared else None}}
 
     # ---------------- user corrections ----------------
     def correct(self, target, label):
@@ -112,7 +163,8 @@ class FlowWatch:
                 rows, self.rows = self.rows, []
             rows = self.un_nat(rows)
             wins = C.flow_windows_rows(rows, t0=t_end - C.WINDOW_S, lan=self.lan)
-            self.update(wins, t_end)
+            pkts = ML.flow_packets(rows, self.lan, C.is_home) if self.ml else None
+            self.update(wins, t_end, pkts=pkts, t0=t_end - C.WINDOW_S)
             self.cpu_s += time.process_time() - t_cpu
 
     # ---------------- NAT: map internet-side flows back to home devices ----------------
@@ -171,7 +223,16 @@ class FlowWatch:
             return out
         return rows
 
-    def update(self, wins, t_end):
+    def ml_answer(self, key, pkts, t0):
+        if not self.ml or pkts is None or key not in pkts:
+            return None
+        try:
+            return ML.classify(self.ml, pkts[key], key[0], t0, span=C.WINDOW_S)
+        except Exception as e:                      # a model problem must never stop the detector
+            self.ml_error = f"ML failed on a flow: {type(e).__name__}: {e}"
+            return None
+
+    def update(self, wins, t_end, pkts=None, t0=None):
         """One 2-second step: classify each flow's window and update its verdict (sticky, see top)."""
         seen = set()
         with self.lock:
@@ -180,7 +241,17 @@ class FlowWatch:
                     continue
                 key = f["key"]
                 seen.add(key)
-                label, conf, reasons = C.rules_classify(f)
+                r_label, r_conf, r_reasons = C.rules_classify(f)
+                ml = self.ml_answer(key, pkts, t0 if t0 is not None else t_end - C.WINDOW_S)
+                if ml:
+                    self.compared += 1
+                    self.agree += ml[0] == r_label
+                if self.mode == "ml" and ml:
+                    label, conf, reasons, by = ml[0], ml[1], ml[2], "ml"
+                else:
+                    label, conf, reasons, by = r_label, r_conf, r_reasons, "rules"
+                    if self.mode == "ml":
+                        reasons = ["ML had no answer (too few packets per 1 s); rules used"] + list(reasons)
                 old = self.flows.get(key)
                 streak = old["streak"] + 1 if old and old["label"] == label else 1
                 rt_hits = (old["rt_hits"] + 1 if old else 1) if (label in ("interactive", "video_call")
@@ -194,7 +265,10 @@ class FlowWatch:
                 self.flows[key] = {"label": label, "conf": round(conf, 2), "reasons": reasons,
                                    "kbps": round(f["kbps"]), "down_kbps": round(f["down_kbps"], 2) if "down_kbps" in f else None,
                                    "up_kbps": round(f["up_kbps"], 2) if "up_kbps" in f else None, "streak": streak, "rt_hits": rt_hits,
-                                   "sticky": sticky, "bulk_run": bulk_run,
+                                   "sticky": sticky, "bulk_run": bulk_run, "by": by,
+                                   "rules": {"label": r_label, "conf": round(r_conf, 2)},
+                                   "ml": None if not ml else {"label": ml[0], "conf": round(ml[1], 2),
+                                                              "probs": ml[3]["probs"], "windows": ml[3]["windows"]},
                                    "features": {k: round(f[k], 3) for k in FEATURES_SHOWN if k in f},
                                    "first": old["first"] if old else t_end, "last": t_end}
             for key in [k for k, v in self.flows.items() if t_end - v["last"] > FORGET_S]:
@@ -221,7 +295,10 @@ class FlowWatch:
                             "stable_windows": v["streak"], "why": v["reasons"],
                             "features": v.get("features", {}), "realtime_windows": v.get("rt_hits", 0),
                             "windows_needed": STREAK_NEEDED, "min_confidence": RT_MIN_CONF,
-                            "age_s": round(time.time() - v["last"], 1)})   # since the flow was last seen
+                            "age_s": round(time.time() - v["last"], 1),   # since the flow was last seen
+                            "decided_by": v.get("by", "rules"), "rules": v.get("rules"), "ml": v.get("ml"),
+                            "agree": (None if not v.get("ml") or not v.get("rules")
+                                      else v["ml"]["label"] == v["rules"]["label"])})
             return out
 
     def devices(self):

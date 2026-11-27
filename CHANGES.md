@@ -1,5 +1,18 @@
 # Changes
 
+## Experimental ML classifier (27 Nov 2026)
+
+1. **Second classifier** (`veriqos/ml_classifier.py`): a 100-tree random forest trained on 1-second windows of
+   the VNAT dataset, stored as JSON (`veriqos/models/rf_t1.json.gz`, 176 kB) and walked in plain Python. There is
+   no scikit-learn or pickle on the gateway. A parity test shows it reproduces scikit-learn on 60 stored windows.
+2. **Live switch**: the dashboard's *Traffic classifier* control, or `POST /classifier {"mode": "rules"|"ml"}`,
+   or `detect.classifier` in the config. Rules stay the default. When the model loads, both classifiers run on
+   every flow; the device view shows both answers, the control card shows how often they agree, and
+   `flows.jsonl` logs both. Missing model, too few packets or a model error all fall back to the rules.
+3. **Training scripts** in `ml/` (feature extraction, VNAT preparation, model comparison, export).
+4. **Limit**: the model's call class has only 3 VoIP audio sessions and no video calls. It is not validated on
+   our traffic. Details: `docs/ML_CLASSIFIER.md`.
+
 ## Round 2 build (25 Nov 2026), on top of lab v6
 
 The speed-control logic (jobs 1, 2, 4) is unchanged from v6, which produced the measured

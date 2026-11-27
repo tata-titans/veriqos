@@ -227,6 +227,13 @@ canvas.short { height: 170px; }
         <button id="auto">Auto-adjust on</button>
         <span class="muted">VeriQoS checks every change for 5 s and undoes it if lag got worse.</span>
       </div>
+      <h2 style="margin-top:16px">Traffic classifier</h2>
+      <div class="sub">Which classifier decides what each flow is (and so what gets the priority lane). When the ML model is loaded, both run on every flow; open a device to see both answers side by side.</div>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Traffic classifier" id="cls-seg"><button data-m="rules" aria-pressed="true">Rules</button><button data-m="ml" aria-pressed="false">ML (experimental)</button></div>
+        <span class="muted small" id="cls-now">–</span>
+      </div>
+      <div class="note warn" id="cls-note" hidden></div>
     </div>
   </section>
 
@@ -484,6 +491,20 @@ function chips(st) {
   $("chips").innerHTML = c.map(([k, t]) => `<span class="chip ${k}">${esc(t)}</span>`).join("");
 }
 
+function clsBox(st) {
+  const c = st.detector && st.detector.classifier;
+  const seg = $("cls-seg"); if (!seg) return;
+  if (!c) { $("cls-now").textContent = "detector is off"; for (const b of seg.querySelectorAll("button")) b.disabled = true; return; }
+  for (const b of seg.querySelectorAll("button")) { b.setAttribute("aria-pressed", b.dataset.m === c.mode); b.disabled = b.dataset.m === "ml" && !c.ml_available; }
+  const a = c.agreement || {};
+  const since = new Date(c.since * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  $("cls-now").textContent = `${c.mode === "ml" ? "ML" : "Rules"} decides (since ${since})` +
+    (a.windows_compared ? ` · both agreed in ${a.same_label} of ${a.windows_compared} flow windows (${Math.round(100 * a.share)}%)` : c.ml_available ? " · no flows compared yet" : "");
+  const n = $("cls-note"), m = c.ml_model;
+  if (!c.ml_available) { n.hidden = false; n.textContent = `ML unavailable: ${c.ml_error || "model not loaded"}. Rules are used.`; }
+  else if (c.mode === "ml") { n.hidden = false; n.textContent = `Experimental: ${m.trees}-tree random forest on ${m.window_s} s windows, trained on ${m.trained_on}. ${m.warning}. Switch back to Rules if calls stop being protected.`; }
+  else n.hidden = true;
+}
 function intentBox(st) {
   if (st.intent) {
     intentExpires = Date.now() + st.intent.minutes_left * 60000;
@@ -546,7 +567,7 @@ async function tick() {
     while (points.length && points[0].t < cut) points.shift();
     const st = await api("/status");
     if (MON) { tilesMon(points[points.length - 1], st); chipsMon(st); }
-    else { tiles(points[points.length - 1]); chips(st); intentBox(st); }
+    else { tiles(points[points.length - 1]); chips(st); intentBox(st); clsBox(st); }
     draw();
   } catch (e) { $("chips").innerHTML = `<span class="chip bad">controller not reachable: ${esc(e.message)}</span>`; }
 }
@@ -643,6 +664,8 @@ async function start() {
   $("bad").onclick = () => post("/policy", {autorate: false, down_mbit: Math.round(plan.down * 1.2), who: "demo-operator"})
     .then(() => toast(`Pushed limit ${Math.round(plan.down * 1.2)} Mbit/s (above the line). Watch the receipt.`)).catch(e => toast(e.message));
   $("auto").onclick = () => post("/policy", {autorate: true, who: "dashboard"}).then(() => toast("Auto-adjust on; checking…")).catch(e => toast(e.message));
+  for (const b of $("cls-seg").querySelectorAll("button")) b.onclick = () => post("/classifier", {mode: b.dataset.m, who: "dashboard"})
+    .then(r => toast(`${r.classifier.mode === "ml" ? "ML" : "Rules"} now decides; each flow's decision restarts`)).catch(e => toast(e.message));
   setupHistory();
   tick(); slow();
   setInterval(tick, 1000); setInterval(slow, 2000);

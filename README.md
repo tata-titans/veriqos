@@ -11,6 +11,7 @@ The private team repository is [tata-titans/veriqos](https://github.com/tata-tit
 | `veriqos/controller.py`, `marker.py`, `watchdog.py` | Apply CAKE limits and priority, verify changes, and provide fail-safe limits. These components change gateway shaping. |
 | `veriqos/linemon.py` | Standalone line monitor. It measures traffic and can send pings and optional speed tests. It does not change CAKE or priority. |
 | `veriqos/flowwatch.py`, `classifier.py` | Observe header metadata and estimate traffic categories from sizes, timing, and direction. |
+| `veriqos/ml_classifier.py`, `veriqos/models/`, `ml/` | Experimental ML classifier (random forest trained on VNAT) that can be switched on live beside the rules, and its training scripts. See `docs/ML_CLASSIFIER.md`. |
 | `veriqos/dashboard.html`, `queueview.py`, `history.py` | Dashboard, queue inspection, and local SQLite history. The dashboard also exposes controller actions. |
 | `veriqos/dashboard-v2.js`, `inventory.py`, `qtelemetry.py`, `priority.py`, `clientprobe.py`, `runctx.py` | Devices, per-device detail and queue view, Queue & Prioritization panel, priority ledger, diagnostics, run context and export. |
 | `tools/dashboard_lab_check.sh`, `dashboard_record.py`, `dashboard_check_report.py`, `dashboard_replay.py`, `vq_client_probe.py` | Dashboard lab check, recorder, PASS/FAIL report, replay for browser checks, and the opt-in client probe. |
