@@ -8,7 +8,7 @@ Everything here is REAL (real devices, real mobile internet). Nothing is emulate
 
 ## 1. Once
 ```bash
-cd ~/veriqos-claude && sudo ./setup.sh          # tools, CAKE, nftables, conntrack (uses the iPhone internet)
+sudo ./setup.sh          # tools, CAKE, nftables, conntrack (uses the iPhone internet)
 nmcli device                                     # note the Wi-Fi name (wlp...) and the iPhone name (enx... / usb0 / eth...)
 sudo nmcli device wifi hotspot ifname <wifi-name> ssid VeriQoS-Lab password '<8+ characters>'
 ip -br addr                                      # hotspot should show 10.42.0.1/24
@@ -32,7 +32,5 @@ To stop the hotspot: `nmcli connection down Hotspot`.
 ## Honest limits
 - Download is shaped on the Wi-Fi side (what leaves the laptop towards the home). If Wi-Fi is slower than the mobile line,
   the queue builds in the Wi-Fi driver where VeriQoS cannot see it (LIMITATIONS.md).
-- Mobile lines are noisy. CTRL-01 (limit can spiral down under outside delay noise) is NOT fixed yet: if the limit sinks
-  towards the minimum while nothing is busy, that is this bug. Compare with fixed CAKE:
-  `curl -X POST http://10.42.0.1:8080/policy -H 'Content-Type: application/json' -d '{"autorate": false, "down_mbit": <x>, "who": "test"}'`
-- Functional only so far: script checked in a private namespace in the VM (run R1, dummy interfaces), not yet on the laptop.
+- The CTRL-01 guard passes offline replay. The real laptop still reached the minimum when a traffic burst occurred during a ten-minute mixed-traffic smoke run. A controlled idle run and repeated hardware A/B runs are pending.
+- The Ubuntu deployment has started and served the dashboard on real hardware. See [validation and open work](../NEXT.md).

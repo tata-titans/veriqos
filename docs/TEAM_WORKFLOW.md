@@ -26,3 +26,13 @@ Install the VS Code extension `MS-vsliveshare.vsliveshare` and sign in. The Ubun
 ## Provenance
 
 The Ubuntu release started as a ZIP snapshot marked `913a334` with a separate local Git history. The consolidated tree imports that snapshot over the earlier two-commit local repository and replays the queue instrumentation and merged dashboard source changes. The original live checkout, history, router-specific configuration, runtime notes, and raw evidence are preserved locally. The earlier GitHub repository is a read-only reference.
+
+Remote legacy history requires repository access. The connector and unauthenticated Git could not read the earlier repository during initial preparation. The original replay commits and later legacy NEXT.md revisions still need comparison if access becomes available.
+
+## Optional Ubuntu publisher
+
+The default workflow publishes on task completion through the development agent or a teammate. For unattended retries, the Ubuntu-only timer checks every five minutes while the user service manager and laptop are awake. It publishes the already-committed tip of one explicitly approved `ubuntu/*` branch and exits on a failed push. The next timer invocation can retry after connectivity or authentication returns. Divergence requires human resolution. Worktree changes, other branches, and the gateway deployment are outside this timer's scope.
+
+Review the units in `tools/publisher/`. The local file `~/.config/veriqos/publisher.env` holds `VERIQOS_PUBLISH_URL` (the exact origin push URL) and `VERIQOS_PUBLISH_BRANCH` (the approved branch). Keep authentication in the development user's Git credential helper or a repository-scoped credential outside Git. Test the service once and compare the local tip with `git ls-remote origin refs/heads/BRANCH` before enabling the timer.
+
+Install both units in `~/.config/systemd/user/`, run `systemctl --user daemon-reload`, and enable with `systemctl --user enable --now veriqos-publish.timer`. Inspect logs with `journalctl --user -u veriqos-publish.service`. Disable with `systemctl --user disable --now veriqos-publish.timer`. Teammates still publish their own branches from their own computers.
