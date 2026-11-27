@@ -6,6 +6,8 @@
 ```
 Everything here is REAL (real devices, real mobile internet). Nothing is emulated.
 
+Current team setup (27 Nov): the WAN is the iPhone hotspot joined over Wi-Fi on `wlo1`, and the LAN is `VeriQoS-Lab` on the virtual AP `ap0` (same radio, so both share one channel). Pass `--wan wlo1 --lan ap0` to `make_laptop_config.py`. The CTRL-01 live test is in [CTRL01_LIVE_TEST.md](CTRL01_LIVE_TEST.md).
+
 ## 1. Once
 ```bash
 sudo ./setup.sh          # tools, CAKE, nftables, conntrack (uses the iPhone internet)
