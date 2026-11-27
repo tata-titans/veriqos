@@ -107,8 +107,8 @@ class MarkerTests(unittest.TestCase):
                                    {"host": "fd00:1::10", "proto": 17, "port": None}])
             m.set_group("auto", [{"host": "10.0.1.30", "proto": 17, "port": 40000}])
         script = calls[-1][1]
-        self.assertIn("ip daddr 10.0.1.10 meta l4proto udp meta priority set 1:3", script)
-        self.assertIn("ip saddr 10.0.1.10 meta l4proto udp meta priority set 1:3", script)
+        self.assertIn("ip daddr 10.0.1.10 meta l4proto udp counter meta priority set 1:3", script)
+        self.assertIn("ip saddr 10.0.1.10 meta l4proto udp counter meta priority set 1:3", script)
         self.assertIn("ip6 daddr fd00:1::10", script)
         self.assertIn("udp dport 40000", script); self.assertIn("udp sport 40000", script)
         self.assertIn("hook forward priority mangle", script)

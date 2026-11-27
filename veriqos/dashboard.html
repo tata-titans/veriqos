@@ -135,7 +135,7 @@ footer { color: var(--ink2); font-size: 12px; text-align: center; padding: 8px 1
   <section class="grid2" id="ctl-only">
     <div class="card">
       <h2>Devices</h2>
-      <div class="sub">What each device is doing, from packet sizes and timing only (no content is read). Wrong? Correct it; your answer always wins.</div>
+      <div class="sub">Estimated activity from packet sizes and timing. Labels can change with traffic. A device appears after observed traffic; this is not a Wi-Fi association list. <a href="/queues">Open queues and priority evidence</a></div>
       <div class="tablewrap"><table>
         <thead><tr><th>Device</th><th>Doing</th><th>Confidence</th><th>Speed</th><th></th></tr></thead>
         <tbody id="devices"><tr><td colspan="5" class="muted">No traffic seen yet.</td></tr></tbody>
@@ -143,7 +143,7 @@ footer { color: var(--ink2); font-size: 12px; text-align: center; padding: 8px 1
     </div>
     <div class="card">
       <h2>Prioritise my call</h2>
-      <div class="sub">Time-limited priority for one device's calls and games. Expires by itself; downloads always keep a share.</div>
+      <div class="sub">Time-limited priority for this device’s UDP traffic. UDP can include calls, games and QUIC downloads. Check applied rules and packet counters in the queue dashboard.</div>
       <div id="intent-box"></div>
       <div class="row">
         <label for="in-host">Device</label>
@@ -384,11 +384,12 @@ function devices(flows) {
     d.kbit += f.kbit_s; d.by[f.label] = (d.by[f.label] || 0) + f.kbit_s;
     d.conf[f.label] = Math.max(d.conf[f.label] || 0, f.confidence); d.corrected = d.corrected || f.user_corrected;
   }
-  const hosts = Object.keys(per).sort((a, b) => per[b].kbit - per[a].kbit);
+  const hosts = Object.keys(per).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
   const sel = $("in-host"), keep = sel.value;
   const known = new Set(hosts);
   sel.innerHTML = hosts.map(h => `<option>${esc(h)}</option>`).join("") || `<option value="">(no device seen yet)</option>`;
   if (keep && known.has(keep)) sel.value = keep;
+  else sel.selectedIndex = -1;
   if (!hosts.length) { $("devices").innerHTML = `<tr><td colspan="5" class="muted">No traffic seen yet.</td></tr>`; return; }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#devices")) return; // do not redraw under the user's hand
   $("devices").innerHTML = hosts.map(h => {
@@ -512,7 +513,7 @@ async function start() {
     $("ln-go").onclick = () => post("/line", {down_mbit: Number(r.value)}).then(l => { recordLine(l.down_mbit); toast(`Line set to ${l.down_mbit} Mbit/s. VeriQoS is not told; watch it find out.`); }).catch(e => toast(e.message));
   }
   $("in-go").onclick = () => {
-    const h = $("in-host").value; if (!h) return toast("No device to prioritise yet");
+    const h = $("in-host").value; if (!h) return toast("Select a device first");
     post("/intent", {hosts: [h], minutes: Number($("in-min").value), who: "dashboard"}).then(() => toast(`Prioritising ${h}; checking for 5 s…`)).catch(e => toast(e.message));
   };
   $("bad").onclick = () => post("/policy", {autorate: false, down_mbit: Math.round(plan.down * 1.2), who: "demo-operator"})

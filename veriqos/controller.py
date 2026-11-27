@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config as CFG
 import runner as RUN
+import queueview
 from history import History
 from marker import Marker
 
@@ -1336,9 +1337,11 @@ def make_handler(ctl):
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
-            if u.path in ("/", "/dashboard"):            # the dashboard page (job 7): one static file
+            if u.path in ("/", "/dashboard", "/queues"):            # the dashboard page (job 7): one static file
                 try:
-                    page = open(DASHBOARD, "rb").read()
+                    page_path = os.path.join(os.path.dirname(DASHBOARD), "queues.html") if u.path == "/queues" else DASHBOARD
+                    with open(page_path, "rb") as page_file:
+                        page = page_file.read()
                 except OSError:
                     return self.reply(404, {"error": "dashboard.html missing"})
                 self.send_response(200)
@@ -1347,6 +1350,9 @@ def make_handler(ctl):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return self.wfile.write(page)
+            if u.path == "/queue-state":
+                host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
+                return self.reply(*queueview.inspect(ctl, RUNNER, host))
             if u.path == "/line":                        # outside the lock: it waits on the network
                 return self.reply(*ctl.line_proxy("GET"))
             if u.path == "/history":                     # outside the lock: History has its own; SQL may take ms
