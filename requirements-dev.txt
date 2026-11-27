@@ -1,2 +1,2 @@
 # Report generator smoke test
-matplotlib==3.10.7+dfsg1
+matplotlib==3.10.7
