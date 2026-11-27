@@ -213,7 +213,8 @@ class FlowWatch:
                             "proto": key[0], "home_port": key[2], "label": label, "detected": v["label"],
                             "confidence": v["conf"], "user_corrected": corrected, "kbit_s": v["kbps"],
                             "kept_as_realtime": bool(v["sticky"]) and not corrected,
-                            "stable_windows": v["streak"], "why": v["reasons"]})
+                            "stable_windows": v["streak"], "why": v["reasons"],
+                            "age_s": round(time.time() - v["last"], 1)})   # since the flow was last seen
             return out
 
     def devices(self):

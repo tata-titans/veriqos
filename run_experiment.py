@@ -17,6 +17,10 @@
   sudo python3 run_experiment.py drop6      the speed-drop test with the call and download over IPv6
   sudo python3 run_experiment.py h2h        busy evening: cake-autorate (open-source rival) vs VeriQoS
   sudo python3 run_experiment.py realmode   speed drop, VeriQoS in REAL-ROUTER mode (ICMP reflector + nftables)
+  -- live mode: REAL INTERNET (see LIVE.md) --
+  sudo python3 run_experiment.py live_drop  real download + call; the line cap (EMULATED) drops 20 -> 8 -> 20
+  sudo python3 run_experiment.py live_drop --line http://10.42.0.1:8090   same, cap on the line laptop (hotspot)
+  sudo python3 run_experiment.py live_real  real download + call on the real line, nothing emulated
 Every scenario runs 10 times by default (--repeats N to change).
 
 Every run starts from a clean, freshly built lab (reset), sets the fake
@@ -165,7 +169,26 @@ SCENARIOS = {
         "modes": ["cake_static", "veriqos", "veriqos_icmp"],
         "events": [(10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
     },
+    # ---- LIVE: real internet (lab.sh live-up). Real HTTPS download from Cloudflare, call = ICMP echo to 1.1.1.1
+    # ---- every 20 ms. Only the line cap is EMULATED (line/line.py: in the VM, or on the line laptop with --line URL).
+    "live_drop": {
+        "about": ("REAL INTERNET: work call (ping to 1.1.1.1 every 20 ms) during a real 8-stream HTTPS download from 10 s; "
+                  "the line cap (EMULATED with netem) drops 20 -> 8 Mbit/s at 30 s and returns to 20 at 60 s"),
+        "plan": (20, 4), "duration": 80, "live": True, "drop_to": 8,
+        "modes": ["fifo", "cake_static", "veriqos"],
+        "events": [(10, "download"), (30, "line 8 4"), (60, "line 20 4")],
+    },
+    "live_real": {
+        "about": ("REAL INTERNET, NOTHING EMULATED: work call (ping to 1.1.1.1 every 20 ms) during a real 8-stream HTTPS "
+                  "download from 10 s, on the real line as it is (no cap). Plan speed = a speed test just before each run"),
+        "plan": None, "duration": 60, "live": True,
+        "modes": ["fifo", "veriqos"],
+        "events": [(10, "download")],
+    },
 }
+LIVE_CALL_DST = "1.1.1.1"           # not a VeriQoS reflector (configs/live.json), so the call probe is independent
+LINE = os.path.join(HERE, "line", "line.py")
+LIVE_LINE = "vm"                    # --line: "vm" (cap in vq-wan), a line laptop URL, or "none"
 
 
 KEEP_AWAKE = False
@@ -400,6 +423,127 @@ def one_run(sc_name, sc, mode, rundir):
     lab("down", env=env)
 
 
+# ------------------------------------------------------------------ live mode (real internet)
+def set_line(down, up, rundir):
+    """Change the EMULATED line cap. 'vm' = line.py inside vq-wan; a URL = the line laptop's API (line.py serve).
+    Any failure stops the run: a run whose line did not change cannot be reported as a speed-drop test."""
+    if LIVE_LINE == "none":
+        raise RuntimeError("this scenario changes the line speed, but --line none was given")
+    if LIVE_LINE == "vm":
+        env = dict(os.environ, VQ_LINE_STATE=os.path.join(rundir, "line_state.json"))
+        r = subprocess.run(["python3", LINE, "--netns", "vq-wan", "--down-dev", "w-in", "--up-dev", "w-out",
+                            "set", str(down), str(up)], capture_output=True, text=True, env=env)
+        if r.returncode:
+            raise RuntimeError(f"line cap failed: {r.stderr.strip() or r.stdout.strip()}")
+        return json.loads(r.stdout)
+    import urllib.request
+    req = urllib.request.Request(LIVE_LINE.rstrip("/") + "/line", method="POST",
+                                 data=json.dumps({"down_mbit": down, "up_mbit": up}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=6) as r:
+        st = json.load(r)
+    if st.get("down_mbit") != float(down):
+        raise RuntimeError(f"line laptop did not apply {down} Mbit/s: {st}")
+    return st
+
+
+def speed_test(rundir):
+    """Real line speed right now (no shaping anywhere): 8 s download + 6 s upload from the home side."""
+    res = {}
+    for name, extra, dur in (("down", [], 8), ("up", ["--upload", "--upload-mb", "1", "--streams", "4"], 6)):
+        out = os.path.join(rundir, f"speedtest_{name}.csv")
+        subprocess.run(["ip", "netns", "exec", "vq-home", "python3", PROBE, "web", "--src", DL4, "--duration", str(dur),
+                        "--out", out, *extra], capture_output=True)
+        try:
+            s = json.load(open(out + ".summary.json"))
+        except (OSError, ValueError):
+            s = {"ok": False, "bytes": 0}
+        if not s.get("ok"):
+            raise RuntimeError(f"speed test ({name}) failed: {s.get('first_errors')}")
+        res[name] = round(s["bytes"] * 8 / 1e6 / dur, 1)
+    return res
+
+
+def one_run_live(sc_name, sc, mode, rundir):
+    os.makedirs(rundir, exist_ok=True)
+    lab("live-down")                                   # journaled: removes only an earlier live lab, nothing else
+    lab("live-up")
+    failed, procs, ctrl, wdog, dl = None, [], None, None, None
+    t0, D, capacity, events = time.time(), sc["duration"], [], []
+    plan, emulation = sc["plan"] or (0, 0), "n/a (run failed before the line was set)"
+    try:
+        r = subprocess.run(["bash", LAB, "live-selftest"], capture_output=True, text=True)
+        open(os.path.join(rundir, "selftest.txt"), "w").write(r.stdout + r.stderr)
+        if r.returncode:
+            raise RuntimeError("live-selftest failed (no internet from the home side?)")
+        if sc["plan"]:
+            plan = sc["plan"]
+            set_line(*plan, rundir)
+            line_where = "line laptop " + LIVE_LINE if LIVE_LINE.startswith("http") else "vq-wan in this VM"
+            emulation = (f"Real internet (Cloudflare HTTPS, ICMP to {LIVE_CALL_DST}); line cap EMULATED with netem "
+                         f"(line/line.py, {line_where}, 1000-packet buffer, no extra delay)")
+        else:
+            st = speed_test(rundir)
+            plan = (st["down"], st["up"])
+            emulation = (f"Real internet, real line, nothing emulated (except that the router is a VM namespace). "
+                         f"Plan = speed test before the run: {st['down']} down / {st['up']} up Mbit/s")
+        env = dict(os.environ, PLAN_DOWN_MBIT=str(plan[0]), PLAN_UP_MBIT=str(plan[1]), CAKE_EXTRA="nat")
+        lab("mode", "veriqos" if mode.startswith("veriqos") else mode, env=env)
+        if mode.startswith("veriqos"):
+            cfg = os.path.join(CONFIGS, "live.json")
+            ctrl = bg("vq-rtr", ["python3", CTRL, "--config", cfg, "--plan-down", str(plan[0]), "--plan-up", str(plan[1]),
+                                 "--logdir", rundir, "--state-dir", rundir], out=os.path.join(rundir, "controller.out"))
+            wdog = bg("vq-rtr", ["python3", WATCHDOG, "--config", cfg, "--state-dir", rundir, "--logdir", rundir],
+                      out=os.path.join(rundir, "watchdog.out"))
+        time.sleep(4)                                  # controller learns the normal delay
+        t0 = time.time()
+        procs = [bg("vq-home", ["python3", PROBE, "counter", "--dev", "eth0", "--duration", str(D),
+                                "--out", os.path.join(rundir, "download_counter.csv")]),
+                 bg("vq-home", ["python3", PROBE, "pingcall", "--dst", LIVE_CALL_DST, "--src", CALL4, "--duration", str(D),
+                                "--out", os.path.join(rundir, "call.csv")], out=os.path.join(rundir, "call.out"))]
+        capacity.append((0.0, plan[0]))
+        for t, what in sc["events"]:
+            time.sleep(max(0, t0 + t - time.time()))
+            events.append({"t": round(time.time() - t0, 3), "what": what})
+            if what == "download":
+                dl = bg("vq-home", ["python3", PROBE, "web", "--src", DL4, "--streams", "8", "--duration", str(D - t - 1),
+                                    "--out", os.path.join(rundir, "web.csv")], out=os.path.join(rundir, "web.out"))
+            elif what.startswith("line"):
+                _, d, u = what.split()
+                events[-1]["line"] = set_line(float(d), float(u), rundir)
+                capacity.append((round(time.time() - t0, 3), float(d)))
+        for p in procs:
+            p.wait()
+        if dl:
+            dl.wait(timeout=30)
+            try:
+                s = json.load(open(os.path.join(rundir, "web.csv.summary.json")))
+                if not s.get("ok"):
+                    failed = f"download traffic failed: {s.get('first_errors')}"
+            except (OSError, ValueError):
+                failed = "download traffic wrote no summary"
+        with open(os.path.join(rundir, "qdisc_end.txt"), "w") as f:
+            f.write(subprocess.run(["ip", "netns", "exec", "vq-rtr", "tc", "-s", "qdisc"], capture_output=True,
+                                   text=True).stdout)
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as e:
+        failed = str(e)
+    finally:
+        for p in [ctrl, wdog, dl] + procs:
+            stop(p)
+        if sc["plan"] and LIVE_LINE.startswith("http"):
+            try:
+                set_line(*sc["plan"], rundir)          # leave the line laptop at the plan speed
+            except Exception:
+                pass
+        lab("live-down")
+    json.dump({"scenario": sc_name, "about": sc["about"], "mode": mode, "t0": t0, "duration": D,
+               "plan_mbit": list(plan), "events": events, "capacity_down_mbit": capacity, "params": {},
+               "live": True, "line": LIVE_LINE, "failed": failed, "emulation": emulation, "keep_awake": False},
+              open(os.path.join(rundir, "meta.json"), "w"), indent=2)
+    if failed:
+        print(f"      RUN FAILED (kept, excluded from the report): {failed}")
+
+
 def versions(path):
     def out(cmd):
         try:
@@ -430,9 +574,12 @@ def main():
     p.add_argument("--start", type=int, default=1, help="number of the first run (with --root)")
     p.add_argument("--no-report", action="store_true")
     p.add_argument("--events-extra", nargs="*", default=[], help="extra events at 2 s, e.g. capture capture:wan0")
+    p.add_argument("--line", default="vm", help="live tests: who caps the line - 'vm' (vq-wan in this VM), "
+                   "a line laptop URL like http://10.42.0.1:8090 (line/line.py serve), or 'none'")
     a = p.parse_args()
-    global KEEP_AWAKE
+    global KEEP_AWAKE, LIVE_LINE
     KEEP_AWAKE = a.keepawake
+    LIVE_LINE = a.line
     if os.geteuid() != 0:
         sys.exit("Please run with sudo")
     sc = dict(SCENARIOS[a.scenario])
@@ -450,7 +597,7 @@ def main():
     for r in range(a.start, a.start + reps):   # interleave modes so slow drift affects all equally
         for m in modes:
             print(f"  run {r}  mode={m}  ({sc['duration']} s)")
-            one_run(a.scenario, sc, m, os.path.join(root, m, f"run{r}"))
+            (one_run_live if sc.get("live") else one_run)(a.scenario, sc, m, os.path.join(root, m, f"run{r}"))
     if a.no_report:
         return
     print("Making the report...")

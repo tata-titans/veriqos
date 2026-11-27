@@ -1,0 +1,21 @@
+{
+  "_about": "LIVE lab in the VM (lab.sh live-up): real internet behind the router namespace, VeriQoS configured exactly as on a real router (ICMP timestamps to public servers, nftables marking, NAT). The line cap, if any, is EMULATED by line/line.py in vq-wan or on the line laptop. plan_* = the line cap in use (run_experiment passes it).",
+  "name": "live",
+  "label": "VM live lab · real internet",
+  "plan_down_mbit": 20, "plan_up_mbit": 4,
+  "min_down_mbit": 2, "min_up_mbit": 1,
+  "down_dev": "lan0", "up_dev": "wan0", "lan_dev": "lan0",
+  "lan_prefixes": ["10.0.1.0/24"],
+  "_probe": "9.9.9.9 and 149.112.112.112 answered ICMP timestamps from the VM on 26 Nov; 8.8.8.8 is pinged (round trip). 1.1.1.1 is left free for the call probe.",
+  "probe": {"mode": "icmp", "reflectors": ["9.9.9.9", "149.112.112.112", "8.8.8.8"]},
+  "marker": "nft",
+  "cake_down_opts": "diffserv4 dual-dsthost nat",
+  "cake_up_opts": "diffserv4 dual-srchost nat",
+  "detect": {"enabled": true, "auto_protect": false, "side": "wan"},
+  "_api_bind": "inside the vq-rtr namespace only; lab.sh live-up forwards the VM's port 8080 to it, so the Mac browser can open http://<VM address>:8080/",
+  "api_bind": "0.0.0.0",
+  "line_api": "http://10.99.0.1:8090",
+  "_history": "dashboard history (10 min / 1 h / 1 day graphs); kept 7 days, ~2.5 MB per day",
+  "history": "/var/lib/veriqos/history-live.sqlite",
+  "state_dir": "/run/veriqos"
+}

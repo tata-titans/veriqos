@@ -22,6 +22,10 @@ Keys (all optional; missing keys take the lab values below):
               act on it; side = where it listens: "wan" (up_dev, before our own shaper: recommended, measured
               better) or "lan" (lan_dev)
   state_dir   where heartbeat, user corrections and logs live
+  api_bind    address the API + dashboard listen on (default 127.0.0.1 = router only; on a router use the
+              LAN address so phones/laptops in the home can open the dashboard. The API has no login: LAN only)
+  line_api    optional URL of a line laptop (line/line.py serve) for the dashboard's line-speed slider
+  label       optional text shown on the dashboard (e.g. "VM live lab · real internet")
 """
 import ipaddress, json, os
 
@@ -39,8 +43,10 @@ DEFAULTS = {
     "cake_down_opts": "diffserv4 dual-dsthost", "cake_up_opts": "diffserv4 dual-srchost",
     "failsafe_down_mbit": None, "failsafe_up_mbit": None,      # None = 18% of the plan (the "CAKE fixed low" setting)
     "detect": {"enabled": True, "auto_protect": False, "side": "wan"},
-    "api_port": 8080,
+    "api_port": 8080, "api_bind": "127.0.0.1", "line_api": None, "label": "",
     "state_dir": "/run/veriqos",
+    "history": None,   # path of the dashboard history file (SQLite); None = no history (lab experiments)
+    "exec": None,   # None = shape on this machine; split mode: {"ssh": {"host": ..., "key": ..., "known_hosts": ...}}
 }
 
 
@@ -79,6 +85,15 @@ def validate(cfg):
         ipaddress.ip_network(p)
     if cfg["marker"] not in ("tc", "nft"):
         raise ValueError("config: marker must be 'tc' or 'nft'")
+    if cfg.get("history") is not None and not (isinstance(cfg["history"], str) and cfg["history"]):
+        raise ValueError("config: history must be null or a file path")
+    ex = cfg.get("exec")
+    if ex is not None:
+        if not (isinstance(ex, list) and ex) and not (isinstance(ex, dict) and isinstance(ex.get("ssh"), dict)
+                                                      and ex["ssh"].get("host") and ex["ssh"].get("known_hosts")):
+            raise ValueError("config: exec must be null, a command list, or {'ssh': {'host', 'known_hosts', ...}}")
+        if cfg["detect"].get("enabled"):
+            raise ValueError("config: the live detector needs the router's packets; set detect.enabled=false in split mode")
     mode = cfg["probe"].get("mode")
     if mode == "veriqos":
         ipaddress.ip_address(cfg["probe"]["reflector"])

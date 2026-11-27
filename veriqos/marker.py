@@ -25,9 +25,17 @@ def run(cmd, stdin=None):
 
 
 class Marker:
-    def __init__(self, kind, down_dev, up_dev, lane="1:3"):
+    def __init__(self, kind, down_dev, up_dev, lane="1:3", runner=None):
+        """runner: None = run here (default); else a runner.LocalRunner/ShellRunner (split mode, SPLIT-01)."""
         self.kind, self.down_dev, self.up_dev, self.lane = kind, down_dev, up_dev, lane
+        self.runner = runner
         self.groups = {"intent": [], "auto": []}
+
+    def _run(self, cmd, stdin=None):
+        if self.runner is None:
+            return run(cmd, stdin)
+        r = self.runner.run(cmd, stdin=stdin)
+        return r.ok, r.msg
 
     # rule = {"host": "10.0.1.10", "proto": 17 or 6 or None, "port": 40000 or None}
     def set_group(self, group, rules):
@@ -47,13 +55,13 @@ class Marker:
             for g in self.groups:
                 ok = self._tc_group(g)[0] and ok
             return ok, ""
-        return run(["nft", "delete", "table", "inet", NFT_TABLE]) if self._nft_exists() else (True, "")
+        return self._run(["nft", "-f", "-"], stdin=f"table inet {NFT_TABLE} {{}}\ndelete table inet {NFT_TABLE}\n")
 
     # ---------------- tc u32 ----------------
     def _tc_group(self, group):
         for dev in (self.down_dev, self.up_dev):
             for v in (4, 6):
-                run(["tc", "filter", "del", "dev", dev, "parent", "1:", "prio", TC_PRIO[(group, v)]])
+                self._run(["tc", "filter", "del", "dev", dev, "parent", "1:", "prio", TC_PRIO[(group, v)]])
         ok_all, errs = True, []
         for r in self.groups[group]:
             ip = ipaddress.ip_address(r["host"])
@@ -67,15 +75,12 @@ class Marker:
                 if r.get("port"):
                     cmd += ["match", field, port_where, str(int(r["port"])), "0xffff"]
                 cmd += ["action", "skbedit", "priority", self.lane]
-                ok, err = run(cmd)
+                ok, err = self._run(cmd)
                 if not ok:
                     ok_all = False; errs.append(err)
         return ok_all, "; ".join(errs)
 
     # ---------------- nftables ----------------
-    def _nft_exists(self):
-        return run(["nft", "list", "table", "inet", NFT_TABLE])[0]
-
     def _nft_all(self):
         lines = []
         for group, rules in self.groups.items():
@@ -93,6 +98,6 @@ class Marker:
                         m += f" th {port_dir} {int(r['port'])}"
                     lines.append(f'    {m} meta priority set {self.lane} comment "{group}"')
         script = (f"table inet {NFT_TABLE} {{}}\ndelete table inet {NFT_TABLE}\n"
-                  f"table inet {NFT_TABLE} {{\n  chain fwd {{\n    type filter hook forward priority mangle; policy accept;\n"
+                  f"table inet {NFT_TABLE} {{\n  chain vq_forward {{\n    type filter hook forward priority mangle; policy accept;\n"
                   + "\n".join(lines) + "\n  }\n}\n")
-        return run(["nft", "-f", "-"], stdin=script)
+        return self._run(["nft", "-f", "-"], stdin=script)

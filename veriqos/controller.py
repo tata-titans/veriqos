@@ -31,14 +31,20 @@ Only packet timing, header fields and byte counters are used. No user data is re
 Where it runs (lab, Ubuntu laptop router, OpenWrt) is set by a config file
 (see config.py and configs/). Talk to it with ./vq (127.0.0.1:8080 on the router).
 """
-import argparse, ipaddress, json, os, resource, signal, socket, statistics
-import struct, subprocess, sys, threading, time
-from collections import deque
+import argparse, ipaddress, json, math, os, resource, signal, socket, statistics
+import struct, sys, threading, time, urllib.parse, urllib.request
+from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config as CFG
+import runner as RUN
+from history import History
 from marker import Marker
+
+# Where tc / nft / counters live. LocalRunner = this machine (lab, single-box router).
+# Split mode (SPLIT-01) swaps in a ShellRunner to the router; set once in Controller.__init__.
+RUNNER = RUN.LocalRunner()
 
 # ---------------- settings (all in one place, all explainable) ----------------
 TICK_S = 0.2              # how often the controller decides
@@ -68,6 +74,11 @@ PROBE_UNDO = 0.98         # an undone probe goes 2% below where it started, so t
 WARMUP_S = 3.0            # first 3 s: only learn the normal delay, change nothing
 BUSY_LOAD = 0.75          # only slow down if traffic really fills >= 75% of our limit...
 DROP_FROM_PEAK = 0.85     # ...or if throughput fell below 85% of its recent peak (line got slower)
+SLOWER_NEEDS_BUSY = 0.75  # CTRL-01: "line got slower" only if the recent peak really FILLED >= 75% of our limit. When we
+                          # were not the bottleneck, a throughput fall is just less demand and a delay rise is outside the
+                          # router (noisy mobile line: 17 -> 1.8 Mbit/s on an idle line, P1 26 Nov) -> no line-slower cut
+SLOWER_MAX_CUT = 0.50     # CTRL-01: one line-slower cut never goes below half the old limit (a real drop still settles
+                          # in 2 cuts, ~0.4 s apart; a wrong reading can no longer jump straight to the minimum)
 PEAK_WINDOW_S = 2.0
 KNEE_MEMORY_S = 10.0      # forget the "queue started here" speed after 10 s (then probing past it is allowed again;
                           # a real speed-up is caught at once by the burst check, which clears this memory)
@@ -111,6 +122,7 @@ AUTO_PAUSE_S = 60.0       # after a guard switched the priority off, no automati
 FLOOR_SHARE = 0.25        # bulk floor: everyone else keeps >= 25% of the speed limit while a priority is on...
 FLOOR_BAD_S = 2           # ...checked every second; 2 bad seconds in a row (while they had data waiting) = switch off
 HEARTBEAT_EVERY_S = 0.2   # the watchdog expects a heartbeat at least every 2 s
+FAIR_FRESH_S = 3.0        # dashboard fairness: a download flow not seen in the last detector window counts as 0
 # CAKE diffserv4 lanes: 1:1 Bulk, 1:2 Best effort, 1:3 Video, 1:4 Voice.
 # Measured in this lab: the Voice lane serves data in 300-byte turns, so a
 # bursty video call queues up there (more delay, some loss). The Video lane
@@ -122,6 +134,7 @@ INTENT_TIN = int(INTENT_LANE.split(":")[1]) - 1     # index in CAKE's statistics
 
 HDR = struct.Struct("!Qdd")
 THDR = struct.Struct("!4sIII")       # b"TRN1", train id, index, packets in train
+DASHBOARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
 
 
 # Kernel receive timestamps: the time the packet really arrived, not the time a
@@ -147,8 +160,37 @@ def recv_ts(s, n):
 
 
 def tc(*args):
-    r = subprocess.run(["tc", *args], capture_output=True, text=True)
-    return r.returncode == 0, (r.stderr or r.stdout).strip()
+    r = RUNNER.run(["tc", *args])
+    return r.ok, r.msg
+
+
+# ---------------- dashboard metrics (plain functions, unit-tested) ----------------
+def jain(xs):
+    """Jain's fairness index over the devices that WANT bandwidth: 1.0 = all get the same speed, 1/n = one
+    gets everything. A stalled device counts as 0 (that is exactly the unfairness to show), never dropped.
+    None if fewer than 2 devices, or if nobody got anything (nothing to compare)."""
+    xs = [max(0.0, float(x)) for x in xs]
+    if len(xs) < 2 or sum(xs) <= 0:
+        return None
+    return sum(xs) ** 2 / (len(xs) * sum(x * x for x in xs))
+
+
+def jitter_ms(groups):
+    """Jitter like RFC 3550: average change in delay between consecutive packets, in ms. `groups` maps each
+    reflector to its round trips in arrival order (reflectors are never mixed: their normal delays differ)."""
+    diffs = [abs(b - a) for v in groups.values() for a, b in zip(v, v[1:])]
+    return 1000 * statistics.mean(diffs) if diffs else None
+
+
+def mos_estimate(rtt_ms, jitter, loss_pct):
+    """Estimated call quality 1-5 (MOS) from lag, jitter and loss: the simplified ITU-T G.107 E-model of
+    Cole & Rosenbluth (2001), G.711 voice, random loss. One-way delay = half the round trip + a jitter
+    buffer of 2 x jitter + 10 ms packetisation. An ESTIMATE, not a listening test."""
+    d = rtt_ms / 2 + 2 * jitter + 10
+    i_d = 0.024 * d + (0.11 * (d - 177.3) if d > 177.3 else 0)
+    i_e = 30 * math.log(1 + 15 * loss_pct / 100)
+    r = max(0.0, min(100.0, 94.2 - i_d - i_e))
+    return 1 + 0.035 * r + 7e-6 * r * (r - 60) * (100 - r)
 
 
 class Direction:
@@ -177,6 +219,8 @@ class Direction:
         self.slow_check = None               # {"t", "before", "tid"}: a "line slower" cut waiting for its check
 
     def tx_bytes(self):
+        if RUNNER.remote:                    # split mode: the counter lives on the router
+            return int(RUNNER.read(f"/sys/class/net/{self.dev}/statistics/tx_bytes", timeout=1.0))
         try:
             with open(f"/sys/class/net/{self.dev}/statistics/tx_bytes") as f:
                 return int(f.read())
@@ -211,7 +255,11 @@ class Controller:
             "up": Direction("up", a.cfg["up_dev"], a.plan_up * 1000 * START_FRACTION,
                             a.plan_up * 1000 * CEILING_FRACTION, a.min_up * 1000),
         }
-        self.marker = Marker(a.cfg["marker"], a.cfg["down_dev"], a.cfg["up_dev"], INTENT_LANE)
+        global RUNNER
+        if a.cfg.get("exec"):
+            RUNNER = RUN.from_config(a.cfg["exec"])
+        self.marker = Marker(a.cfg["marker"], a.cfg["down_dev"], a.cfg["up_dev"], INTENT_LANE,
+                             runner=RUNNER if RUNNER.remote else None)
         self.auto = []                       # flows protected automatically (rules)
         self.auto_pause_until = 0.0
         self.floor = None                    # bulk-floor guard state
@@ -235,8 +283,18 @@ class Controller:
         os.makedirs(a.logdir, exist_ok=True)
         self.tick_log = open(os.path.join(a.logdir, "controller_ticks.jsonl"), "w")
         self.dec_log = open(os.path.join(a.logdir, "decisions.jsonl"), "w")
+        self.metrics_log = open(os.path.join(a.logdir, "metrics.jsonl"), "w")
         self.decisions = deque(maxlen=20)
+        self.receipts = deque(maxlen=100)    # dashboard feed: every decision that has a plain-English receipt
+        hp = getattr(a, "history", None) or a.cfg.get("history")
+        self.history = History(hp) if hp else None   # dashboard 10 min / 1 h / 1 day graphs
         self.t_start = time.time()
+        # dashboard metrics (job 7): one point per second, last 10 minutes; see metrics_tick()
+        self.metrics = deque(maxlen=600)
+        self.p_sent = deque()                # (send time, probe id) of speed-checker packets, for probe loss
+        self.p_got = set()                   # probe ids that came back
+        self.rtt_acc = []                    # (reflector, round trip s) of speed-checker packets this second
+        self.m_prev = None                   # previous second's counters
 
     # ---------------- logging ----------------
     def decide(self, event, detail, receipt=None):
@@ -245,6 +303,10 @@ class Controller:
             d["receipt"] = receipt
         self.dec_log.write(json.dumps(d) + "\n"); self.dec_log.flush()
         self.decisions.append(d)
+        if receipt:
+            self.receipts.append(d)
+            if getattr(self, "history", None):
+                self.history.event(d["t"], event, receipt, self.cfg.get("name", ""))
 
     # ---------------- job 1: speed checker ----------------
     def start_probes(self):
@@ -265,6 +327,7 @@ class Controller:
                     s.sendto(HDR.pack(seq, time.time(), 0.0), (self.a.reflector, 9000))
                 except OSError:
                     pass
+                self.p_sent.append((time.time(), seq))   # deque.append is thread-safe: no lock, no delay
                 seq += 1
                 nxt += PROBE_EVERY_S
                 if time.time() >= next_train or self.train_asap:
@@ -289,10 +352,12 @@ class Controller:
                     with self.lock:
                         self.trains.setdefault(tid, []).append((idx, t, len(data), n))
                     continue
-                _, t_send, t_srv = HDR.unpack_from(data)
+                seq, t_send, t_srv = HDR.unpack_from(data)
                 with self.lock:
                     self.samples.append((t_srv - t_send, t - t_srv))
                     self.last_reply = t
+                    self.p_got.add(seq)
+                    self.rtt_acc.append(("srv", t - t_send))
 
         for f in (sender, receiver):
             threading.Thread(target=f, daemon=True).start()
@@ -356,6 +421,7 @@ class Controller:
                     s.sendto(pkt, (r, 0))
                 except OSError:
                     pass
+                self.p_sent.append((t, seq))      # deque.append is thread-safe: no lock, no delay
                 nxt += ICMP_EVERY_S
 
         def push_min(r, t, up, down):
@@ -399,6 +465,8 @@ class Controller:
                     # (upload delay, download delay) above this reflector's normal, same shape as the lab probe
                     self.samples.append((up - b_up, down - b_down))
                     self.last_reply = t
+                    self.p_got.add(rseq)
+                    self.rtt_acc.append((r, t - t_send))
 
         for f in (sender, receiver):
             threading.Thread(target=f, daemon=True).start()
@@ -416,7 +484,13 @@ class Controller:
             else:
                 d.base_ms = min(lowest, d.base_ms + BASELINE_RISE_MS)
             d.delta_ms = owd - d.base_ms
-        b = d.tx_bytes()
+        try:
+            b = d.tx_bytes()
+        except (OSError, ValueError) as e:   # split mode: router did not answer in time -> keep the limit, try next tick
+            d.counter_misses = getattr(d, "counter_misses", 0) + 1
+            if d.counter_misses in (1, 10, 100):
+                self.decide("counter_unavailable", d.name, f"{d.dev} byte counter unavailable ({e}); limit unchanged")
+            return
         achieved = 0.0 if d.prev_bytes is None else (b - d.prev_bytes) * 8 / 1000 / (now - d.prev_t)
         d.prev_bytes, d.prev_t = b, now
         load = achieved / d.rate_kbit
@@ -540,7 +614,7 @@ class Controller:
         if d.delta_ms > BLOAT_MS:
             # "Line got slower" = delay is up AND throughput really fell (not just low demand).
             line_slower = (achieved > MIN_FLOW_KBIT and load < 0.95 and achieved < DROP_FROM_PEAK * peak
-                           and STEP_DOWN * achieved < 0.97 * old)
+                           and STEP_DOWN * achieved < 0.97 * old and peak >= SLOWER_NEEDS_BUSY * old)
             # A jump that the line cannot carry: delay high and far less gets through than the new limit.
             line_slower = line_slower or (now - d.jump_t < JUMP_VERIFY_S and
                                           MIN_FLOW_KBIT < achieved < JUMP_WRONG_FILL * old)
@@ -548,7 +622,9 @@ class Controller:
             if line_slower:
                 # the line carries less than our limit: it got slower. Act at once
                 # (no waiting) and jump straight to 80% of what really gets through.
-                new, why = STEP_DOWN * achieved, "line slower: cut to 80% of real throughput"
+                new, why = max(STEP_DOWN * achieved, SLOWER_MAX_CUT * old), "line slower: cut to 80% of real throughput"
+                if new > STEP_DOWN * achieved:
+                    why = "line slower: cut by half (step limit; 80% of real throughput would be lower)"
                 if d.name == "down":
                     self.train_est.clear()    # burst readings from before the drop are no longer valid
             elif recent_cut and load >= PROBE_OK_FILL:
@@ -678,9 +754,9 @@ class Controller:
         return ok
 
     def cake_tins(self, dev):
-        r = subprocess.run(["tc", "-s", "-j", "qdisc", "show", "dev", dev], capture_output=True, text=True)
+        r = RUNNER.run(["tc", "-s", "-j", "qdisc", "show", "dev", dev], timeout=1.0)
         try:
-            for q in json.loads(r.stdout):
+            for q in json.loads(r.out):
                 if q.get("kind") == "cake":
                     return q["tins"]
         except ValueError:
@@ -927,6 +1003,52 @@ class Controller:
             "fixed speed " + ", ".join(f"{k} {body[k + '_mbit']} Mbit/s" for k in ("down", "up") if k + "_mbit" in body))
         return self.propose(who, desc, apply)
 
+    def api_experiment(self, body):
+        """A/B experiments on a real router (tools/real_ab.py). NOT a user feature and NOT self-checked: an
+        experiment needs each setting to stay put for the whole phase, so it is logged as an experiment instead.
+          none  - CAKE removed from both directions (the router's normal queues), autorate off; still measuring
+          fixed - CAKE at fixed down_mbit / up_mbit, autorate off
+          auto  - CAKE back at 95% of the plan, VeriQoS adapting (normal operation)"""
+        mode = body.get("mode")
+        if mode not in ("none", "fixed", "auto"):
+            return 400, {"error": "mode must be none, fixed or auto"}
+        if self.pending:
+            return 409, {"error": "a change is still being checked; try again in a few seconds"}
+        if self.intent:
+            self.intent_filters(self.intent["hosts"], add=False)
+            self.intent = None
+        opts = {"down": self.cfg["cake_down_opts"], "up": self.cfg["cake_up_opts"]}
+        errs = []
+        if mode == "none":
+            for k, d in self.dirs.items():
+                ok, err = tc("qdisc", "del", "dev", d.dev, "root")
+                if not ok and "No such file" not in err and "Cannot delete qdisc with handle of zero" not in err:
+                    errs.append(f"{d.dev}: {err}")
+            self.policy = {"autorate": False, "experiment": "none"}
+        else:
+            for k, d in self.dirs.items():
+                if mode == "fixed":
+                    want = float(body.get(f"{k}_mbit") or 0) * 1000
+                    if want <= 0:
+                        return 400, {"error": f"fixed needs {k}_mbit"}
+                else:
+                    want = d.max_kbit / CEILING_FRACTION * START_FRACTION
+                d.rate_kbit = int(max(d.min_kbit, want if mode == "fixed" else min(d.max_kbit, want)))
+                ok, err = tc("qdisc", "replace", "dev", d.dev, "root", "handle", "1:", "cake", "bandwidth",
+                             f"{d.rate_kbit}kbit", *opts[k].split())
+                if not ok:
+                    errs.append(f"{d.dev}: {err}")
+                d.probe, d.knee_kbit, d.no_cut_until, d.cuts, d.slow_check = None, None, 0.0, deque(), None
+            self.policy = {"autorate": mode == "auto", "experiment": mode}
+            if self.cfg["marker"] == "tc":
+                self.intent_filters([], add=False)
+        rates = {k: round(d.rate_kbit / 1000, 2) for k, d in self.dirs.items()}
+        desc = {"none": "CAKE OFF (router's normal queues)", "fixed": f"fixed CAKE {rates['down']}/{rates['up']} Mbit/s",
+                "auto": f"VeriQoS auto from {rates['down']}/{rates['up']} Mbit/s"}[mode]
+        self.decide("experiment", mode, f"{time.strftime('%H:%M:%S')} EXPERIMENT phase: {desc} (not self-checked)"
+                    + (f" ERRORS: {'; '.join(errs)}" if errs else ""))
+        return (500 if errs else 200), {"mode": mode, "rates_mbit": rates, "errors": errs}
+
     def api_intent(self, body):
         try:
             hosts = [str(ipaddress.ip_address(h)) for h in body.get("hosts", [])]
@@ -1010,6 +1132,121 @@ class Controller:
             self.flow_log.write(json.dumps({"t": round(time.time(), 3), "flows": self.watch.snapshot()}) + "\n")
             self.flow_log.flush()
 
+    # ---------------- job 7: dashboard metrics ----------------
+    def metrics_tick(self, now):
+        """Once a second: the six numbers the brief asks the dashboard to show (latency, jitter, loss,
+        throughput, queue depth, fairness), plus the speed limits and an estimated call-quality score.
+        Read-only: nothing here changes a setting. Also written to metrics.jsonl for the reports."""
+        if self.m_prev and now - self.m_prev["t"] < 1.0:
+            return
+        # probe loss: speed-checker packets sent 2-3 s ago (they had 2 s to come back)
+        while self.p_sent and self.p_sent[0][0] < now - 3.0:
+            self.p_got.discard(self.p_sent.popleft()[1])
+        sent = got = 0
+        for t, k in list(self.p_sent):
+            if t >= now - 2.0:
+                break
+            sent += 1
+            got += k in self.p_got
+        loss = round(100 * (sent - got) / sent, 1) if sent >= 5 else None
+        acc, self.rtt_acc = self.rtt_acc, []
+        groups = defaultdict(list)
+        for r, rt in acc:
+            groups[r].append(rt)
+        rtt = statistics.median(rt for _, rt in acc) * 1000 if acc else None
+        jit = jitter_ms(groups)
+        # Rule: a value that could not be observed is None (shown as "–"), never a made-up 0.
+        cur = {"t": now, "bytes": {}, "cake": {}}
+        for k, d in self.dirs.items():
+            try:
+                cur["bytes"][k] = d.tx_bytes()
+            except OSError:
+                cur["bytes"][k] = None
+            tins = self.cake_tins(d.dev)
+            cur["cake"][k] = None if not tins else (
+                sum(t.get("sent_packets", 0) for t in tins), sum(t.get("drops", 0) for t in tins),
+                sum(t.get("backlog_bytes", 0) for t in tins))
+        p = {"t": round(now, 2),
+             "rtt_ms": round(rtt, 1) if rtt is not None else None,
+             "jitter_ms": round(jit, 2) if jit is not None else None,
+             "probe_loss_pct": loss,
+             "added_ms": {k: round(d.delta_ms, 1) for k, d in self.dirs.items()},
+             "limit_mbit": {k: (None if getattr(self, "policy", {}).get("experiment") == "none" else round(d.rate_kbit / 1000, 2))
+                            for k, d in self.dirs.items()},
+             "experiment": getattr(self, "policy", {}).get("experiment"),
+             "mbit": {}, "queue_ms": {}, "cake_drop_pct": {}}
+        prev = self.m_prev
+        for k, d in self.dirs.items():
+            c = cur["cake"][k]
+            p["queue_ms"][k] = round(c[2] * 8 / max(d.rate_kbit, 1), 1) if c else None   # bytes waiting / limit
+            p["mbit"][k] = p["cake_drop_pct"][k] = None
+            if not prev:
+                continue
+            dt = now - prev["t"]
+            if prev["bytes"].get(k) is not None and cur["bytes"][k] is not None:
+                p["mbit"][k] = round((cur["bytes"][k] - prev["bytes"][k]) * 8 / 1e6 / dt, 2)
+            pc = prev["cake"].get(k)
+            if c and pc:
+                ds, dd = c[0] - pc[0], c[1] - pc[1]
+                if ds + dd > 0:                # no packets this second: drop rate is unknown, not 0%
+                    p["cake_drop_pct"][k] = round(100 * dd / (ds + dd), 2)
+        # Fairness, OBSERVED only (the dashboard cannot know who would like more): among home devices whose
+        # flows the detector labels as downloads in the last 10 s. A device whose download stalled this window
+        # counts as 0 Mbit/s, so a starved device shows up instead of disappearing. Experiments use the known
+        # offered load instead (make_report). Calls/games use little on purpose and are not counted.
+        if self.watch:
+            per = defaultdict(float)
+            for f in self.watch.snapshot():
+                if f["label"] == "bulk":
+                    fresh = f.get("age_s", 0.0) <= FAIR_FRESH_S
+                    per[f["home"]] += f["kbit_s"] if fresh else 0.0
+            vals = list(per.values())
+            p["bulk_devices"] = len(vals)
+            fj = jain(vals)
+            p["fairness"] = round(fj, 3) if fj is not None else None
+            p["slowest_bulk_mbit"] = round(min(vals) / 1000, 2) if len(vals) >= 2 else None
+        if rtt is not None and jit is not None and loss is not None:
+            p["mos"] = round(mos_estimate(rtt, jit, loss), 2)
+        else:
+            p["mos"] = None                    # not enough measured to estimate
+        self.metrics.append(p)
+        if getattr(self, "history", None):
+            self.history.record(p, self.cfg.get("name", ""))
+        self.m_prev = cur
+        self.metrics_log.write(json.dumps(p) + "\n")
+        self.metrics_log.flush()
+
+    def api_metrics(self, since):
+        return 200, {"points": [p for p in self.metrics if p["t"] > since],
+                     "note": "measured once a second by the controller; mos is an ESTIMATE (simplified ITU-T G.107)"}
+
+    def api_receipts(self):
+        return 200, {"receipts": [{"t": d["t"], "event": d["event"], "receipt": d["receipt"]}
+                                  for d in self.receipts]}
+
+    def api_info(self):
+        return 200, {"name": self.cfg.get("name"), "plan_mbit": {"down": self.a.plan_down, "up": self.a.plan_up},
+                     "probe": self.cfg["probe"].get("mode"), "marker": self.cfg["marker"],
+                     "lan_prefixes": self.cfg["lan_prefixes"], "line_api": bool(self.cfg.get("line_api")),
+                     "label": self.cfg.get("label", ""), "max_intent_min": MAX_INTENT_MIN,
+                     "history": bool(self.history),
+                     "labels": ["interactive", "video_call", "bulk", "clear"]}
+
+    def line_proxy(self, method, body=None):
+        """Optional: pass the dashboard's "judge's choice" slider on to the line laptop (line/line.py serve).
+        Only the line speed changes there; VeriQoS itself is not told - it has to notice by measuring."""
+        url = self.cfg.get("line_api")
+        if not url:
+            return 404, {"error": "no line control configured (config: line_api)"}
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url.rstrip("/") + "/line", data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=4) as r:
+                return r.status, json.load(r)
+        except Exception as e:                # line laptop off or unreachable: say so, change nothing
+            return 502, {"error": f"line control at {url} not reachable: {e}"}
+
     # ---------------- main loop ----------------
     def loop(self):
         self.start_probes()
@@ -1046,6 +1283,7 @@ class Controller:
                 self.auto_protect(now)
                 self.log_flows()
                 self.heartbeat(now)
+                self.metrics_tick(now)
                 if self.intent and now > self.intent["expires"]:
                     self.intent_filters(self.intent["hosts"], add=False)
                     self.decide("intent_expired", ", ".join(self.intent["hosts"]))
@@ -1069,7 +1307,9 @@ class Controller:
             json.dump({"cpu_seconds": ru.ru_utime + ru.ru_stime, "wall_seconds": wall,
                        "cpu_percent_of_one_core": 100 * (ru.ru_utime + ru.ru_stime) / max(wall, 1e-9),
                        "detector_cpu_seconds": round(self.watch.cpu_s, 3) if self.watch else None}, f)
-        self.tick_log.close(); self.dec_log.close()
+        self.tick_log.close(); self.dec_log.close(); self.metrics_log.close()
+        if self.history:
+            self.history.close()
 
 
 def make_handler(ctl):
@@ -1095,11 +1335,43 @@ def make_handler(ctl):
                 return None
 
         def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            if u.path in ("/", "/dashboard"):            # the dashboard page (job 7): one static file
+                try:
+                    page = open(DASHBOARD, "rb").read()
+                except OSError:
+                    return self.reply(404, {"error": "dashboard.html missing"})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return self.wfile.write(page)
+            if u.path == "/line":                        # outside the lock: it waits on the network
+                return self.reply(*ctl.line_proxy("GET"))
+            if u.path == "/history":                     # outside the lock: History has its own; SQL may take ms
+                if not ctl.history:
+                    return self.reply(404, {"error": "history is off (config 'history' or --history PATH)"})
+                w = urllib.parse.parse_qs(u.query).get("window", ["10m"])[0]
+                try:
+                    return self.reply(200, ctl.history.query(w))
+                except ValueError:
+                    return self.reply(400, {"error": "window must be 10m, 1h, 1d, 7d or seconds"})
             with ctl.lock:
-                if self.path == "/status":
+                if u.path == "/status":
                     self.reply(*ctl.api_status())
-                elif self.path == "/flows":
+                elif u.path == "/flows":
                     self.reply(*ctl.api_flows())
+                elif u.path == "/metrics":
+                    try:
+                        since = float(urllib.parse.parse_qs(u.query).get("since", ["0"])[0])
+                    except ValueError:
+                        since = 0.0
+                    self.reply(*ctl.api_metrics(since))
+                elif u.path == "/receipts":
+                    self.reply(*ctl.api_receipts())
+                elif u.path == "/info":
+                    self.reply(*ctl.api_info())
                 else:
                     self.reply(404, {"error": "not found"})
 
@@ -1107,11 +1379,15 @@ def make_handler(ctl):
             b = self.body()
             if b is None:
                 return self.reply(400, {"error": "bad JSON"})
+            if self.path == "/line":
+                return self.reply(*ctl.line_proxy("POST", b))
             with ctl.lock:
                 if self.path == "/policy":
                     self.reply(*ctl.api_policy(b))
                 elif self.path == "/intent":
                     self.reply(*ctl.api_intent(b))
+                elif self.path == "/experiment":
+                    self.reply(*ctl.api_experiment(b))
                 elif self.path == "/correct":
                     self.reply(*ctl.api_correct(b))
                 else:
@@ -1132,6 +1408,7 @@ def main():
     p.add_argument("--state-dir", help="heartbeat + corrections (default: config state_dir)")
     p.add_argument("--auto-protect", action="store_true", help="act on the detector (same as detect.auto_protect)")
     p.add_argument("--no-detect", action="store_true", help="turn the live detector off")
+    p.add_argument("--history", help="keep dashboard history in this SQLite file (overrides config 'history')")
     a = p.parse_args()
     cfg = CFG.load(a.config)
     if a.plan_down:
@@ -1153,7 +1430,7 @@ def main():
     os.makedirs(a.logdir, exist_ok=True)
     json.dump(cfg, open(os.path.join(a.logdir, "config_used.json"), "w"), indent=2)
     ctl = Controller(a)
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(ctl))
+    srv = ThreadingHTTPServer((cfg.get("api_bind", "127.0.0.1"), a.port), make_handler(ctl))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

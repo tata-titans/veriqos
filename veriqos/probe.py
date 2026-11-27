@@ -12,10 +12,12 @@
   chunks   server side: hands out video "chunks" over TCP (like a streaming CDN)
   tv       client side: a TV streaming video - fetches one chunk every few
            seconds and records whether each chunk arrived before it was needed
+  pingcall live mode: call-like lag probe to a real internet server (ICMP echo every 20 ms)
+  web      live mode: real internet download (or --upload) over N parallel HTTPS connections
 
 Only packet timing and sizes are used. No real user data is read.
 """
-import argparse, csv, os, socket, struct, sys, threading, time
+import argparse, csv, json, os, socket, struct, sys, threading, time
 
 HDR = struct.Struct("!Qdd")          # seq, t_send, t_server
 VHDR = struct.Struct("!QQd")         # seq, frame, t_send
@@ -286,6 +288,156 @@ def run_tv(a):
     print(f"tv: {len(rows)} chunks, {sum(1 for r in rows if r[3] is None or r[3] > r[4])} late", file=sys.stderr)
 
 
+# ------------------------------------------------------------------ live mode (real internet)
+def _icmp_csum(b):
+    if len(b) % 2:
+        b += b"\0"
+    v = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    v = (v >> 16) + (v & 0xFFFF)
+    v += v >> 16
+    return (~v) & 0xFFFF
+
+
+def run_pingcall(a):
+    """Call-like lag probe for the REAL internet: public servers do not echo our UDP probe, but they
+    answer ping. One small ICMP echo every 20 ms (like the voice part of a call), round trip recorded.
+    Same CSV as `call` (t_server is empty), so the reports read it unchanged. Needs root (raw socket)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+    if a.src:
+        s.bind((a.src, 0))
+    s.settimeout(0.2)
+    enable_kernel_ts(s)
+    ident = (os.getpid() ^ int(time.time() * 1000)) & 0xFFFF
+    sent, got = {}, {}
+    pad = b"\0" * max(0, a.size - 28 - 8)            # size = whole IP packet, like `call`
+    stop = time.time() + a.duration
+
+    def receiver():
+        while time.time() < stop + 1.0:
+            try:
+                data, _, t = recv_ts(s, 2048)
+            except (socket.timeout, OSError):
+                continue
+            icmp = data[(data[0] & 0x0F) * 4:]
+            if len(icmp) < 8:
+                continue
+            typ, _, _, rid, rseq = struct.unpack_from("!BBHHH", icmp)
+            if typ == 0 and rid == ident and rseq in sent and rseq not in got:
+                got[rseq] = t
+
+    th = threading.Thread(target=receiver, daemon=True)
+    th.start()
+    seq, nxt, n = 0, time.time(), 0
+    order = []
+    while nxt < stop:
+        now = time.time()
+        if now < nxt:
+            time.sleep(nxt - now)
+        seq = (seq + 1) & 0xFFFF
+        if seq in sent:                               # 16-bit wrap (after ~22 min at 50/s): keep the old result
+            order.append((seq, sent.pop(seq), got.pop(seq, None)))
+        hdr = struct.pack("!BBHHH", 8, 0, 0, ident, seq) + pad
+        pkt = struct.pack("!BBHHH", 8, 0, _icmp_csum(hdr), ident, seq) + pad
+        t_send = time.time()
+        try:
+            s.sendto(pkt, (a.dst, 0))
+        except OSError:
+            pass
+        sent[seq] = t_send
+        n += 1
+        nxt += a.interval
+    th.join()
+    rows = order + [(q, ts, got.get(q)) for q, ts in sent.items()]
+    rows.sort(key=lambda r: r[1])
+    with open(a.out, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["seq", "t_send", "t_server", "t_recv"])
+        for i, (q, ts, tr) in enumerate(rows):
+            w.writerow([i, f"{ts:.6f}", "", f"{tr:.6f}" if tr else ""])
+    print(f"pingcall to {a.dst}: sent {n}, lost {sum(1 for r in rows if r[2] is None)}", file=sys.stderr)
+
+
+# Public speed-test files, first one that answers is used; a worker moves to the next on an HTTP 4xx/5xx.
+# Checked from the VM on 26 Nov: OVH ~38 Mbit/s; Cloudflare rate-limits (429) after repeated tests and
+# refuses >= 100 MB per request (403).
+DEFAULT_DOWN_URLS = ["https://proof.ovh.net/files/1Gb.dat",
+                     "https://speed.cloudflare.com/__down?bytes=50000000"]
+DEFAULT_UP_URL = "https://speed.cloudflare.com/__up"
+
+
+def run_web(a):
+    """Real internet bulk traffic (a big download, or an upload) with N parallel HTTPS connections,
+    from one home device (--src). Content is thrown away; only byte counts are kept. Per-second
+    bytes go to --out (the reports use the interface counter, this is a cross-check)."""
+    import http.client, ssl, urllib.parse
+    stop = time.time() + a.duration
+    urls = a.url or ([DEFAULT_UP_URL] if a.upload else DEFAULT_DOWN_URLS)
+    ctx = ssl.create_default_context()
+    lock = threading.Lock()
+    per_s, errors = {}, []
+    body = b"\0" * (a.upload_mb * 1_000_000) if a.upload else None
+
+    def add(n):
+        with lock:
+            k = int(time.time())
+            per_s[k] = per_s.get(k, 0) + n
+
+    def worker(i):
+        k = 0                                         # every worker starts on the first server...
+        while time.time() < stop:
+            u = urllib.parse.urlsplit(urls[k % len(urls)])
+            path = u.path + ("?" + u.query if u.query else "")
+            left = stop - time.time()
+            try:
+                cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+                kw = {"context": ctx} if u.scheme == "https" else {}
+                c = cls(u.hostname, u.port, timeout=min(10, max(1, left)), source_address=(a.src, 0) if a.src else None, **kw)
+                if a.upload:
+                    c.request("POST", path, body=body, headers={"Content-Type": "application/octet-stream"})
+                    r = c.getresponse(); r.read()
+                    if not 200 <= r.status < 300:      # rejected upload: the bytes did not count
+                        raise OSError(f"HTTP {r.status}")
+                    add(len(body))
+                else:
+                    c.request("GET", path, headers={"User-Agent": "veriqos-lab"})
+                    r = c.getresponse()
+                    if r.status != 200:
+                        raise OSError(f"HTTP {r.status}")
+                    while time.time() < stop:
+                        chunk = r.read(65536)
+                        if not chunk:
+                            break
+                        add(len(chunk))
+                c.close()
+            except Exception as e:                    # network hiccup: note it, try again...
+                with lock:
+                    errors.append(f"{time.time():.1f} {u.hostname} {type(e).__name__}: {e}"[:160])
+                if "HTTP 4" in str(e) or "HTTP 5" in str(e):
+                    k += 1                            # ...on the next server if this one refused (e.g. 429 rate limit)
+                time.sleep(0.5)
+
+    ths = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(a.streams)]
+    for t in ths:
+        t.start()
+    while time.time() < stop:
+        time.sleep(0.5)
+    with open(a.out, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["t", "bytes"])
+        for k in sorted(per_s):
+            w.writerow([k, per_s[k]])
+    total = sum(per_s.values())
+    ok = total >= a.min_bytes
+    with open(a.out + ".summary.json", "w") as f:        # the runner reads this: a run with no traffic is FAILED
+        json.dump({"ok": ok, "bytes": total, "min_bytes": a.min_bytes, "errors": len(errors),
+                   "first_errors": errors[:5], "urls": urls, "streams": a.streams, "upload": a.upload}, f, indent=1)
+    print(f"web {'upload' if a.upload else 'download'}: {total * 8 / 1e6 / a.duration:.1f} Mbit/s average, "
+          f"{len(errors)} errors" + (f" (first: {errors[0]})" if errors else "") + ("" if ok else " -> FAILED"),
+          file=sys.stderr)
+    sys.stderr.flush()
+    os._exit(0 if ok else 3)                          # do not wait for half-finished requests
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -312,9 +464,21 @@ def main():
     tv.add_argument("--port", type=int, default=9200)
     tv.add_argument("--kbit", type=float, default=3000); tv.add_argument("--chunk-s", type=float, default=4.0)
     tv.add_argument("--duration", type=float, required=True); tv.add_argument("--out", required=True)
+    pc = sub.add_parser("pingcall")
+    pc.add_argument("--dst", required=True); pc.add_argument("--src")
+    pc.add_argument("--interval", type=float, default=0.02)
+    pc.add_argument("--size", type=int, default=172)
+    pc.add_argument("--duration", type=float, required=True); pc.add_argument("--out", required=True)
+    wb = sub.add_parser("web")
+    wb.add_argument("--src"); wb.add_argument("--url", action="append", help="repeat for several servers")
+    wb.add_argument("--streams", type=int, default=8)
+    wb.add_argument("--upload", action="store_true"); wb.add_argument("--upload-mb", type=int, default=10)
+    wb.add_argument("--min-bytes", type=int, default=1_000_000, help="fewer bytes in total = FAILED (exit 3)")
+    wb.add_argument("--duration", type=float, required=True); wb.add_argument("--out", required=True)
     a = p.parse_args()
     {"echo": run_echo, "call": run_call, "vserver": run_vserver, "video": run_video,
-     "counter": run_counter, "chunks": run_chunks, "tv": run_tv}[a.cmd](a)
+     "counter": run_counter, "chunks": run_chunks, "tv": run_tv,
+     "pingcall": run_pingcall, "web": run_web}[a.cmd](a)
 
 
 if __name__ == "__main__":

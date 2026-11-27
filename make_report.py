@@ -309,10 +309,11 @@ def draw_band(ax, pts, st, label=None, alpha=0.16):
     ax.plot(t, m, color=st["color"], lw=st["lw"], ls=st["ls"], label=label or st["label"])
 
 
-def footnote(fig, n, extra=""):
-    fig.text(0.06, 0.005, f"Measured in VeriQoS Lab, {n} runs per setting: line = median, band = middle 50% of runs. "
-             "ISP line EMULATED with Linux netem (10 ms each way, 1000-packet buffer). " + extra, fontsize=7.5,
-             color=INK2, wrap=True)
+def footnote(fig, n, extra="", live_text=None):
+    where = (f"Measured on the REAL internet, {n} runs per setting: line = median, band = middle 50% of runs. {live_text}. "
+             if live_text else f"Measured in VeriQoS Lab, {n} runs per setting: line = median, band = middle 50% of runs. "
+             "ISP line EMULATED with Linux netem (10 ms each way, 1000-packet buffer). ")
+    fig.text(0.06, 0.005, where + extra, fontsize=7.5, color=INK2, wrap=True)
 
 
 AWAKE_NOTE = ("Before traffic starts, the idle virtual machine wakes its timers late, adding 10-70 ms in EVERY "
@@ -347,7 +348,7 @@ def fig_timeline(runs_by_mode, path, title):
         st = STYLE[m]
         draw_band(a1, band(runs, lambda r: r["call"], 0.5), st)
         draw_band(a2, band(runs, lambda r: r["rate"], 1.0, statistics.mean), st, label="_")
-        if m in ("veriqos", "veriqos_icmp") and runs[0].get("shaper"):
+        if m in ("veriqos", "veriqos_icmp") and runs[0].get("shaper"):   # also live runs (VeriQoS's own limit)
             sp = band(runs, lambda r: r["shaper"], 0.5)
             a2.plot([p[0] for p in sp], [p[1] for p in sp], color=st["color"], lw=1.0, ls=":",
                     label=f"{SHORT[m]} speed limit (its own estimate, median)")
@@ -355,7 +356,10 @@ def fig_timeline(runs_by_mode, path, title):
     xs, ys = [], []
     for (ta, ca), (tb, _) in zip(cap, cap[1:] + [(D, None)]):
         xs += [ta, tb]; ys += [ca, ca]
-    a2.plot(xs, ys, color=INK, lw=1.0, ls=(0, (4, 3)), label="Real line speed (emulated)")
+    meta = any_run["meta"]
+    line_label = ("Line speed: speed test before the run (real)" if meta.get("scenario") == "live_real"
+                  else "Line cap (emulated)" if meta.get("live") else "Real line speed (emulated)")
+    a2.plot(xs, ys, color=INK, lw=1.0, ls=(0, (4, 3)), label=line_label)
     for ax in (a1, a2):
         ax.set_xlim(0, D - 1.5)            # last second = traffic shutting down
     plain_log(a1, [20, 30, 50, 100, 200, 500, 1000])
@@ -371,17 +375,56 @@ def fig_timeline(runs_by_mode, path, title):
     for t in leg.get_texts():
         t.set_color(INK)
     fig.suptitle(title, x=0.06, y=0.99, ha="left", fontsize=13, color=INK, fontweight="bold")
-    footnote(fig, len(next(iter(runs_by_mode.values()))), awake_note(runs_by_mode))
+    footnote(fig, len(next(iter(runs_by_mode.values()))), "" if meta.get("live") else awake_note(runs_by_mode),
+             live_text=meta.get("emulation") if meta.get("live") else None)
     fig.subplots_adjust(left=0.08, right=0.98, top=0.80, bottom=0.11, hspace=0.12)
     fig.savefig(path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
 
 
-def report_drop(root, runs_by_mode, extra_metrics=(), title=None):
+def report_live(root, runs_by_mode):
+    """Real-internet tests (run_experiment.py live_drop / live_real). Same table as the lab drop test, with
+    the live line speeds; settings labelled for what they are; every run states what was real and what emulated."""
     any_run = next(iter(runs_by_mode.values()))[0]
-    t_drop = event_time(any_run, "wan 20") or 30
-    t_back = event_time(any_run, "wan 100") or 60
+    meta = any_run["meta"]
+    plan = meta["plan_mbit"][0]
+    for m, lab_label in (("cake_static", "CAKE, fixed at 95% of the line cap"),):
+        STYLE[m] = dict(STYLE[m], label=lab_label)
+    STYLE["veriqos"] = dict(STYLE["veriqos"], label="VeriQoS (real-router mode: ICMP + nftables)")
+    note = [f"\n**What was real:** {meta['emulation']}. Every run started from a fresh live lab. The real internet "
+            "changes from minute to minute, so runs of different settings are interleaved (run 1 of each, then run 2 ...).\n"]
+    if meta["scenario"] == "live_real":
+        plans = {m: [r["meta"]["plan_mbit"] for r in rs] for m, rs in runs_by_mode.items()}
+        note.append("Speed test before each run (down/up Mbit/s): " +
+                    "; ".join(f"{SHORT.get(m, m)} " + ", ".join(f"{d:g}/{u:g}" for d, u in v) for m, v in plans.items()) + "\n")
+        D = meta["duration"]
+        metrics = [
+            ("Call extra delay p95, before the download (ms)", lambda r: added_p95(r, 2, 10), "{:.0f}"),
+            ("Call extra delay p95, during the download (ms)", lambda r: added_p95(r, 15, D - 2), "{:.0f}"),
+            ("Call packets >15 ms late, during the download (%)", lambda r: late_pct(r, 15, D - 2), "{:.1f}"),
+            ("Call packets lost (%)", lambda r: loss_pct(r, 10, D), "{:.1f}"),
+            ("Download (Mbit/s)", lambda r: mbit(r, 15, D - 2), "{:.1f}"),
+            ("Download as % of the speed test", lambda r: 100 * mbit(r, 15, D - 2) / r["meta"]["plan_mbit"][0], "{:.0f}"),
+            ("Controller CPU (% of 1 core)", lambda r: r.get("cpu"), "{:.1f}"),
+        ]
+        return table_report(root, runs_by_mode, metrics, "real internet, real line", any_run, extra_md=note,
+                            fig=lambda: fig_timeline(runs_by_mode, os.path.join(root, "timeline.png"),
+                                                     "Real internet: a call during a real download (nothing emulated)"))
+    drop = meta.get("events") and next((e for e in meta["events"] if e["what"].startswith("line")), None)
+    low = float(drop["what"].split()[1]) if drop else plan
+    return report_drop(root, runs_by_mode, title="Real internet: a call during a real download when the line cap drops "
+                       f"{plan:g} -> {low:g} Mbit/s (cap emulated)", drop_ev=f"line {low:g}", back_ev=f"line {plan:g}",
+                       full_mbit=plan, low_mbit=low, extra_md=note)
+
+
+def report_drop(root, runs_by_mode, extra_metrics=(), title=None, drop_ev="wan 20", back_ev="wan 100",
+                full_mbit=None, low_mbit=20, extra_md=()):
+    any_run = next(iter(runs_by_mode.values()))[0]
+    t_drop = event_time(any_run, drop_ev) or 30
+    t_back = event_time(any_run, back_ev) or 60
     D = any_run["meta"]["duration"]
+    full = full_mbit or any_run["meta"]["plan_mbit"][0]
+    live = any_run["meta"].get("live")
     metrics = [
         ("Call extra delay p95, full speed (ms)", lambda r: added_p95(r, 15, t_drop), "{:.0f}"),
         ("Call extra delay p95, after drop (ms)", lambda r: added_p95(r, t_drop, t_back), "{:.0f}"),
@@ -391,18 +434,21 @@ def report_drop(root, runs_by_mode, extra_metrics=(), title=None):
         ("Download, full speed (Mbit/s)", lambda r: mbit(r, 15, t_drop), "{:.1f}"),
         ("Download, after drop (Mbit/s)", lambda r: mbit(r, t_drop + 5, t_back), "{:.1f}"),
         ("Download, after speed returns (Mbit/s)", lambda r: mbit(r, t_back + 10, D - 2), "{:.1f}"),
-        ("Back to 90 Mbit/s after speed returns (s)", lambda r: full_speed_s(r, t_back, 90), "{:.1f}"),
-        ("Line-speed estimate error, full speed (%)", lambda r: est_err(r, 15, t_drop, any_run["meta"]["plan_mbit"][0]), "{:+.1f}"),
-        ("Line-speed estimate error, during drop (%)", lambda r: est_err(r, t_drop + 3, t_back, 20), "{:+.1f}"),
+        (f"Back to {0.9 * full:g} Mbit/s after speed returns (s)", lambda r: full_speed_s(r, t_back, 0.9 * full), "{:.1f}"),
+    ] + ([] if live else [   # real-router mode has no speed bursts: no line-speed estimate to grade
+        ("Line-speed estimate error, full speed (%)", lambda r: est_err(r, 15, t_drop, full), "{:+.1f}"),
+        ("Line-speed estimate error, during drop (%)", lambda r: est_err(r, t_drop + 3, t_back, low_mbit), "{:+.1f}"),
+    ]) + [
         ("Controller CPU (% of 1 core)", lambda r: r.get("cpu"), "{:.1f}"),
     ] + list(extra_metrics)
-    return table_report(root, runs_by_mode, metrics, "internet speed drop test", any_run, extra_md=[
+    return table_report(root, runs_by_mode, metrics, "internet speed drop test", any_run, extra_md=list(extra_md) + [
         "'Extra delay' = call delay minus the line's normal delay (lowest 1% of call delays in that run, "
-        "about the 20 ms round trip of the emulated line).\n",
+        + ("i.e. the real round trip to 1.1.1.1 at its quietest).\n" if live else
+           "about the 20 ms round trip of the emulated line).\n"),
         "'Call back to normal' = seconds until the call's typical delay (median per second) is less than 15 ms "
         "above normal and stays there for 3 s. The next column counts every single late packet.\n",
         "'Download, after speed returns' = average from 10 s after the speed returns until 2 s before the end. "
-        "The line is 100 Mbit/s; a router must stay a little below it to keep the queue (and the lag) away.\n"],
+        f"The line is {full:g} Mbit/s; a router must stay a little below it to keep the queue (and the lag) away.\n"],
         fig=lambda: fig_timeline(runs_by_mode, os.path.join(root, "timeline.png"),
                                  title or "A work call during a big download, when the internet suddenly slows down"))
 
@@ -442,7 +488,7 @@ def table_report(root, runs_by_mode, metrics, name, any_run, extra_md=(), fig=No
             if all(v is None for v in vals) and (title.startswith(("Controller CPU", "Line-speed", "Guard", "Auto-",
                                                                    "Watchdog", "Detector"))):
                 row.append("-"); continue
-            none_word = "never" if title.startswith(("Back to 90", "Auto-", "Watchdog")) else "not recovered"
+            none_word = "never" if title.startswith(("Back to ", "Auto-", "Watchdog")) else "not recovered"
             row.append(agg(vals, fmt, none_word))
             csv_rows.append([STYLE[mode]["label"], title] + csv_cells(vals))
         rows.append(row)
@@ -452,7 +498,10 @@ def table_report(root, runs_by_mode, metrics, name, any_run, extra_md=(), fig=No
     md += list(extra_md)
     md.append("| " + " | ".join(hdr) + " |\n|" + "---|" * len(hdr))
     md += ["| " + " | ".join(r) + " |" for r in rows]
-    md.append("\nAll values MEASURED in an emulated lab (Linux netem ISP line). Not a real ISP link.")
+    if any_run["meta"].get("live"):
+        md.append(f"\nAll values MEASURED on the real internet. {any_run['meta']['emulation']}.")
+    else:
+        md.append("\nAll values MEASURED in an emulated lab (Linux netem ISP line). Not a real ISP link.")
     if fig:
         fig()
     return ["Setting", "Metric", "median", "p25", "p75", "min", "max", "runs_with_value"], csv_rows, md
@@ -1049,10 +1098,15 @@ def send_gap(run):
 
 def main():
     root = sys.argv[1].rstrip("/")
-    runs_by_mode, paused = {}, []
+    runs_by_mode, paused, failed = {}, [], []
     for m in STYLE:
         dirs = sorted(glob.glob(os.path.join(root, m, "run*")), key=lambda p: int(p.rsplit("run", 1)[1]))
-        runs = [load_run(d) for d in dirs if os.path.exists(os.path.join(d, "meta.json"))]
+        dirs = [d for d in dirs if os.path.exists(os.path.join(d, "meta.json"))]
+        for d in list(dirs):                 # live runs that failed (no internet, HTTP errors, line not set): kept, not used
+            why = json.load(open(os.path.join(d, "meta.json"))).get("failed")
+            if why:
+                failed.append((m, os.path.basename(d), why)); dirs.remove(d)
+        runs = [load_run(d) for d in dirs]
         ok = [r for r in runs if send_gap(r) <= PAUSE_S]
         paused += [(m, os.path.basename(r["dir"]), send_gap(r)) for r in runs if send_gap(r) > PAUSE_S]
         if ok:
@@ -1064,7 +1118,11 @@ def main():
                      "guard": report_guard, "greedy": report_greedy, "idle": report_idle,
                      "classify": report_classify, "greedy_up": report_greedy_up,
                      "household": report_household, "detect": report_intent, "detect_late": report_intent, "crash": report_crash,
-                     "drop6": report_drop, "h2h": report_household, "realmode": report_drop}[sc](root, runs_by_mode)
+                     "drop6": report_drop, "h2h": report_household, "realmode": report_drop,
+                     "live_drop": report_live, "live_real": report_live}[sc](root, runs_by_mode)
+    if failed:
+        md.append("\nFAILED runs, left out (raw data kept in their folders): " +
+                  "; ".join(f"{STYLE[m]['label']} {r}: {w}" for m, r, w in failed))
     if paused:   # be open about every run that was left out
         md.append("\nLeft out (the virtual machine itself paused, so nothing in that run was measured): " +
                   ", ".join(f"{STYLE[m]['label']} {r} ({g:.1f} s pause)" for m, r, g in paused) +

@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriQoS Dashboard</title>
+<style>
+:root {
+  --bg: #f6f6f3; --card: #ffffff; --ink: #141413; --ink2: #5c5b57; --line: #e4e3df;
+  --down: #2a78d6; --up: #c2581d; --limit: #141413; --good: #138a5e; --warn: #b7791f; --bad: #c93b3b;
+  --chip: #efeee9;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151514; --card: #1e1e1c; --ink: #f2f1ec; --ink2: #a3a29c; --line: #34332f;
+          --down: #6aa6f0; --up: #f0915a; --limit: #f2f1ec; --good: #3dbb8a; --warn: #e0a640; --bad: #f07070;
+          --chip: #2a2a27; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* .grid2/.row set display, which would otherwise beat the hidden attribute */
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+header .site { color: var(--ink2); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.chip { padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 12.5px; white-space: nowrap; }
+.chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); font-weight: 600; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.tile .k { color: var(--ink2); font-size: 12px; }
+.tile .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .v small { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.tile .s { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 8px; }
+.card .sub { color: var(--ink2); font-size: 12px; margin: -4px 0 8px; }
+canvas { width: 100%; height: 220px; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink2); margin-top: 4px; }
+.legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { color: var(--ink2); font-weight: 500; font-size: 12px; }
+.tablewrap { overflow-x: auto; }
+button, select, input[type=number] { font: inherit; font-size: 13px; padding: 4px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+button { cursor: pointer; }
+button.primary { background: var(--down); border-color: var(--down); color: #fff; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+.feed { max-height: 320px; overflow-y: auto; font-size: 12.5px; }
+.feed div { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.feed .kept { color: var(--good); font-weight: 600; } .feed .undone { color: var(--bad); font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.muted { color: var(--ink2); }
+.intent { font-size: 15px; }
+.countdown { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+input[type=range] { width: min(100%, 260px); }
+#toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
+#toast.on { opacity: .95; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--card); padding: 5px 12px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+.hhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.hhead h2 { margin: 0; }
+.hgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; margin-top: 10px; }
+.hgrid h3 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+.readout { font-size: 12px; color: var(--ink2); min-height: 1.45em; font-variant-numeric: tabular-nums; }
+footer { color: var(--ink2); font-size: 12px; text-align: center; padding: 8px 16px 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>VeriQoS</h1>
+  <span class="site" id="site">connecting…</span>
+  <div class="chips" id="chips"></div>
+</header>
+<main>
+  <section class="tiles" aria-label="Live numbers">
+    <div class="tile"><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
+    <div class="tile"><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
+    <div class="tile"><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
+    <div class="tile"><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
+    <div class="tile"><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
+    <div class="tile"><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
+    <div class="tile"><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
+    <div class="tile"><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2 id="h2-lag">Lag added by the line</h2>
+      <div class="sub" id="sub-lag">Delay above normal, measured 20 times a second. Calls notice more than 15 ms.</div>
+      <canvas id="c-lag" aria-label="Lag chart"></canvas>
+      <div class="legend" id="lg-lag"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span><span><i style="background:var(--bad);height:1px"></i>15 ms</span></div>
+    </div>
+    <div class="card">
+      <h2 id="h2-speed">Download speed and VeriQoS limit</h2>
+      <div class="sub" id="sub-speed">VeriQoS keeps its limit just under the real line speed, so the queue stays where it can be controlled.</div>
+      <canvas id="c-speed" aria-label="Speed chart"></canvas>
+      <div class="legend" id="lg-speed"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--limit);height:1px"></i>VeriQoS limit</span><span id="lg-line" hidden><i style="background:var(--warn);height:1px"></i>line speed set by the line laptop</span></div>
+    </div>
+  </section>
+
+  <section class="card" id="hist">
+    <div class="hhead">
+      <h2>History</h2>
+      <div class="seg" role="group" aria-label="Time window">
+        <button data-w="10m" aria-pressed="true">10 min</button><button data-w="1h" aria-pressed="false">1 hour</button><button data-w="1d" aria-pressed="false">1 day</button>
+      </div>
+      <span class="muted" id="h-cov">&nbsp;</span>
+    </div>
+    <div class="hgrid">
+      <div><h3>Latency (round trip)</h3><canvas id="h-lat" aria-label="Latency history"></canvas>
+        <div class="legend"><span><i style="background:var(--down)"></i>average</span><span><i style="background:var(--bad);height:1px"></i>worst second</span><span><i style="background:var(--warn)"></i>jitter</span></div>
+        <div class="readout" id="r-lat"></div></div>
+      <div><h3>Speed</h3><canvas id="h-spd" aria-label="Speed history"></canvas>
+        <div class="legend" id="lg-hspd"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span><span><i style="background:var(--limit);height:1px"></i>VeriQoS download limit</span></div>
+        <div class="readout" id="r-spd"></div></div>
+      <div><h3 id="h3-q">Lag added by the router queue, and loss</h3><canvas id="h-q" aria-label="Queue and loss history"></canvas>
+        <div class="legend" id="lg-hq"><span><i style="background:var(--down)"></i>added lag, download (worst second)</span><span><i style="background:var(--up)"></i>added lag, upload (worst second)</span><span><i style="background:var(--bad)"></i>test-packet loss % (worst)</span></div>
+        <div class="readout" id="r-q"></div></div>
+    </div>
+    <div class="legend" style="margin-top:8px" id="lg-marks"><span><i style="background:var(--good);width:2px;height:10px"></i>change kept / priority on</span><span><i style="background:var(--bad);width:2px;height:10px"></i>rolled back / safe mode</span><span class="muted">Each point = average of the 1-second measurements in that slot; gaps = nothing measured.</span></div>
+  </section>
+
+  <section class="card" id="mon-note" hidden>
+    <h2>Why no devices or priority buttons here?</h2>
+    <div class="sub" style="margin:0">In this mode the Mac is just one user of the phone hotspot. The phone is the router, so this page can only
+    measure the Mac's own line: latency, jitter and loss with pings, the Mac's own traffic, and speed tests. Other devices on the hotspot never
+    pass through the Mac, so they can't be seen or prioritised. The device list, "Prioritise my call" and the demo controls work when VeriQoS
+    <b>is</b> the router (the VM lab, or the OpenWrt router box).</div>
+  </section>
+
+  <section class="grid2" id="ctl-only">
+    <div class="card">
+      <h2>Devices</h2>
+      <div class="sub">What each device is doing, from packet sizes and timing only (no content is read). Wrong? Correct it; your answer always wins.</div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Device</th><th>Doing</th><th>Confidence</th><th>Speed</th><th></th></tr></thead>
+        <tbody id="devices"><tr><td colspan="5" class="muted">No traffic seen yet.</td></tr></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>Prioritise my call</h2>
+      <div class="sub">Time-limited priority for one device's calls and games. Expires by itself; downloads always keep a share.</div>
+      <div id="intent-box"></div>
+      <div class="row">
+        <label for="in-host">Device</label>
+        <select id="in-host"></select>
+        <label for="in-min">for</label>
+        <select id="in-min"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
+        <span class="muted">min</span>
+        <button class="primary" id="in-go">Prioritise</button>
+      </div>
+      <h2 style="margin-top:16px">Demo controls</h2>
+      <div class="row" id="line-row" hidden>
+        <label for="ln-down">Line speed (judge's choice)</label>
+        <input type="range" id="ln-down" min="2" max="100" step="1" value="20">
+        <span id="ln-val" class="muted">20 Mbit/s</span>
+        <button id="ln-go">Set line</button>
+      </div>
+      <div class="row">
+        <button class="danger" id="bad">Push a bad setting</button>
+        <button id="auto">Auto-adjust on</button>
+        <span class="muted">VeriQoS checks every change for 5 s and undoes it if lag got worse.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 id="h2-feed">Decision receipts</h2>
+    <div class="sub" id="sub-feed">Every change, why it was made, lag before and after, and whether it was kept or undone.</div>
+    <div class="feed" id="feed"><div class="muted">No decisions yet.</div></div>
+  </section>
+</main>
+<footer id="foot">Numbers on this page are live measurements by the controller. Call quality is an estimate (simplified ITU-T G.107 E-model).</footer>
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const LABEL = {interactive: "call / game", video_call: "video call", bulk: "download", unknown: "not sure yet"};
+const WINDOW_S = 180;
+let MON = false;
+let info = {}, points = [], lastT = 0, intentExpires = null, lineDown = null, plan = {down: 100, up: 20};
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 3500); }
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, Object.assign({headers: {"Content-Type": "application/json"}, cache: "no-store"}, opts));
+  let body = {};
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+  return body;
+}
+const post = (path, obj, method = "POST") => api(path, {method, body: obj ? JSON.stringify(obj) : undefined});
+
+function fmt(v, d = 0) { return v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d); }
+
+// ---------------------------------------------------------------- chart (plain canvas)
+function chart(canvas, series, opts) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const span = opts.span || WINDOW_S, t0 = opts.t0 !== undefined ? opts.t0 : Date.now() / 1000 - span;
+  const L = 40, R = 8, T = 8, B = 20;
+  let ymax = opts.ymin || 1;
+  for (const s of series) for (const p of s.pts) if (p[0] >= t0 && p[1] !== null && p[1] > ymax) ymax = p[1];
+  const ystep = niceMax(ymax * 1.1 / 4); ymax = Math.ceil(ymax * 1.1 / ystep) * ystep;
+  const nt = Math.round(ymax / ystep);
+  const X = t => L + (t - t0) / span * (w - L - R), Y = v => T + (1 - v / ymax) * (h - T - B);
+  canvas._map = {t0, span, L, R, w};
+  g.font = "11px system-ui, sans-serif"; g.fillStyle = css("--ink2"); g.strokeStyle = css("--line"); g.lineWidth = 1;
+  for (let i = 0; i <= nt; i++) {
+    const v = ystep * i, y = Math.round(Y(v)) + .5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(Number.isInteger(+v.toFixed(6)) ? String(Math.round(v)) : v.toFixed(1), L - 6, y);
+  }
+  g.textAlign = "center"; g.textBaseline = "alphabetic";
+  if (opts.clock) {
+    const step = niceStep(span / 5), tzo = -new Date().getTimezoneOffset() * 60;   // ticks on local whole hours/minutes
+    for (let t = Math.ceil((t0 + tzo) / step) * step - tzo; t <= t0 + span; t += step) {
+      const d = new Date(t * 1000), x = X(t);
+      if (x < L + 12 || x > w - R - 12) continue;
+      g.fillText(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`, x, h - 4);
+    }
+  } else for (let s = 0; s <= span; s += 60) g.fillText(s === span ? "now" : `-${(span - s) / 60} min`, X(t0 + s), h - 4);
+  for (const e of opts.events || []) {
+    if (e.t < t0) continue;
+    g.fillStyle = css(e.color || (e.bad ? "--bad" : "--good")); g.globalAlpha = .55;
+    g.fillRect(Math.round(X(e.t)) - 1, T, 2, h - T - B); g.globalAlpha = 1;
+  }
+  for (const s of series) {
+    g.strokeStyle = css(s.color); g.lineWidth = s.width || 2; g.setLineDash(s.dash || []);
+    g.beginPath(); let pen = false;
+    let lastT = null;
+    for (const [t, v] of s.pts) {
+      if (t < t0 || v === null || v === undefined) { pen = false; continue; }
+      if (opts.gap && lastT !== null && t - lastT > opts.gap) pen = false;
+      lastT = t;
+      const x = X(t), y = Y(Math.min(v, ymax));
+      if (s.step && pen) g.lineTo(x, g._lastY);
+      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; g._lastY = y;
+    }
+    g.stroke(); g.setLineDash([]);
+    if (s.dots) {                                  // isolated values (e.g. one speed test per 15 min) as dots
+      g.fillStyle = css(s.color);
+      for (const [t, v] of s.pts) if (t >= t0 && v !== null && v !== undefined) { g.beginPath(); g.arc(X(t), Y(Math.min(v, ymax)), 3.5, 0, 7); g.fill(); }
+    }
+  }
+}
+function niceStep(s) { for (const m of [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200]) if (s <= m) return m; return 86400; }
+function niceMax(v) { const e = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * e) return m * e; return 10 * e; }
+
+function drawMon() {
+  const v = k => points.map(p => [p.t, p[k]]);
+  chart($("c-lag"), [{pts: v("jitter_ms"), color: "--warn", width: 1.5}, {pts: v("gw_rtt_ms"), color: "--up", width: 1.5},
+                     {pts: v("rtt_ms"), color: "--down"}], {ymin: 30});
+  chart($("c-speed"), [{pts: points.map(p => [p.t, p.mbit ? p.mbit.up : null]), color: "--up"},
+                       {pts: points.map(p => [p.t, p.mbit ? p.mbit.down : null]), color: "--down"}], {ymin: 2});
+}
+function tilesMon(p, st) {
+  if (!p) return;
+  const pt = p.per_target_ms || {};
+  $("t-rtt").innerHTML = `${fmt(p.rtt_ms)} <small>ms</small>`;
+  $("t-rtt-s").textContent = Object.entries(pt).map(([k, v]) => `${k} ${fmt(v)} ms`).join(" · ");
+  $("t-jit").innerHTML = `${fmt(p.jitter_ms, 1)} <small>ms</small>`;
+  $("t-loss").innerHTML = `${fmt(p.probe_loss_pct, 1)} <small>%</small>`;
+  $("t-loss-s").textContent = "pings, last 5 s";
+  const mb = p.mbit || {};
+  $("t-down").innerHTML = `${fmt(mb.down, 2)} <small>Mbit/s</small>`; $("t-down-s").textContent = "used by this Mac now";
+  $("t-up").innerHTML = `${fmt(mb.up, 2)} <small>Mbit/s</small>`; $("t-up-s").textContent = "used by this Mac now";
+  $("t-q").innerHTML = `${fmt(p.gw_rtt_ms, 1)} <small>ms</small>`;
+  $("t-q-s").textContent = st && st.gateway ? `Mac → ${st.gateway}${st.hotspot ? " (phone)" : ""}` : "";
+  const sp = st && st.speed_test;
+  $("t-fair").innerHTML = sp ? `${fmt(sp.mbit, 1)} <small>Mbit/s</small>` : "–";
+  $("t-fair-s").innerHTML = (st && st.speed_test_running) ? "testing now…"
+    : `${sp ? new Date(sp.t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + " · " : ""}${st && st.next_speed_test_s != null ? "next in " + Math.ceil(st.next_speed_test_s / 60) + " min · " : ""}<a href="#" id="st-go">test now</a>`;
+  const go = $("st-go"); if (go) go.onclick = e => { e.preventDefault(); post("/speedtest", {}).then(() => toast("Speed test started (10 s)")).catch(er => toast(er.message)); };
+  $("t-mos").textContent = fmt(p.mos, 1);
+  $("t-mos").style.color = p.mos >= 4 ? css("--good") : p.mos >= 3.6 ? css("--warn") : p.mos ? css("--bad") : "";
+}
+function applyMonitorMode() {
+  MON = true;
+  $("ctl-only").hidden = true; $("mon-note").hidden = false;
+  $("k-down").textContent = "Download (this Mac)"; $("k-up").textContent = "Upload (this Mac)";
+  $("k-q").textContent = "Phone / router link"; $("k-fair").textContent = "Speed test (download)";
+  $("h2-lag").textContent = "Latency and jitter, live (last 3 min)";
+  $("sub-lag").textContent = "Round trip to 1.1.1.1 and 8.8.8.8 (median each second), and to the phone/router itself. Measured with ping, 5 a second per target.";
+  $("lg-lag").innerHTML = `<span><i style="background:var(--down)"></i>internet latency</span><span><i style="background:var(--up)"></i>phone / router link</span><span><i style="background:var(--warn)"></i>jitter</span>`;
+  $("h2-speed").textContent = "This Mac's traffic, live";
+  $("sub-speed").textContent = "Bytes in and out of this Mac's network interface. Other devices on the hotspot are not counted.";
+  $("lg-speed").innerHTML = `<span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span>`;
+  $("h3-q").textContent = "Phone / router link, and loss";
+  $("lg-hq").innerHTML = `<span><i style="background:var(--up)"></i>Mac → phone/router round trip (worst second)</span><span><i style="background:var(--bad)"></i>ping loss % (worst)</span>`;
+  $("lg-hspd").innerHTML = `<span><i style="background:var(--down)"></i>Mac download</span><span><i style="background:var(--up)"></i>Mac upload</span><span><i style="background:var(--good)"></i>speed test result</span>`;
+  $("lg-marks").innerHTML = `<span><i style="background:var(--bad);width:2px;height:10px"></i>network changed (e.g. left the hotspot)</span><span><i style="background:var(--ink2);width:2px;height:10px"></i>monitor (re)started</span><span class="muted">Each point = average of the 1-second measurements in that slot; gaps = nothing measured.</span>`;
+  $("h2-feed").textContent = "Events"; $("sub-feed").textContent = "Network changes and speed tests.";
+  $("foot").textContent = "REAL LINE: every number is measured on this Mac's own internet connection (nothing emulated, nothing changed). Call quality is an estimate (simplified ITU-T G.107 E-model).";
+}
+
+function draw() {
+  if (MON) return drawMon();
+  const lag = k => points.map(p => [p.t, p.added_ms ? Math.max(0, p.added_ms[k]) : null]);
+  chart($("c-lag"), [
+    {pts: points.map(p => [p.t, 15]), color: "--bad", width: 1, dash: [4, 4]},
+    {pts: lag("up"), color: "--up"}, {pts: lag("down"), color: "--down"}], {ymin: 30});
+  const sp = [
+    {pts: points.map(p => [p.t, p.limit_mbit ? p.limit_mbit.down : null]), color: "--limit", width: 1.2, step: true},
+    {pts: points.map(p => [p.t, p.mbit && p.mbit.down !== undefined ? p.mbit.down : null]), color: "--down"}];
+  if (lineHist.length) sp.unshift({pts: lineHist.concat([[Date.now() / 1000, lineHist[lineHist.length - 1][1]]]), color: "--warn", width: 1.2, dash: [6, 4], step: true});
+  chart($("c-speed"), sp, {ymin: 5});
+}
+let lineHist = [];
+
+// ---------------------------------------------------------------- tiles
+function tiles(p) {
+  if (!p) return;
+  const q = p.queue_ms || {}, mb = p.mbit || {}, lim = p.limit_mbit || {}, add = p.added_ms || {};
+  $("t-rtt").innerHTML = `${fmt(p.rtt_ms)} <small>ms</small>`;
+  $("t-rtt-s").textContent = `queue adds ${fmt(Math.max(0, add.down))} ms down · ${fmt(Math.max(0, add.up))} ms up`;
+  $("t-jit").innerHTML = `${fmt(p.jitter_ms, 1)} <small>ms</small>`;
+  $("t-loss").innerHTML = `${fmt(p.probe_loss_pct, 1)} <small>%</small>`;
+  const dp = p.cake_drop_pct || {};
+  $("t-loss-s").textContent = `test packets · router dropped ${fmt(dp.down, 1)}% / ${fmt(dp.up, 1)}%`;
+  $("t-down").innerHTML = `${fmt(mb.down, 1)} <small>Mbit/s</small>`;
+  $("t-down-s").textContent = `limit ${fmt(lim.down, 1)} Mbit/s`;
+  $("t-up").innerHTML = `${fmt(mb.up, 1)} <small>Mbit/s</small>`;
+  $("t-up-s").textContent = `limit ${fmt(lim.up, 1)} Mbit/s`;
+  const qs = [q.down, q.up].filter(v => v !== null && v !== undefined);   // unknown stays "–", never 0
+  $("t-q").innerHTML = `${qs.length ? fmt(Math.max(...qs)) : "–"} <small>ms</small>`;
+  $("t-q-s").textContent = `waiting: ${fmt(q.down)} ms down · ${fmt(q.up)} ms up`;
+  if (p.fairness === undefined) { $("t-fair").textContent = "–"; $("t-fair-s").textContent = "needs the detector"; }
+  else if (p.fairness === null) { $("t-fair").textContent = "–"; $("t-fair-s").textContent = `${p.bulk_devices || 0} device(s) downloading (needs 2+)`; }
+  else { $("t-fair").textContent = fmt(p.fairness, 2); $("t-fair-s").textContent = `observed · ${p.bulk_devices} devices · slowest ${fmt(p.slowest_bulk_mbit, 1)} Mbit/s`; }
+  $("t-mos").textContent = fmt(p.mos, 1);
+  $("t-mos").style.color = p.mos >= 4 ? css("--good") : p.mos >= 3.6 ? css("--warn") : p.mos ? css("--bad") : "";
+}
+
+// ---------------------------------------------------------------- status, devices, intent, receipts
+function chipsMon(st) {
+  const c = [["good", "REAL LINE"]];
+  c.push(st.hotspot ? ["good", "on phone hotspot"] : ["warn", `not on the hotspot (gateway ${st.gateway || "?"})`]);
+  if (st.speed_test_running) c.push(["warn", "speed test running"]);
+  $("chips").innerHTML = c.map(([k, t]) => `<span class="chip ${k}">${esc(t)}</span>`).join("");
+}
+function chips(st) {
+  const c = [];
+  if (st.safe_mode) c.push(["bad", "SAFE MODE: changes paused"]);
+  if (st.checking_change) c.push(["warn", "checking a change…"]);
+  c.push(st.policy && st.policy.autorate ? ["good", "auto-adjust on"] : ["bad", "auto-adjust OFF"]);
+  if (st.intent) c.push(["good", "priority on"]);
+  if (st.auto_protected && st.auto_protected.length) c.push(["good", `auto-protected: ${st.auto_protected.length}`]);
+  if (st.detector && st.detector.error) c.push(["bad", "detector error"]);
+  c.push(["", `limits ${fmt(st.speed_limits_mbit.down, 1)} / ${fmt(st.speed_limits_mbit.up, 1)} Mbit/s`]);
+  $("chips").innerHTML = c.map(([k, t]) => `<span class="chip ${k}">${esc(t)}</span>`).join("");
+}
+
+function intentBox(st) {
+  if (st.intent) {
+    intentExpires = Date.now() + st.intent.minutes_left * 60000;
+    if (!$("in-cancel")) {
+      $("intent-box").innerHTML = `<div class="row intent"><span>Prioritised: <b>${esc(st.intent.hosts.join(", "))}</b></span>
+        <span class="countdown" id="in-left"></span><button id="in-cancel">Cancel</button></div>`;
+      $("in-cancel").onclick = () => post("/intent", null, "DELETE").then(() => toast("Priority cancelled")).catch(e => toast(e.message));
+    }
+  } else { intentExpires = null; $("intent-box").innerHTML = `<p class="muted">No priority active. Everyone shares fairly.</p>`; }
+}
+setInterval(() => {
+  if (!intentExpires || !$("in-left")) return;
+  const s = Math.max(0, Math.round((intentExpires - Date.now()) / 1000));
+  $("in-left").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} left`;
+}, 1000);
+
+function devices(flows) {
+  const per = {};
+  for (const f of flows) {
+    const d = per[f.home] || (per[f.home] = {kbit: 0, by: {}, conf: {}, corrected: false});
+    d.kbit += f.kbit_s; d.by[f.label] = (d.by[f.label] || 0) + f.kbit_s;
+    d.conf[f.label] = Math.max(d.conf[f.label] || 0, f.confidence); d.corrected = d.corrected || f.user_corrected;
+  }
+  const hosts = Object.keys(per).sort((a, b) => per[b].kbit - per[a].kbit);
+  const sel = $("in-host"), keep = sel.value;
+  const known = new Set(hosts);
+  sel.innerHTML = hosts.map(h => `<option>${esc(h)}</option>`).join("") || `<option value="">(no device seen yet)</option>`;
+  if (keep && known.has(keep)) sel.value = keep;
+  if (!hosts.length) { $("devices").innerHTML = `<tr><td colspan="5" class="muted">No traffic seen yet.</td></tr>`; return; }
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#devices")) return; // do not redraw under the user's hand
+  $("devices").innerHTML = hosts.map(h => {
+    const d = per[h], label = Object.entries(d.by).sort((a, b) => b[1] - a[1])[0][0];
+    const conf = d.corrected ? "set by you" : (label === "unknown" ? "low" : `${Math.round(d.conf[label] * 100)}%`);
+    const opts = (info.labels || []).map(l => `<option value="${l}">${l === "clear" ? "undo my correction" : LABEL[l] || l}</option>`).join("");
+    return `<tr><td>${esc(h)}</td><td>${esc(LABEL[label] || label)}</td><td>${esc(conf)}</td><td>${fmt(d.kbit / 1000, 1)} Mbit/s</td>
+      <td><select data-host="${esc(h)}" aria-label="Correct ${esc(h)}"><option value="">correct…</option>${opts}</select></td></tr>`;
+  }).join("");
+  for (const s of $("devices").querySelectorAll("select")) s.onchange = () => {
+    if (!s.value) return;
+    post("/correct", {target: s.dataset.host, label: s.value}).then(() => toast(`Saved: ${s.dataset.host} is ${LABEL[s.value] || s.value}`)).catch(e => toast(e.message));
+  };
+}
+
+function feed(rs) {
+  if (!rs.length) return;
+  $("feed").innerHTML = rs.slice().reverse().map(r => {
+    const txt = esc(r.receipt).replace(/(KEPT)/, '<span class="kept">$1</span>').replace(/(ROLLED BACK|SWITCHED OFF|SAFE fixed limits|cut undone)/, '<span class="undone">$1</span>');
+    return `<div>${txt}</div>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- polling
+async function tick() {
+  try {
+    const m = await api(`/metrics?since=${lastT}`);
+    if (m.points.length) { points = points.concat(m.points); lastT = m.points[m.points.length - 1].t; }
+    const cut = Date.now() / 1000 - WINDOW_S - 5;
+    while (points.length && points[0].t < cut) points.shift();
+    const st = await api("/status");
+    if (MON) { tilesMon(points[points.length - 1], st); chipsMon(st); }
+    else { tiles(points[points.length - 1]); chips(st); intentBox(st); }
+    draw();
+  } catch (e) { $("chips").innerHTML = `<span class="chip bad">controller not reachable: ${esc(e.message)}</span>`; }
+}
+async function slow() {
+  if (!MON) try { const f = await api("/flows"); devices(f.flows); } catch (e) { /* detector off: devices stay empty */ }
+  try { const r = await api("/receipts"); feed(r.receipts); } catch (e) {}
+  if (info.line_api) {
+    try { const l = await api("/line"); lineDown = l.down_mbit; if (lineDown != null) recordLine(lineDown); } catch (e) {}
+  }
+}
+// ---------------------------------------------------------------- history (10 min / 1 hour / 1 day)
+let hWin = "10m", hData = null;
+const BAD_EV = /rollback|rolled|safe|undo|floor|switch/i;
+async function loadHistory() {
+  if (!info.history) return;
+  try { hData = await api(`/history?window=${hWin}`); drawHistory(); }
+  catch (e) { $("h-cov").textContent = `history not available: ${e.message}`; }
+}
+function drawHistory() {
+  const d = hData; if (!d) return;
+  const P = d.points, col = k => P.map(p => [p.t, p[k]]);
+  const opts = {t0: d.start, span: d.window_s, clock: true, gap: d.bucket_s * 2.5,
+    events: MON ? d.events.filter(e => /network_changed|monitor_start/.test(e.event)).map(e => ({t: e.t, bad: e.event === "network_changed", color: e.event === "monitor_start" ? "--ink2" : null}))
+                : d.events.map(e => ({t: e.t, bad: BAD_EV.test(e.event + " " + e.receipt) && !/KEPT/.test(e.receipt)}))};
+  chart($("h-lat"), [{pts: col("jitter_ms_avg"), color: "--warn", width: 1.5}, {pts: col("rtt_ms_max"), color: "--bad", width: 1},
+                     {pts: col("rtt_ms_avg"), color: "--down"}], Object.assign({ymin: 20}, opts));
+  if (MON) {
+    chart($("h-spd"), [{pts: col("up_mbit_avg"), color: "--up"}, {pts: col("down_mbit_avg"), color: "--down"},
+                       {pts: col("speedtest_down_mbit_max"), color: "--good", width: 0, dots: true}], Object.assign({ymin: 2}, opts));
+    chart($("h-q"), [{pts: col("loss_pct_max"), color: "--bad", width: 1.2}, {pts: col("gw_rtt_ms_max"), color: "--up"}],
+          Object.assign({ymin: 10}, opts));
+  } else {
+  chart($("h-spd"), [{pts: col("limit_down_mbit_avg"), color: "--limit", width: 1.2}, {pts: col("up_mbit_avg"), color: "--up"},
+                     {pts: col("down_mbit_avg"), color: "--down"}], Object.assign({ymin: 5}, opts));
+  chart($("h-q"), [{pts: col("loss_pct_max"), color: "--bad", width: 1.2}, {pts: col("added_up_ms_max"), color: "--up"},
+                   {pts: col("added_down_ms_max"), color: "--down"}], Object.assign({ymin: 10}, opts));
+  }
+  const span = {"10m": "10 minutes", "1h": "hour", "1d": "day"}[hWin];
+  const cov = d.window_s ? Math.min(100, 100 * d.seconds_recorded / d.window_s) : 0;
+  $("h-cov").textContent = P.length
+    ? `measured ${cov > 0 && cov < 10 ? fmt(Math.max(cov, 0.1), 1) : fmt(cov)}% of the last ${span} · one point per ${d.bucket_s >= 60 ? fmt(d.bucket_s / 60, 0) + " min" : fmt(d.bucket_s, 0) + " s"}`
+    : `nothing recorded in the last ${span} yet`;
+}
+function readout(canvas, out, fmtRow) {
+  canvas.addEventListener("mousemove", ev => {
+    const m = canvas._map; if (!m || !hData || !hData.points.length) return;
+    const x = ev.offsetX, t = m.t0 + (x - m.L) / (m.w - m.L - m.R) * m.span;
+    let best = null; for (const p of hData.points) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    if (!best || Math.abs(best.t - t) > hData.bucket_s * 2) { out.textContent = ""; return; }
+    const d = new Date(best.t * 1000);
+    out.textContent = `${d.toLocaleString([], {hour: "2-digit", minute: "2-digit", second: hData.bucket_s < 60 ? "2-digit" : undefined, day: hWin === "1d" ? "numeric" : undefined, month: hWin === "1d" ? "short" : undefined})} · ${fmtRow(best)}`;
+  });
+  canvas.addEventListener("mouseleave", () => out.textContent = "");
+}
+function setupHistory() {
+  if (!info.history) { $("h-cov").textContent = "History is off on this controller (start it with --history FILE)."; return; }
+  for (const b of document.querySelectorAll("#hist .seg button")) b.onclick = () => {
+    hWin = b.dataset.w;
+    for (const o of document.querySelectorAll("#hist .seg button")) o.setAttribute("aria-pressed", o === b);
+    loadHistory();
+  };
+  readout($("h-lat"), $("r-lat"), p => `latency ${fmt(p.rtt_ms_avg, 1)} ms avg, ${fmt(p.rtt_ms_max, 0)} ms worst · jitter ${fmt(p.jitter_ms_avg, 1)} ms`);
+  readout($("h-spd"), $("r-spd"), p => MON ? `Mac download ${fmt(p.down_mbit_avg, 2)} · upload ${fmt(p.up_mbit_avg, 2)} Mbit/s${p.speedtest_down_mbit_max != null ? " · speed test " + fmt(p.speedtest_down_mbit_max, 1) + " Mbit/s" : ""}` : `download ${fmt(p.down_mbit_avg, 1)} · upload ${fmt(p.up_mbit_avg, 1)} · limit ${fmt(p.limit_down_mbit_avg, 1)} Mbit/s`);
+  readout($("h-q"), $("r-q"), p => MON ? `phone/router ${fmt(p.gw_rtt_ms_avg, 1)} ms avg, ${fmt(p.gw_rtt_ms_max, 0)} ms worst · loss ${fmt(p.loss_pct_max, 1)}% worst` : `added lag ${fmt(p.added_down_ms_max, 0)} ms down / ${fmt(p.added_up_ms_max, 0)} ms up (worst) · loss ${fmt(p.loss_pct_max, 1)}% worst`);
+  loadHistory();
+  setInterval(() => { if (hWin === "10m" || Date.now() % 30000 < 10000) loadHistory(); }, 10000);   // 10 s for 10 min, ~30 s otherwise
+}
+
+function recordLine(v) { const now = Date.now() / 1000; if (!lineHist.length || lineHist[lineHist.length - 1][1] !== v) lineHist.push([now, v]); while (lineHist.length > 2 && lineHist[1][0] < now - WINDOW_S) lineHist.shift(); }
+
+async function start() {
+  try { info = await api("/info"); } catch (e) { $("site").textContent = "controller not reachable"; }
+  if (info.mode === "monitor") {
+    applyMonitorMode();
+    $("site").textContent = `${info.label} · gateway ${info.gateway || "?"} (${info.interface || "?"})`;
+    setupHistory(); tick(); slow();
+    setInterval(tick, 1000); setInterval(slow, 2000);
+    window.addEventListener("resize", () => { draw(); drawHistory(); });
+    return;
+  }
+  plan = info.plan_mbit || plan;
+  $("site").textContent = `${info.label || info.name || ""} · plan ${fmt(plan.down)} / ${fmt(plan.up)} Mbit/s · ${info.probe === "icmp" ? "real-router mode" : "lab mode"}`;
+  $("foot").textContent += info.probe === "icmp" ? " Lag measured to public servers (ICMP)." : " Lab: lag measured to the lab's own echo server.";
+  if (info.line_api) {
+    $("line-row").hidden = false; $("lg-line").hidden = false;
+    const r = $("ln-down"); r.max = Math.max(10, Math.round(plan.down)); r.value = Math.round(plan.down);
+    r.oninput = () => $("ln-val").textContent = `${r.value} Mbit/s`; r.oninput();
+    $("ln-go").onclick = () => post("/line", {down_mbit: Number(r.value)}).then(l => { recordLine(l.down_mbit); toast(`Line set to ${l.down_mbit} Mbit/s. VeriQoS is not told; watch it find out.`); }).catch(e => toast(e.message));
+  }
+  $("in-go").onclick = () => {
+    const h = $("in-host").value; if (!h) return toast("No device to prioritise yet");
+    post("/intent", {hosts: [h], minutes: Number($("in-min").value), who: "dashboard"}).then(() => toast(`Prioritising ${h}; checking for 5 s…`)).catch(e => toast(e.message));
+  };
+  $("bad").onclick = () => post("/policy", {autorate: false, down_mbit: Math.round(plan.down * 1.2), who: "demo-operator"})
+    .then(() => toast(`Pushed limit ${Math.round(plan.down * 1.2)} Mbit/s (above the line). Watch the receipt.`)).catch(e => toast(e.message));
+  $("auto").onclick = () => post("/policy", {autorate: true, who: "dashboard"}).then(() => toast("Auto-adjust on; checking…")).catch(e => toast(e.message));
+  setupHistory();
+  tick(); slow();
+  setInterval(tick, 1000); setInterval(slow, 2000);
+  window.addEventListener("resize", () => { draw(); drawHistory(); });
+}
+start();
+</script>
+</body>
+</html>
