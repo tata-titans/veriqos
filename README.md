@@ -17,9 +17,12 @@ The private team repository is [heyvansh1/veriqos](https://github.com/heyvansh1/
 
 ## Offline development
 
-Install Git, Python 3, and Make. The standard-library offline suite runs without sudo or traffic shaping.
+Install Git, Python 3, and Make. The offline suite runs without sudo or traffic shaping. Its report test uses Matplotlib. Install the development requirements in a virtual environment if it is missing.
 
 ```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
 make test
 python3 -m compileall -q veriqos tools tests line
 sh -n router/veriqos-router.sh
