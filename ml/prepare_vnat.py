@@ -63,7 +63,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--h5", required=True)
     ap.add_argument("--out", default="features/vnat.parquet")
+    ap.add_argument("--gateway-out", help="also write <prefix>_steps.parquet and <prefix>_halves.parquet: the "
+                                          "2-second gateway steps of every kept flow (see gateway_windows.py)")
     args = ap.parse_args()
+    gw_steps, gw_halves = [], []
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 
     df = pd.read_hdf(args.h5)
@@ -93,12 +96,23 @@ def main():
         meta = {"dataset": "vnat", "session_id": f"vnat:{r.file_names}", "file": r.file_names,
                 "flow_id": f"vnat:{i}", "label": APP2CLASS[app], "app": app, "vpn": int(vpn)}
         out = F.segment_rows(flow, meta)
+        if args.gateway_out:
+            import gateway_windows as G
+            st_, h_ = G.flatten(G.steps_for_flow(flow["ts"], flow["size"], flow["dirn"], int(proto)),
+                                {"dataset": "vnat", "session_id": meta["session_id"], "flow_id": meta["flow_id"],
+                                 "label": meta["label"], "app": app, "vpn": int(vpn)})
+            gw_steps.extend(st_)
+            gw_halves.extend(h_)
         stats["kept_flows"] += 1
         stats[f"kept_flows:{'vpn' if vpn else 'nonvpn'}:{APP2CLASS[app]}"] += 1
         rows.extend(out)
 
     res = pd.DataFrame(rows)
     res.to_parquet(args.out, index=False)
+    if args.gateway_out:
+        pd.DataFrame(gw_steps).to_parquet(args.gateway_out + "_steps.parquet", index=False)
+        pd.DataFrame(gw_halves).to_parquet(args.gateway_out + "_halves.parquet", index=False)
+        print(f"gateway steps: {len(gw_steps)}, halves: {len(gw_halves)} -> {args.gateway_out}_*.parquet")
     print("\nFlow accounting:")
     for k, v in sorted(stats.items()):
         print(f"  {k:<40} {v}")

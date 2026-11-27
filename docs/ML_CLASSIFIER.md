@@ -56,11 +56,42 @@ How the same setting scored offline (ml/train.py, 27 Nov 2026, macro-F1; session
 
 The "hand baseline" is the rule baseline in `ml/train.py`, not `rules_classify()`. The two rule sets differ, so these numbers do not compare the ML model with the gateway's rules. The live switch and `make classify` exist for that comparison.
 
+## Purdue video calls: evaluated, not shipped (27 Nov 2026)
+
+We added the Purdue VCA dataset (Cherian, Prasad, Fahmy, PAM 2026; [page](https://www.cs.purdue.edu/homes/fahmy/datasets/VCAPurdue/); no licence stated, used for research and testing only) to fix the model's weakest class. It has 2,519 lab calls on Zoom, Meet, Teams and Webex under four network conditions. `ml/prepare_purdue.py` converts it:
+
+- **Packets:** the uplink as the client sent it and the downlink before the emulated bottleneck. The after-queue downlink file has timestamp batching that differs by app, so it is not used. `size` in the release is the Ethernet frame length; we use `size − 14` (60-byte padded frames: TCP 40, UDP 46).
+- **Labels:** `call` = the client's media flows (UDP, at least 5 packets each way, at least half the call long, at least 20 packets/s). Keepalives, STUN probes, the client's TCP/HTTPS and ICMP are dropped. `bulk` = the background TCP file downloads (at least 500 kB). The constant-rate UDP background matches none of our classes and is dropped.
+- **Kept:** 4,180 call flows from 2,420 calls and 417 download flows, giving 26,590 call and 527 bulk one-second windows. 64 calls (Teams, Webex) are skipped because their uplink file is a copy of the downlink file.
+
+Results from `ml/eval_purdue.py` (t1, 61 features, sessions never split, 3 repeats × 5 folds, seed 42):
+
+| | Forest, VNAT only (shipped setting) | Forest, VNAT + Purdue | Same, equal weight per dataset |
+|---|---|---|---|
+| Purdue call recall (CV) | 0.036 | 1.000 | 1.000 |
+| Leave one app out, call recall (Meet / Teams / Webex / Zoom) | – | 0.998 / 1.000 / 1.000 / 0.986 | 0.998 / 0.998 / 1.000 / 0.981 |
+| VNAT macro-F1 (CV) | 0.943 | 0.917 | 0.927 |
+| VNAT call precision (CV) | 1.000 | 0.817 | 0.863 |
+| VNAT non-call windows labelled call (repeat 0) | 0 | 20 | 12 |
+
+Gateway view: the same 2-second steps, with the ML trained only on other sessions. Unknown or too few packets count as wrong.
+
+| On Purdue steps (129,616) | video_call recall | video_call precision |
+|---|---|---|
+| `rules_classify()` (gateway rules) | 0.428 | 0.986 |
+| ML, VNAT only | 0.001 | 0.880 |
+| ML, VNAT + Purdue (equal weight) | 0.983 | 1.000 |
+
+**Why the shipped model is unchanged.** The export rule was: call recall improves on Purdue and on held-out apps, call precision does not get worse, and VNAT macro-F1 drops by no more than about 0.02. Recall improves a lot, but VNAT call precision gets worse (1.000 → 0.817, or 0.863 with equal weights), so `rf_t1.json.gz` was not replaced.
+
+**Why the Purdue scores are optimistic.** A forest tells VNAT windows from Purdue windows perfectly (AUC 1.000), even within the call class alone (top features: size statistics). Inside Purdue, call vs bulk is also UDP vs TCP. So part of what the combined model learns is "looks like this lab", not only "looks like a video call". Neither dataset has non-call UDP (QUIC video, games), so false alarms on that traffic are untested.
+
 ## Limits
 
-- **Calls are barely covered.** VNAT's `call` class has 5 flows from 3 VoIP *audio* sessions (Zoiper). There are **no video calls**, so the model has not been shown to recognise Zoom, Meet or Teams. Of all the classes, `video_call` matters most for VeriQoS, and it is the weakest one in the model.
+- **Calls are barely covered.** VNAT's `call` class has 5 flows from 3 VoIP *audio* sessions (Zoiper). There are **no video calls**, so the shipped model has not been shown to recognise Zoom, Meet or Teams. On Purdue's video calls it finds almost none (call recall 0.019, see above). Of all the classes, `video_call` matters most for VeriQoS, and it is the weakest one in the model.
 - **The data is old.** VNAT's apps and protocols are older than current ones. Streaming in VNAT ran over TCP through a proxy, while current YouTube often uses QUIC (UDP).
 - **Directions only roughly match.** In VNAT, "up" means the direction of a flow's first packet. On the gateway it means from the home device. These usually agree, because home devices open the connection.
+- **Next data needed:** our own recorded calls *and* non-call UDP (YouTube over QUIC, games) from the gateway. Those would test the lab shortcut found above.
 - **Not validated on our traffic.** Keep Rules as the default until the live comparison (and `make classify`) shows ML doing at least as well.
 
 ## Retraining with our own data

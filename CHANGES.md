@@ -1,5 +1,18 @@
 # Changes
 
+## Purdue VCA video calls: converter and evaluation, shipped model unchanged (27 Nov 2026)
+
+1. **`ml/prepare_purdue.py`** converts the Purdue VCA dataset (PAM 2026; Zoom, Meet, Teams, Webex) into the same
+   feature rows as VNAT. It reads the CSV release in place from the zip, converts Ethernet frame length to IP length,
+   sets direction relative to the call client, labels media flows `call` and background TCP downloads `bulk`, and
+   skips and counts broken sessions (64 calls have no uplink capture). 26 pytest tests in `ml/tests/test_prepare_purdue.py`.
+2. **`ml/eval_purdue.py`** + **`ml/gateway_windows.py`**: combined VNAT + Purdue evaluation (repeated grouped CV,
+   leave one app out, false alarms, dataset-shortcut check, calibration, class balance) and a gateway-view
+   comparison that replays every labelled flow through `rules_classify()` and the ML switch on the same 2-second steps.
+3. **Result: not exported.** Adding Purdue lifts call recall on Purdue from 0.019 to about 1.0 (also on a held-out app),
+   but on VNAT the forest's call precision falls from 1.000 to 0.817 (0.863 with equal dataset weights), which fails
+   the export rule. `veriqos/models/rf_t1.json.gz` is unchanged. Numbers and limits: `docs/ML_CLASSIFIER.md`.
+
 ## Experimental ML classifier (27 Nov 2026)
 
 1. **Second classifier** (`veriqos/ml_classifier.py`): a 100-tree random forest trained on 1-second windows of
