@@ -1,0 +1,2 @@
+# Report generator smoke test
+matplotlib==3.10.7
