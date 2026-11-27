@@ -1,8 +1,8 @@
 # VeriQoS
 
-VeriQoS is Team Titans’ adaptive home-network QoS prototype. On a Linux gateway, it adjusts CAKE shaping and can grant temporary priority to selected traffic. The controller checks eligible changes against observed delay and loss and records decisions on the dashboard. The dashboard shows throughput, latency, queues, observed fairness, traffic estimates, and SQLite history. See [current validation and next steps](NEXT.md).
+VeriQoS is Team Titans’ adaptive home-network QoS prototype. On a Linux gateway, it adjusts CAKE shaping and can grant temporary priority to selected traffic. The controller checks eligible changes against observed delay and loss and records decisions on the dashboard. The dashboard shows throughput, latency, queues, observed fairness, traffic estimates, and SQLite history. See [current validation and next steps](NEXT.md) and the [CTRL-01 live test runbook](docs/CTRL01_LIVE_TEST.md).
 
-The private team repository is [heyvansh1/veriqos](https://github.com/heyvansh1/veriqos), owned by `heyvansh1`.
+The private team repository is [tata-titans/veriqos](https://github.com/tata-titans/veriqos), owned by the `tata-titans` organization. It is the single source of truth: the Ubuntu gateway updates with `git pull`.
 
 ## Components
 
