@@ -144,6 +144,7 @@ def features(ps, proto):
     return {
         "udp": 1.0 if proto == "udp" else 0.0,
         "kbps": kbps(down) + kbps(up),
+        "down_kbps": kbps(down), "up_kbps": kbps(up),
         "dom_kbps": kbps(dom),
         "pps": total_pps,
         "mean_len": mean_len,

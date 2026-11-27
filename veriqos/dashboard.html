@@ -135,7 +135,7 @@ footer { color: var(--ink2); font-size: 12px; text-align: center; padding: 8px 1
   <section class="grid2" id="ctl-only">
     <div class="card">
       <h2>Devices</h2>
-      <div class="sub">Estimated activity from packet sizes and timing. Labels can change with traffic. A device appears after observed traffic; this is not a Wi-Fi association list. <a href="/queues">Open queues and priority evidence</a></div>
+      <div class="sub">Estimated activity from packet sizes and timing. Labels can change with traffic. A device appears after observed traffic; this is not a Wi-Fi association list. <a href="#queue-panel">View flows and queues below</a></div>
       <div class="tablewrap"><table>
         <thead><tr><th>Device</th><th>Doing</th><th>Confidence</th><th>Speed</th><th></th></tr></thead>
         <tbody id="devices"><tr><td colspan="5" class="muted">No traffic seen yet.</td></tr></tbody>
@@ -173,6 +173,19 @@ footer { color: var(--ink2); font-size: 12px; text-align: center; padding: 8px 1
     <div class="sub" id="sub-feed">Every change, why it was made, lag before and after, and whether it was kept or undone.</div>
     <div class="feed" id="feed"><div class="muted">No decisions yet.</div></div>
   </section>
+<section id="queue-panel" class="card"><h2>Device traffic and queues</h2><p id="qv-state" role="status">Connecting…</p>
+<section><h2>Devices and local latency</h2>
+<p>Activity is estimated from packet metadata. “Measure” sends two pings from this router to the device. This measures the local link. Internet and application latency require measurements from that device.</p>
+<p>Per-device queue backlog is unavailable from these CAKE statistics. The shared traffic-class queues appear below.</p>
+<div class="scroll"><table><thead><tr><th>Device</th><th>Recent traffic</th><th>Estimated activity</th><th>Priority request</th><th>LAN RTT</th></tr></thead><tbody id="qv-devices"></tbody></table></div>
+</section>
+<section><h2>Traffic flows and estimated use</h2>
+<p>Each row identifies a home device and its remote endpoint. Receiving is traffic toward the home device. Sending is traffic from it. Classification uses two-second windows of packet sizes and timing. Multiple activities can coexist on one device. Low-confidence estimates and manual corrections are shown explicitly.</p>
+<div class="scroll"><table><thead><tr><th>Home device</th><th>Remote endpoint</th><th>Transport</th><th>Receiving Mbps</th><th>Sending Mbps</th><th>Estimated use</th><th>Applied label</th><th>Reason</th></tr></thead><tbody id="qv-flows"></tbody></table></div></section>
+<section><h2>Router queues</h2><p>Backlog is the bytes waiting at the sample time. Zero means the sampled queue was empty. Sent packets and drops are cumulative since the queue was created.</p><div class="scroll"><table><thead><tr><th>Direction</th><th>CAKE class index</th><th>Waiting bytes</th><th>Sent packets</th><th>Drops</th></tr></thead><tbody id="qv-queues"></tbody></table></div></section>
+<section><h2>Priority evidence</h2><p id="qv-priority"></p><p>Each installed rule includes its matching address and packet counter. Increasing counters demonstrate matching traffic. CAKE lane statistics show aggregate service. Improved call latency needs a before-and-after measurement from the client. Counters reset when priority rules are rebuilt.</p><pre id="qv-rules"></pre></section>
+<section><h2>Recent decisions</h2><pre id="qv-decisions"></pre></section>
+</section>
 </main>
 <footer id="foot">Numbers on this page are live measurements by the controller. Call quality is an estimate (simplified ITU-T G.107 E-model).</footer>
 <div id="toast" role="status"></div>
@@ -396,7 +409,7 @@ function devices(flows) {
     const d = per[h], label = Object.entries(d.by).sort((a, b) => b[1] - a[1])[0][0];
     const conf = d.corrected ? "set by you" : (label === "unknown" ? "low" : `${Math.round(d.conf[label] * 100)}%`);
     const opts = (info.labels || []).map(l => `<option value="${l}">${l === "clear" ? "undo my correction" : LABEL[l] || l}</option>`).join("");
-    return `<tr><td>${esc(h)}</td><td>${esc(LABEL[label] || label)}</td><td>${esc(conf)}</td><td>${fmt(d.kbit / 1000, 1)} Mbit/s</td>
+    return `<tr><td>${esc(h)}</td><td>${esc(Object.keys(d.by).map(l => LABEL[l] || l).join(", "))}</td><td>${esc(conf)}</td><td>${fmt(d.kbit / 1000, 1)} Mbit/s</td>
       <td><select data-host="${esc(h)}" aria-label="Correct ${esc(h)}"><option value="">correct…</option>${opts}</select></td></tr>`;
   }).join("");
   for (const s of $("devices").querySelectorAll("select")) s.onchange = () => {
@@ -525,6 +538,76 @@ async function start() {
   window.addEventListener("resize", () => { draw(); drawHistory(); });
 }
 start();
+</script>
+<script>
+(()=>{
+
+const $ = id => document.getElementById('qv-'+id);
+const esc = value => String(value ?? 'Unavailable').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const probes = {};
+const label = value => ({video_call:'Video call', interactive:'Voice / game', bulk:'Download / sync / backup',unknown:'Uncertain'}[value] || value);
+const speed = value => value == null ? 'Unavailable' : (value/1000).toFixed(3);
+let busy = false;
+async function refresh(host) {
+ if (busy) return;
+ busy = true;
+ try {
+  const response = await fetch('/queue-state'+(host?'?host='+encodeURIComponent(host):''));
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || response.statusText);
+  if (data.device_probe) probes[host] = {value:data.device_probe.lan_rtt_ms, time:new Date().toLocaleTimeString()};
+  $('state').textContent = 'Updated '+new Date(data.t*1000).toLocaleTimeString()+' · '+data.errors.filter(e=>!(e.includes('Priority rule') && !data.status.intent && !data.status.auto_protected.length)).join(' · ');
+  const state = data.status, per = {};
+  $('flows').innerHTML = data.flows.map(f => '<tr>'+[
+    f.home + ':' + f.home_port,
+    (f.remote || f.flow) + (f.remote_port ? ':' + f.remote_port : ''),
+    f.proto.toUpperCase(),
+    f.age_s <= 10 ? speed(f.down_kbit_s) : 'Stale',
+    f.age_s <= 10 ? speed(f.up_kbit_s) : 'Stale',
+    (f.confidence < 0.7 ? 'Uncertain ('+label(f.detected)+')' : label(f.detected)) + ' · score ' + Math.round(f.confidence*100) + '%',
+    label(f.label) + (f.user_corrected ? ' · manual override' : f.kept_as_realtime ? ' · retained from earlier detection' : ''),
+    f.why.join(', ') + ' · seen ' + f.age_s + ' s ago'
+  ].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('') || '<tr><td colspan="8">Waiting for traffic with enough packets to classify</td></tr>';
+  for(const f of data.flows) {
+   const d = per[f.home] ||= {rate:0,labels:new Set(),age:Infinity};
+   d.age = Math.min(d.age,f.age_s);
+   if(f.age_s <= 10) {d.rate += f.kbit_s;d.labels.add(f.label);}
+  }
+  $('devices').innerHTML = Object.keys(per).sort().map(h=>{
+   const d=per[h], probe=probes[h];
+   const manual=state.intent?.hosts.includes(h);
+   const corrected=data.flows.some(f=>f.home===h && f.user_corrected);
+   return '<tr><td>'+esc(h)+'</td><td>'+esc(d.age<=10?(d.rate/1000).toFixed(2)+' Mbps':'Last seen '+d.age+' s ago')+'</td><td>'+esc([...d.labels].map(label).join(', ')||'No recent traffic')+(corrected?' · manual override <button data-clear=+esc(h)+>Use detection</button>':'')+'</td><td>'+esc(manual?'Requested · '+state.intent.minutes_left+' min left':'No manual request')+'</td><td>'+(probe?esc(probe.value===null?'No ping reply':probe.value+' ms')+' ('+esc(probe.time)+') ':'')+'<button data-host="'+esc(h)+'">Measure</button></td></tr>';
+  }).join('') || '<tr><td colspan="5">No observed devices</td></tr>';
+  $('devices').querySelectorAll('button[data-host]').forEach(b=>b.onclick=()=>refresh(b.dataset.host));
+  $('devices').querySelectorAll('button[data-clear]').forEach(b=>b.onclick=async()=>{
+   try {
+    for(const target of [b.dataset.clear, b.dataset.clear+'/udp', b.dataset.clear+'/tcp']) {
+     const r=await fetch('/correct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target,label:'clear'})});
+     if(!r.ok) throw Error((await r.json()).error);
+    }
+    refresh();
+   } catch(e) { $('state').textContent=e.message; }
+  });
+  const rows=[];
+  for(const [direction,qs] of Object.entries(data.queues)) {
+   const cake=qs?.find(q=>q.kind==='cake');
+   if(!cake){rows.push('<tr><td>'+esc(direction)+'</td><td colspan="4">CAKE absent or unavailable</td></tr>');continue;}
+   (cake.tins||[]).forEach((t,i)=>rows.push('<tr>'+[direction,i,t.backlog_bytes,t.sent_packets,t.drops].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>'));
+  }
+  $('queues').innerHTML=rows.join('');
+  $('priority').textContent='Automatic priority '+(state.detector?.auto_protect?'enabled':'disabled')+
+    '. '+(state.checking_change?'Checking '+state.checking_change:state.intent?'Manual request active':'No manual request')+
+    '. Automatic selections: '+(state.auto_protected.join(', ')||'none')+'.';
+  const rules=data.rules?.nftables?.filter(x=>x.rule).map(x=>x.rule);
+  $('rules').textContent=rules?JSON.stringify(rules,null,2):(state.intent || state.auto_protected.length ? 'Rule evidence unavailable' : 'No priority request active. No marking rules observed.');
+  $('decisions').textContent=state.recent_decisions.map(d=>new Date(d.t*1000).toLocaleTimeString()+' '+d.event+' '+d.detail+(d.receipt?'\n'+d.receipt:'')).join('\n\n');
+ } catch(error) {$('state').textContent='Measurements unavailable · '+error.message;}
+ finally {busy=false;}
+}
+refresh();setInterval(()=>refresh(),5000);
+
+})();
 </script>
 </body>
 </html>

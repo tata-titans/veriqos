@@ -191,7 +191,8 @@ class FlowWatch:
                 elif sticky and bulk_run >= UNSTICK_BULK_WINDOWS:
                     sticky = None
                 self.flows[key] = {"label": label, "conf": round(conf, 2), "reasons": reasons,
-                                   "kbps": round(f["kbps"]), "streak": streak, "rt_hits": rt_hits,
+                                   "kbps": round(f["kbps"]), "down_kbps": round(f["down_kbps"], 2) if "down_kbps" in f else None,
+                                   "up_kbps": round(f["up_kbps"], 2) if "up_kbps" in f else None, "streak": streak, "rt_hits": rt_hits,
                                    "sticky": sticky, "bulk_run": bulk_run,
                                    "first": old["first"] if old else t_end, "last": t_end}
             for key in [k for k, v in self.flows.items() if t_end - v["last"] > FORGET_S]:
@@ -210,7 +211,8 @@ class FlowWatch:
             for key, v in sorted(self.flows.items(), key=lambda kv: -kv[1]["kbps"]):
                 label, corrected = self.final_label(key, v)
                 out.append({"flow": f"{key[1]} {key[0]}:{key[2]} <-> {key[3]}:{key[4]}", "home": key[1],
-                            "proto": key[0], "home_port": key[2], "label": label, "detected": v["label"],
+                            "proto": key[0], "home_port": key[2], "remote": key[3], "remote_port": key[4],
+                            "down_kbit_s": v.get("down_kbps"), "up_kbit_s": v.get("up_kbps"), "label": label, "detected": v["label"],
                             "confidence": v["conf"], "user_corrected": corrected, "kbit_s": v["kbps"],
                             "kept_as_realtime": bool(v["sticky"]) and not corrected,
                             "stable_windows": v["streak"], "why": v["reasons"],
