@@ -18,7 +18,9 @@ Keys (all optional; missing keys take the lab values below):
               "nft" = nftables rules in the forward path (real routers: sees home addresses before NAT)
   cake_down_opts / cake_up_opts  extra CAKE words, e.g. "nat" on a router that does NAT
   failsafe_down_mbit / failsafe_up_mbit  fixed safe limits the watchdog applies if the controller dies
-  detect      {"enabled": true, "auto_protect": false, "side": "wan"}  live traffic detection; auto_protect =
+  detect      {"enabled": true, "auto_protect": false, "side": "wan", "classifier": "rules", "ml_model": null}
+              classifier = which one decides at start ("rules" or the EXPERIMENTAL "ml"; the dashboard can switch it
+              live); ml_model = path of the exported forest (null = veriqos/models/rf_t1.json.gz). auto_protect =
               act on it; side = where it listens: "wan" (up_dev, before our own shaper: recommended, measured
               better) or "lan" (lan_dev)
   state_dir   where heartbeat, user corrections and logs live
@@ -42,7 +44,7 @@ DEFAULTS = {
     "marker": "tc",
     "cake_down_opts": "diffserv4 dual-dsthost", "cake_up_opts": "diffserv4 dual-srchost",
     "failsafe_down_mbit": None, "failsafe_up_mbit": None,      # None = 18% of the plan (the "CAKE fixed low" setting)
-    "detect": {"enabled": True, "auto_protect": False, "side": "wan"},
+    "detect": {"enabled": True, "auto_protect": False, "side": "wan", "classifier": "rules", "ml_model": None},
     "api_port": 8080, "api_bind": "127.0.0.1", "line_api": None, "label": "",
     "state_dir": "/run/veriqos",
     "history": None,   # path of the dashboard history file (SQLite); None = no history (lab experiments)
@@ -94,6 +96,8 @@ def validate(cfg):
             raise ValueError("config: exec must be null, a command list, or {'ssh': {'host', 'known_hosts', ...}}")
         if cfg["detect"].get("enabled"):
             raise ValueError("config: the live detector needs the router's packets; set detect.enabled=false in split mode")
+    if cfg["detect"].get("classifier", "rules") not in ("rules", "ml"):
+        raise ValueError("config: detect.classifier must be 'rules' or 'ml'")
     mode = cfg["probe"].get("mode")
     if mode == "veriqos":
         ipaddress.ip_address(cfg["probe"]["reflector"])

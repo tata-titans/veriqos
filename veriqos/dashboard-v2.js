@@ -144,7 +144,7 @@ function skeleton() {
     <div class="row small"><button id="dd-ping">Ping from gateway</button><span class="muted" id="dd-ping-r">Two pings from the gateway to this device: the Wi-Fi link only.</span></div>
     <div class="note">Client probe: run <code>python3 tools/vq_client_probe.py</code> on the test client (opt-in, about 100 bytes/s). The gateway attributes each report by the client's address and computes the statistics itself.</div>
     <h3 class="sec">What is running</h3>
-    <div class="tablewrap"><table><thead><tr><th>Flow</th><th>Traffic type</th><th>Detector</th><th>Factors that matched</th><th class="num">Down<br><span class="muted">Mbit/s</span></th><th class="num">Up<br><span class="muted">Mbit/s</span></th><th>Priority</th><th></th></tr></thead><tbody id="dd-flows"></tbody></table></div>
+    <div class="tablewrap"><table><thead><tr><th>Flow</th><th>Traffic type</th><th>Detector <span class="muted">(◀ decides)</span></th><th>Factors that matched</th><th class="num">Down<br><span class="muted">Mbit/s</span></th><th class="num">Up<br><span class="muted">Mbit/s</span></th><th>Priority</th><th></th></tr></thead><tbody id="dd-flows"></tbody></table></div>
     <div class="note" id="dd-pnote"></div>`;
   for (const b of el("dd-win").querySelectorAll("button")) b.onclick = () => { S.dWin = b.dataset.v; for (const o of el("dd-win").querySelectorAll("button")) o.setAttribute("aria-pressed", o === b); S.dHist = null; loadDetail(true); };
   el("dd-x").onclick = () => select(S.sel);
@@ -215,7 +215,10 @@ function renderDetail() {
     el("dd-flows").innerHTML = r.flows.map((f, i) => {
       const p = (r.priority.flows || [])[i] || {};
       const eff = (LABEL[f.label] || f.label) + (f.user_corrected ? " · your correction" : f.kept_as_realtime ? " · kept as real-time" : "");
-      const det = `${LABEL[f.detected] || f.detected} · score ${Math.round(f.confidence * 100)}%${f.confidence < (f.min_confidence || .6) ? " (low)" : ""}`;
+      const one = (x, who) => x ? `${who}: ${LABEL[x.label] || x.label} ${Math.round(x.conf * 100)}%` : `${who}: –`;
+      const det = f.ml || f.decided_by === "ml"
+        ? `${one(f.rules, "Rules")}${f.decided_by === "rules" ? " ◀" : ""} · ${one(f.ml, "ML")}${f.decided_by === "ml" ? " ◀" : ""}${f.agree === false ? " · disagree" : ""}`
+        : `${LABEL[f.detected] || f.detected} · score ${Math.round(f.confidence * 100)}%${f.confidence < (f.min_confidence || .6) ? " (low)" : ""}`;
       const feat = f.features || {};
       const ft = `avg packet ${fmt(feat.mean_len)} B · ${fmt(feat.pps)} pkt/s · ${fmt(feat.burst_rate, 1)} bursts/s · timing CV ${fmt(feat.gap_cv, 2)} · both-ways ratio ${fmt(feat.sym, 2)}`;
       const stale = f.age_s > 3;
