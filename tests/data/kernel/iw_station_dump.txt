@@ -1,0 +1,35 @@
+Station 3a:1f:00:aa:bb:01 (on ap0)
+	inactive time:	120 ms
+	rx bytes:	1500000
+	rx packets:	9000
+	tx bytes:	2500000
+	tx packets:	8000
+	tx retries:	40
+	tx failed:	0
+	rx drop misc:	0
+	signal:  	-48 [-48] dBm
+	signal avg:	-49 [-49] dBm
+	tx bitrate:	144.4 MBit/s MCS 15 short GI
+	rx bitrate:	130.0 MBit/s MCS 15
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	short
+	WMM/WME:	yes
+	MFP:		no
+	TDLS peer:	no
+	connected time:	412 seconds
+Station 3a:1f:00:aa:bb:02 (on ap0)
+	inactive time:	8000 ms
+	rx bytes:	20000
+	rx packets:	150
+	tx bytes:	30000
+	tx packets:	140
+	tx retries:	0
+	tx failed:	0
+	signal:  	-60 [-60] dBm
+	tx bitrate:	72.2 MBit/s MCS 7 short GI
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	connected time:	95 seconds

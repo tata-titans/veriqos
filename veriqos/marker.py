@@ -96,7 +96,8 @@ class Marker:
                             m += f" {l4} {port_dir} {int(r['port'])}"
                     elif r.get("port"):
                         m += f" th {port_dir} {int(r['port'])}"
-                    lines.append(f'    {m} counter meta priority set {self.lane} comment "{group}"')
+                    tag = f"{group} r{r['rid']}" if r.get("rid") else group   # rid links the rule to the dashboard ledger
+                    lines.append(f'    {m} counter meta priority set {self.lane} comment "{tag}"')
         script = (f"table inet {NFT_TABLE} {{}}\ndelete table inet {NFT_TABLE}\n"
                   f"table inet {NFT_TABLE} {{\n  chain vq_forward {{\n    type filter hook forward priority mangle; policy accept;\n"
                   + "\n".join(lines) + "\n  }\n}\n")

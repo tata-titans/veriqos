@@ -40,8 +40,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config as CFG
 import runner as RUN
 import queueview
-from history import History
+import clientprobe
+import qtelemetry
+import runctx
+from history import History, UNITS as HISTORY_UNITS
+from inventory import Inventory
 from marker import Marker
+from priority import Ledger, rule_matches
 
 # Where tc / nft / counters live. LocalRunner = this machine (lab, single-box router).
 # Split mode (SPLIT-01) swaps in a ShellRunner to the router; set once in Controller.__init__.
@@ -296,6 +301,16 @@ class Controller:
         self.p_got = set()                   # probe ids that came back
         self.rtt_acc = []                    # (reflector, round trip s) of speed-checker packets this second
         self.m_prev = None                   # previous second's counters
+        # dashboard v2 (read-only views; see docs/DASHBOARD_METRICS.md)
+        self.ledger = Ledger()
+        self.qtel = qtelemetry.QueueTelemetry({k: d.dev for k, d in self.dirs.items()})
+        self.qd_cache = {}
+        self.run_ctx = runctx.RunContext(self.cfg)
+        self.cpu = runctx.CpuMeter()
+        self.probes = clientprobe.ClientProbes(self.history, self.cfg.get("name", ""))
+        self.inventory = None
+        self.line_known = None               # lab: last line speed set through /line (emulated line)
+        self.last_skip_t = 0.0
 
     # ---------------- logging ----------------
     def decide(self, event, detail, receipt=None):
@@ -509,6 +524,7 @@ class Controller:
             "action": action}) + "\n")
         if action:
             self.decide("autorate", f"{d.name}: {action}")
+            d.last_action = (now, action)
 
     def cut(self, d, now, new, line_slower=False):
         """Every speed cut goes through here, so useless cuts can be detected and undone.
@@ -746,22 +762,25 @@ class Controller:
         return receipt
 
     # ---------------- job 3: intent ----------------
-    def intent_filters(self, hosts, add):
+    def intent_filters(self, hosts, add, rid=None):
         """Real-time (UDP) traffic of the given devices -> CAKE's Video lane.
         Only addresses and the protocol number are read (header fields), never payload.
         Downloads and file sync (TCP) from the same device stay in the normal lane."""
-        rules = [{"host": h, "proto": 17, "port": None} for h in hosts] if add else []
+        rules = [dict({"host": h, "proto": 17, "port": None}, **({"rid": rid} if rid else {})) for h in hosts] if add else []
         ok, _ = self.marker.set_group("intent", rules)
         return ok
 
     def cake_tins(self, dev):
         r = RUNNER.run(["tc", "-s", "-j", "qdisc", "show", "dev", dev], timeout=1.0)
         try:
-            for q in json.loads(r.out):
-                if q.get("kind") == "cake":
-                    return q["tins"]
+            qs = json.loads(r.out) if r.ok else None
         except ValueError:
-            pass
+            qs = None
+        cache = self.__dict__.setdefault("qd_cache", {})
+        cache[dev] = (time.time(), qs)        # the dashboard's queue view reuses this read (no extra tc call)
+        for q in qs or []:
+            if q.get("kind") == "cake":
+                return q.get("tins")
         return None
 
     def lane_counters(self):
@@ -786,6 +805,8 @@ class Controller:
         self.intent, self.auto = None, []
         self.auto_pause_until = now + AUTO_PAUSE_S
         self.decide("rollback", why, receipt)
+        if getattr(self, "ledger", None):
+            self.ledger.end_all("switched_off", why.split(":")[0], receipt)
 
     # ---------------- job 5: detector + automatic protection ----------------
     def rule_txt(self, r):
@@ -809,10 +830,21 @@ class Controller:
             self.auto = [r for r in self.auto if r not in gone]
             self.marker.set_group("auto", self.auto)
             self.decide("auto_release", ", ".join(self.rule_txt(r) for r in gone) + " ended")
+            for r in gone:
+                if r.get("rid"):
+                    self.ledger.stage(r["rid"], "released", "detector: flow no longer seen", state="released")
         new = [r for r in want if key(r) not in have]
         if not new:
             return
-        rules = self.auto + [{"host": r["host"], "proto": r["proto"], "port": r["port"]} for r in new]
+        added = []
+        for r in new:
+            reason = (f"{self.rule_txt(r)} looks like {r['label']}"
+                      + (" (user correction)" if r["corrected"] else
+                         f" (confidence {r['conf']:.2f} >= {AUTO_MIN_CONF:.2f}, stable in >= 2 detector windows)"))
+            rule = {"host": r["host"], "proto": r["proto"], "port": r["port"]}
+            rid = self.ledger.new("auto", "detector", [rule], reason, INTENT_LANE)
+            added.append(dict(rule, rid=rid))
+        rules = self.auto + added
         why = ", ".join(f"{self.rule_txt(r)} looks like {r['label']}"
                         + (" (user said so)" if r["corrected"] else f" (confidence {r['conf']:.2f})") for r in new)
         def apply():
@@ -820,7 +852,7 @@ class Controller:
             if ok:
                 self.auto = rules
             return ok, err
-        self.propose("detector", f"auto-protect {why}", apply)
+        self.propose("detector", f"auto-protect {why}", apply, rids=[r["rid"] for r in added])
 
     def watch_has(self, r):
         with self.watch.lock:
@@ -890,22 +922,30 @@ class Controller:
         v = [h for t, h in self.health if t_from <= t < t_to]
         return statistics.median(v) if v else 0.0
 
-    def propose(self, who, desc, apply_fn):
+    def propose(self, who, desc, apply_fn, rids=()):
         """Every change goes through here: snapshot -> apply -> verify -> keep or undo."""
         now = time.time()
+        led = getattr(self, "ledger", None)
+        def refused(code, err):
+            for rid in rids:
+                led.stage(rid, "failed", "controller", state="failed", receipt=err)
+            return code, {"error": err}
         if now < self.safe_until:
-            return 409, {"error": "SAFE MODE: too many bad changes recently; try again later"}
+            return refused(409, "SAFE MODE: too many bad changes recently; try again later")
         if self.pending:
-            return 409, {"error": "another change is still being checked"}
+            return refused(409, "another change is still being checked")
         snap = self.snapshot()
         ok, msg = apply_fn()
         if not ok:
             self.restore(snap)
             self.decide("apply_failed", f"{who}: {desc}: {msg}")
-            return 400, {"error": msg}
+            return refused(400, msg)
+        for rid in rids:
+            led.stage(rid, "applied", f"{self.cfg['marker']} marker accepted the rule set"
+                      + (" (tc filters are not read back)" if self.cfg["marker"] == "tc" else ""), state="verifying")
         before = self.typical(now - VERIFY_S, now)
         self.pending = {"who": who, "desc": desc, "snap": snap, "t": now, "before": before,
-                        "lane": self.lane_counters()}
+                        "lane": self.lane_counters(), "rids": list(rids)}
         self.decide("apply", f"{who}: {desc} (checking for {VERIFY_S:.0f} s; extra delay before = {before:.1f} ms)")
         return 200, {"status": "applied, verifying", "extra_delay_before_ms": round(before, 1)}
 
@@ -942,6 +982,9 @@ class Controller:
             receipt = (f"{clock} {p['who']} change '{p['desc']}' -> extra delay "
                        f"{p['before']:.0f} -> {after:.0f} ms{loss_txt} -> ROLLED BACK after {took:.1f} s")
             self.decide("rollback", p["desc"], receipt)
+            for rid in p.get("rids", ()):
+                self.ledger.stage(rid, "rolled_back", "self-checker", state="rolled_back", receipt=receipt,
+                                  before_ms=round(p["before"], 1), after_ms=round(after, 1), loss_pct=loss)
             self.rollback_times.append(now)
             while self.rollback_times and self.rollback_times[0] < now - 60:
                 self.rollback_times.popleft()
@@ -952,6 +995,9 @@ class Controller:
             receipt = (f"{clock} {p['who']} change '{p['desc']}' -> extra delay "
                        f"{p['before']:.0f} -> {after:.0f} ms{loss_txt} -> KEPT")
             self.decide("commit", p["desc"], receipt)
+            for rid in p.get("rids", ()):
+                self.ledger.stage(rid, "kept", "self-checker", state="active", receipt=receipt,
+                                  before_ms=round(p["before"], 1), after_ms=round(after, 1), loss_pct=loss)
         self.pending = None
 
     def intent_guard(self, now, every_s=5.0):
@@ -1017,6 +1063,8 @@ class Controller:
             return 409, {"error": "a change is still being checked; try again in a few seconds"}
         if self.intent:
             self.intent_filters(self.intent["hosts"], add=False)
+            if self.intent.get("rid"):
+                self.ledger.stage(self.intent["rid"], "cancelled", f"experiment phase '{mode}' started", state="cancelled")
             self.intent = None
         opts = {"down": self.cfg["cake_down_opts"], "up": self.cfg["cake_up_opts"]}
         errs = []
@@ -1064,20 +1112,28 @@ class Controller:
             return 400, {"error": "only devices inside the home network can be prioritised"}
         if self.intent:
             return 409, {"error": "one intent at a time; cancel the current one first"}
+        who = str(body.get("who", "user"))[:32]
+        rid = self.ledger.new("manual", who, [{"host": h, "proto": 17, "port": None} for h in hosts],
+                              f"requested by {who} for {minutes:g} min", INTENT_LANE,
+                              expires=round(time.time() + minutes * 60, 1), device=body.get("device"))
         def apply():
-            if not self.intent_filters(hosts, add=True):
+            if not self.intent_filters(hosts, add=True, rid=rid):
                 self.intent_filters(hosts, add=False)
                 return False, "could not add priority-lane filter"
-            self.intent = {"hosts": hosts, "expires": time.time() + minutes * 60}
+            self.intent = {"hosts": hosts, "expires": time.time() + minutes * 60, "rid": rid}
             return True, ""
-        return self.propose(str(body.get("who", "user"))[:32],
-                            f"prioritise {', '.join(hosts)} for {minutes:g} min", apply)
+        code, res = self.propose(who, f"prioritise {', '.join(hosts)} for {minutes:g} min", apply, rids=[rid])
+        res["ledger_id"] = rid
+        return code, res
 
     def api_cancel_intent(self):
         if not self.intent:
             return 404, {"error": "no active intent"}
         self.intent_filters(self.intent["hosts"], add=False)
-        self.decide("intent_cancelled", ", ".join(self.intent["hosts"]))
+        self.decide("intent_cancelled", ", ".join(self.intent["hosts"]),
+                    f"{time.strftime('%H:%M:%S')} priority for {', '.join(self.intent['hosts'])} cancelled by the user")
+        if self.intent.get("rid"):
+            self.ledger.stage(self.intent["rid"], "cancelled", "user (dashboard / API)", state="cancelled")
         self.intent = None
         return 200, {"status": "cancelled"}
 
@@ -1210,12 +1266,47 @@ class Controller:
             p["mos"] = round(mos_estimate(rtt, jit, loss), 2)
         else:
             p["mos"] = None                    # not enough measured to estimate
+        self.metrics_extra(p, now)
         self.metrics.append(p)
         if getattr(self, "history", None):
             self.history.record(p, self.cfg.get("name", ""))
         self.m_prev = cur
         self.metrics_log.write(json.dumps(p) + "\n")
         self.metrics_log.flush()
+
+    def metrics_extra(self, p, now):
+        """Dashboard v2 additions to the 1 s point: per-class CAKE telemetry (from the tc read above),
+        what triggered a limit change, capacity estimate (lab) and the emulated line setting."""
+        qt = getattr(self, "qtel", None)
+        if qt:
+            for k, d in self.dirs.items():
+                ent = getattr(self, "qd_cache", {}).get(d.dev)
+                qs = ent[1] if ent and now - ent[0] < 1.5 else None
+                qt.ingest(k, qs, now, p["limit_mbit"].get(k))
+            p["queue"] = {k: qt.history_cols(k) for k in self.dirs}
+        prev = self.metrics[-1] if self.metrics else None
+        if prev:
+            ch = {}
+            for k, d in self.dirs.items():
+                a, b = (prev.get("limit_mbit") or {}).get(k), p["limit_mbit"].get(k)
+                if a and b and abs(b - a) / a >= 0.01:
+                    la = getattr(d, "last_action", None)
+                    recent = [x for x in list(getattr(self, "decisions", []))[-6:]
+                              if x["t"] >= now - 1.5 and x["event"] != "autorate"]
+                    if la and now - la[0] <= 1.5:
+                        why = "autorate: " + la[1]
+                    elif recent:
+                        why = recent[-1]["event"] + ": " + recent[-1]["detail"]
+                    else:
+                        why = "changed outside autorate (see receipts)"
+                    ch[k] = {"from": a, "to": b, "trigger": why}
+            if ch:
+                p["limit_change"] = ch
+        cfg = getattr(self, "cfg", None)
+        if cfg and cfg["probe"].get("mode") == "veriqos" and hasattr(self, "train_est"):
+            est = self.line_estimate(now)[0]
+            p["capacity_mbit"] = {"down": round(est / 1000, 2) if est else None, "up": None}
+        p["line_down_mbit"] = getattr(self, "line_known", None)
 
     def api_metrics(self, since):
         return 200, {"points": [p for p in self.metrics if p["t"] > since],
@@ -1230,7 +1321,9 @@ class Controller:
                      "probe": self.cfg["probe"].get("mode"), "marker": self.cfg["marker"],
                      "lan_prefixes": self.cfg["lan_prefixes"], "line_api": bool(self.cfg.get("line_api")),
                      "label": self.cfg.get("label", ""), "max_intent_min": MAX_INTENT_MIN,
-                     "history": bool(self.history),
+                     "history": bool(self.history), "dashboard": 2,
+                     "run_id": self.run_ctx.run_id, "build": self.run_ctx.build,
+                     "data_kind": runctx.data_kind(self.cfg),
                      "labels": ["interactive", "video_call", "bulk", "clear"]}
 
     def line_proxy(self, method, body=None):
@@ -1244,9 +1337,289 @@ class Controller:
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=4) as r:
-                return r.status, json.load(r)
+                code, res = r.status, json.load(r)
         except Exception as e:                # line laptop off or unreachable: say so, change nothing
             return 502, {"error": f"line control at {url} not reachable: {e}"}
+        v = res.get("down_mbit") if isinstance(res, dict) else None
+        if code == 200 and v is not None and v != self.line_known:
+            if method == "POST" or self.line_known is not None:
+                self.run_ctx.add("line_step", {"line_mbit": v, "direction": "down",
+                                               "note": "line laptop setting (emulated line)"}, source="line control")
+            self.line_known = v
+        return code, res
+
+    # ---------------- dashboard v2: read-only views ----------------
+    def note_skips(self, now):
+        """Why automatic protection did NOT act on a flow that looks like a call or game (every 2 s)."""
+        if not self.watch or now - self.last_skip_t < 2.0:
+            return
+        self.last_skip_t = now
+        for s in self.watch.skip_reasons():
+            self.ledger.skip(s["key"], s["reason"], f"{s['host']} looks like {s['label']}")
+        have = {(r["host"], r["proto"], r["port"]) for r in self.auto}
+        cands = self.watch.protect_candidates(AUTO_MIN_CONF, 1000)
+        for i, r in enumerate(cands):
+            if (r["host"], r["proto"], r["port"]) in have:
+                continue
+            k = f"{r['host']} {'udp' if r['proto'] == 17 else 'tcp'}:{r['port']}"
+            if not self.cfg["detect"].get("auto_protect"):
+                why = "automatic protection is disabled (detect.auto_protect = false)"
+            elif now < self.safe_until:
+                why = "safe mode: changes paused after repeated rollbacks"
+            elif now < self.auto_pause_until:
+                why = f"paused {self.auto_pause_until - now:.0f} s more after a guard switched priority off"
+            elif self.intent and r["host"] in self.intent["hosts"]:
+                why = "device already covered by a manual request"
+            elif self.pending:
+                why = "another change is being verified; retried next window"
+            elif i >= AUTO_MAX_FLOWS:
+                why = f"limit of {AUTO_MAX_FLOWS} automatically protected flows reached"
+            else:
+                continue
+            self.ledger.skip(k, why, f"{r['host']} looks like {r['label']} (confidence {r['conf']:.2f})")
+
+    def aux_loop(self):
+        """Outside the shaping loop: read the priority rules back from the kernel every 2 s, so the ledger only
+        shows 'installed' / 'traffic' when nftables confirms them."""
+        while self.running:
+            t0 = time.time()
+            if self.cfg["marker"] == "nft":
+                r = RUNNER.run(["nft", "-j", "list", "table", "inet", "veriqos"], timeout=2.0)
+                doc, err = None, None
+                if r.ok:
+                    try:
+                        doc = json.loads(r.out)
+                    except ValueError:
+                        err = "nft output not JSON"
+                else:
+                    err = ("table inet veriqos absent (no priority rules installed)"
+                           if "No such file" in r.msg else (r.msg or "nft failed"))
+                st = self.qtel.ingest_rules(doc, time.time(), err)
+                self.ledger.confirm_from_kernel(st.get("rules") if doc is not None else None, "nft")
+            else:
+                self.qtel.rules = {"t": round(time.time(), 2), "rules": None,
+                                   "error": "tc marker: filters are not read back by the dashboard"}
+            time.sleep(max(0.5, 2.0 - (time.time() - t0)))
+
+    def active_rules(self):
+        out = []
+        if self.intent:
+            out += [{"host": h, "proto": 17, "port": None, "group": "intent", "rid": self.intent.get("rid")}
+                    for h in self.intent["hosts"]]
+        out += [dict(r, group="auto") for r in self.auto]
+        return out
+
+    def priority_for(self, addrs, flows):
+        """Per-device and per-flow priority status from the controller's active rules + kernel rule counters."""
+        rules = [r for r in self.active_rules() if r["host"] in addrs]
+        kernel = {r.get("handle"): r for r in (self.qtel.rules.get("rules") or [])}
+        krules = [r for r in kernel.values() if r.get("host") in addrs]
+        entry = lambda rid: self.ledger.get(rid) if rid else None
+        flow_rows = []
+        for f in flows:
+            m = [r for r in rules if rule_matches(r, f)]
+            e = entry(m[0]["rid"]) if m else None
+            flow_rows.append({"flow": f["flow"], "protected": bool(m),
+                              "by": [{"group": r["group"], "rid": r.get("rid"),
+                                      "scope": self.ledger_scope(r)} for r in m],
+                              "state": e["state"] if e else None})
+        manual = [r for r in rules if r["group"] == "intent"]
+        auto = [r for r in rules if r["group"] == "auto"]
+        if manual:
+            mins = round((self.intent["expires"] - time.time()) / 60, 1)
+            summary = f"Manual: all UDP of {', '.join(r['host'] for r in manual)} ({mins} min left)"
+        elif auto:
+            summary = f"Auto: {len(auto)} flow(s)"
+        else:
+            summary = "None (fair sharing)"
+        covered = {r["host"] for r in manual}
+        uncovered = [a for a in addrs if manual and a not in covered]
+        return {"summary": summary, "rules": rules, "kernel_rules": krules, "flows": flow_rows,
+                "pending": bool(self.pending and any(rid in self.pending.get("rids", ())
+                                                     for rid in [r.get("rid") for r in rules])),
+                "note": (f"Not covered by the manual request: {', '.join(uncovered)} (rules match one address)"
+                         if uncovered else None)}
+
+    @staticmethod
+    def ledger_scope(r):
+        from priority import scope
+        return scope(r)
+
+    def settings(self):
+        g = globals()
+        names = ["TICK_S", "VERIFY_S", "ROLLBACK_MARGIN_MS", "FAST_ABORT_MS", "LOSS_LIMIT_PCT", "GUARD_SOFT_PCT",
+                 "GUARD_HARD_PCT", "MAX_INTENT_MIN", "SAFE_MODE_ROLLBACKS", "AUTO_MIN_CONF", "AUTO_MAX_FLOWS",
+                 "AUTO_PAUSE_S", "FLOOR_SHARE", "FLOOR_BAD_S", "BLOAT_MS", "MILD_MS", "CLEAR_MS", "INTENT_LANE",
+                 "START_FRACTION", "CEILING_FRACTION", "VERIFY_BUSY_LOAD"]
+        fw = {}
+        if self.watch:
+            import flowwatch
+            fw = {"STREAK_NEEDED": flowwatch.STREAK_NEEDED, "RT_MIN_CONF": flowwatch.RT_MIN_CONF,
+                  "UNSTICK_BULK_WINDOWS": flowwatch.UNSTICK_BULK_WINDOWS, "WINDOW_S": flowwatch.C.WINDOW_S}
+        return {"controller": {n: g[n] for n in names}, "detector": fw,
+                "features": {"autorate": bool(self.policy.get("autorate")), "detector": bool(self.watch),
+                             "auto_protect": bool(self.cfg["detect"].get("auto_protect")),
+                             "marker": self.cfg["marker"], "history": bool(self.history),
+                             "experiment": self.policy.get("experiment"),
+                             "safe_mode": time.time() < self.safe_until},
+                "plan_mbit": {"down": self.a.plan_down, "up": self.a.plan_up},
+                "min_mbit": {"down": self.a.min_down, "up": self.a.min_up},
+                "source": "live constants read from the running controller"}
+
+    def api_health(self):
+        now = time.time()
+        hb = os.path.join(self.state_dir, "heartbeat.json")
+        try:
+            hb_age = round(now - os.path.getmtime(hb), 2)
+        except OSError:
+            hb_age = None
+        w = self.watch
+        if self.policy.get("experiment"):
+            mode = f"experiment: {self.policy['experiment']}"
+        elif now < self.safe_until:
+            mode = "safe mode (changes paused)"
+        else:
+            mode = "adaptive (autorate on)" if self.policy.get("autorate") else "fixed limits (autorate off)"
+        wd = runctx.watchdog_events(self.a.logdir)
+        last_fb = next((e for e in reversed(wd or []) if e.get("event") in ("failsafe", "failsafe_failed", "recovered")), None)
+        floor = None
+        if self.priority_on():
+            floor = {"active": True, "bad_seconds": dict((self.floor or {}).get("bad", {})), "need_bad_s": FLOOR_BAD_S,
+                     "share": FLOOR_SHARE}
+        return {"t": round(now, 2), "mode": mode, "policy": dict(self.policy),
+                "heartbeat": {"age_s": hb_age, "expected_every_s": HEARTBEAT_EVERY_S, "watchdog_trips_after_s": 2.0,
+                              "source": hb},
+                "probe": {"mode": self.cfg["probe"].get("mode"), "last_reply_age_s": round(now - self.last_reply, 2),
+                          "reflectors": getattr(self, "icmp_reflectors", None)},
+                "detector": (None if not w else {"error": w.error, "windows_done": w.windows_done,
+                                                  "last_window_age_s": (round(now - w.last_window_t, 1)
+                                                                        if getattr(w, "last_window_t", None) else None),
+                                                  "cpu_s": round(w.cpu_s, 2), "flows": len(w.flows)}),
+                "inventory": (None if not self.inventory else {"polls": self.inventory.polls,
+                                                                "errors": self.inventory.state.get("errors"),
+                                                                "age_s": (round(now - self.inventory.state["t"], 1)
+                                                                          if self.inventory.state.get("t") else None)}),
+                "process": self.cpu.read(),
+                "watchdog": {"log_found": wd is not None, "last": last_fb,
+                             "recent": (wd or [])[-5:]},
+                "kernel_limits": {k: {"controller_mbit": round(d.rate_kbit / 1000, 2),
+                                      "kernel_mbit": ((self.qtel.latest.get(k) or {}).get("qdisc") or {}).get("kernel_limit_mbit"),
+                                      "match": (self.qtel.latest.get(k) or {}).get("limit_match")}
+                                  for k, d in self.dirs.items()},
+                "floor": floor, "pending": self.pending["desc"] if self.pending else None,
+                "last_sample_t": self.metrics[-1]["t"] if self.metrics else None}
+
+    def api_devices(self):
+        inv = self.inventory.snapshot() if self.inventory else {"devices": [], "counts": {}, "errors": ["inventory off"]}
+        flows = self.watch.snapshot() if self.watch else []
+        for d in inv["devices"]:
+            addrs = [a["ip"] for a in d["addrs"]]
+            mine = [f for f in flows if f["home"] in addrs]
+            pr = self.priority_for(addrs, mine)
+            d["priority"] = {"summary": pr["summary"], "rules": len(pr["rules"]), "note": pr["note"]}
+            d["flows"] = len(mine)
+            d["probe"] = {k: {x: v.get(x) for x in ("available", "median_ms", "p95_ms", "reason", "t")}
+                          for k, v in self.probes.latest(addrs).items()}
+        inv["detector"] = bool(self.watch)
+        return 200, inv
+
+    def api_device(self, dev_id, window):
+        if not self.inventory:
+            return 404, {"error": "inventory off"}
+        inv = self.inventory.snapshot()
+        d = next((x for x in inv["devices"] if x["id"] == dev_id), None)
+        if not d:
+            return 404, {"error": "device not seen in the last 10 minutes"}
+        addrs = [a["ip"] for a in d["addrs"]]
+        flows = [f for f in (self.watch.snapshot() if self.watch else []) if f["home"] in addrs]
+        span = {"10m": 600, "1h": 3600, "1d": 86400}.get(window, 600)
+        last = self.metrics[-1] if self.metrics else {}
+        return 200, {"device": d, "flows": flows, "priority": self.priority_for(addrs, flows),
+                     "bytes": self.inventory.window_bytes(dev_id, span), "window": window,
+                     "client_probe": self.probes.latest(addrs),
+                     "gateway_probe": {"rtt_ms": last.get("rtt_ms"), "jitter_ms": last.get("jitter_ms"),
+                                       "loss_pct": last.get("probe_loss_pct"), "t": last.get("t"),
+                                       "scope": "gateway-wide: the gateway's own probe to its reflectors, not this device",
+                                       "mode": self.cfg["probe"].get("mode")},
+                     "detector": bool(self.watch),
+                     "corrections": self.watch.overrides if self.watch else {}}
+
+    def api_queue_view(self, since):
+        snap = self.qtel.snapshot(since)
+        snap["limits_mbit"] = {k: round(d.rate_kbit / 1000, 2) for k, d in self.dirs.items()}
+        snap["cake_opts"] = {"down": self.cfg["cake_down_opts"], "up": self.cfg["cake_up_opts"]}
+        snap["devs"] = {k: d.dev for k, d in self.dirs.items()}
+        snap["lane"] = {"priority": INTENT_LANE, "tin": INTENT_TIN}
+        snap["per_device"] = {"available": False,
+                              "reason": "CAKE reports per-class (tin) totals only. Host isolation (dual-dsthost / "
+                                        "dual-srchost) keeps per-host state in the kernel but does not export it, so "
+                                        "exact per-device backlog, drops and queue wait are not measured. "
+                                        "Proposed instrumentation: docs/DASHBOARD_METRICS.md section 6."}
+        return 200, snap
+
+    def api_priority(self):
+        snap = self.ledger.snapshot()
+        snap["active_rules"] = [dict(r, scope=self.ledger_scope(r)) for r in self.active_rules()]
+        snap["kernel"] = self.qtel.rules
+        snap["settings"] = self.settings()
+        snap["auto_protect"] = bool(self.cfg["detect"].get("auto_protect"))
+        snap["checking"] = self.pending["desc"] if self.pending else None
+        return 200, snap
+
+    def api_run(self):
+        pts = list(self.metrics)
+        run = self.run_ctx.snapshot()
+        steps = [e for e in run["events"] if e["kind"] == "line_step"]
+        now = time.time()
+        run["adaptation"] = runctx.adaptation(pts, steps)
+        run["limit_changes"] = runctx.limit_changes(pts, steps, now)
+        run["fairness"] = runctx.fairness_extra(pts, now=now)
+        run["rate_changes"] = [{"t": p["t"], **{k: v for k, v in p["limit_change"].items()}}
+                               for p in pts if p.get("limit_change")][-60:]
+        run["last_sample_t"] = pts[-1]["t"] if pts else None
+        run["capacity"] = {"down": "packet-train estimate (lab echo server)" if self.cfg["probe"].get("mode") == "veriqos"
+                           else "unavailable: no independent capacity measurement in real-router mode (no train server)",
+                           "up": "unavailable: no upload capacity probe"}
+        return 200, run
+
+    def api_export(self, window, fmt):
+        span = {"10m": 600, "1h": 3600, "1d": 86400}.get(window)
+        if not span:
+            try:
+                span = max(60.0, min(86400.0, float(window)))
+            except ValueError:
+                return 400, {"error": "window must be 10m, 1h, 1d or seconds"}
+        now = time.time()
+        run = self.run_ctx.snapshot()
+        meta = {"run_id": run["run_id"], "build": run["build"], "topology": run["topology"],
+                "data_kind": run["topology"]["data_kind"], "window": window, "start": now - span, "end": now,
+                "harness_events": run["events"]}
+        if self.history:
+            self.history.flush()
+            cols, rows, ev = self.history.export_rows(now - span, now)
+            meta["store"] = "history file (1 s rows)"
+        else:
+            from history import COLS
+            cols = ["t", *COLS]
+            rows = [[p["t"]] + [f(p) for f in COLS.values()] for p in list(self.metrics) if p["t"] > now - span]
+            ev = [(r["t"], r["event"], r["receipt"]) for r in list(self.receipts) if r["t"] > now - span]
+            meta["store"] = "memory (last 10 min only; history is off)"
+        return runctx.export(meta, cols, rows, ev, HISTORY_UNITS, fmt)
+
+    def device_ips(self):
+        if not self.inventory:
+            return {}
+        return {a["ip"]: d["id"] for d in self.inventory.snapshot()["devices"] for a in d["addrs"]}
+
+    def api_client_probe(self, client_ip, body):
+        if not any(ipaddress.ip_address(client_ip) in n for n in self.lan):
+            return 403, {"error": "client probes are accepted from home devices only"}
+        rep, err = clientprobe.validate(body)
+        if err:
+            return 400, {"error": err}
+        r = self.probes.add(client_ip, rep)
+        r["device"] = self.device_ips().get(client_ip)
+        return 200, r
 
     # ---------------- main loop ----------------
     def loop(self):
@@ -1258,6 +1631,14 @@ class Controller:
             self.watch = FlowWatch(dev, self.lan, self.state_dir, side=side)
             self.watch.start()
             self.flow_log = open(os.path.join(self.a.logdir, "flows.jsonl"), "w")
+        if self.cfg.get("inventory", {}).get("enabled", True) and not RUNNER.remote:
+            inv = self.cfg.get("inventory", {})
+            self.inventory = Inventory(self.cfg["lan_dev"], self.lan, self.state_dir, RUNNER,
+                                       flows_fn=(self.watch.snapshot if self.watch else (lambda: [])),
+                                       leases_path=inv.get("leases"), history=self.history,
+                                       site=self.cfg.get("name", ""), wifi=inv.get("wifi"))
+            self.inventory.start()
+        threading.Thread(target=self.aux_loop, daemon=True).start()
         self.decide("start", f"plan {self.a.plan_down}/{self.a.plan_up} Mbit/s; "
                              f"start limits {self.dirs['down'].rate_kbit/1000:.1f}/{self.dirs['up'].rate_kbit/1000:.1f}")
         nxt, warned = time.time(), False
@@ -1287,8 +1668,13 @@ class Controller:
                 self.metrics_tick(now)
                 if self.intent and now > self.intent["expires"]:
                     self.intent_filters(self.intent["hosts"], add=False)
-                    self.decide("intent_expired", ", ".join(self.intent["hosts"]))
+                    self.decide("intent_expired", ", ".join(self.intent["hosts"]),
+                                f"{time.strftime('%H:%M:%S')} priority for {', '.join(self.intent['hosts'])} "
+                                f"EXPIRED (time limit reached) -> rule removed, back to fair sharing")
+                    if self.intent.get("rid"):
+                        self.ledger.stage(self.intent["rid"], "expired", "controller timer", state="expired")
                     self.intent = None
+                self.note_skips(now)
             nxt += TICK_S
 
     def shutdown(self):
@@ -1350,11 +1736,54 @@ def make_handler(ctl):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return self.wfile.write(page)
+            if u.path == "/dashboard-v2.js":
+                try:
+                    with open(os.path.join(os.path.dirname(DASHBOARD), "dashboard-v2.js"), "rb") as f:
+                        js = f.read()
+                except OSError:
+                    return self.reply(404, {"error": "dashboard-v2.js missing"})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(js)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return self.wfile.write(js)
             if u.path == "/queue-state":
                 host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
                 return self.reply(*queueview.inspect(ctl, RUNNER, host))
             if u.path == "/line":                        # outside the lock: it waits on the network
                 return self.reply(*ctl.line_proxy("GET"))
+            qs = urllib.parse.parse_qs(u.query)
+            arg = lambda k, d=None: qs.get(k, [d])[0]
+            if u.path == "/export":                      # outside the lock: may read the history file
+                res = ctl.api_export(arg("window", "10m"), arg("format", "json"))
+                if isinstance(res[0], int):
+                    return self.reply(*res)
+                ctype, text = res
+                data = text.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype + "; charset=utf-8")
+                self.send_header("Content-Disposition",
+                                 f'attachment; filename="veriqos-{ctl.run_ctx.run_id}-{arg("window", "10m")}.'
+                                 f'{"csv" if "csv" in ctype else "json"}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
+            if u.path == "/device-history":              # outside the lock: History / inventory have their own
+                dev, w = arg("id", ""), arg("window", "10m")
+                if w == "10m" or not ctl.history:
+                    pts = ctl.inventory.series(dev) if ctl.inventory else []
+                    res = {"window_s": 600, "points": pts, "store": "memory, 2 s samples", "start": time.time() - 600,
+                           "end": time.time()}
+                else:
+                    res = ctl.history.device_series(dev, w)
+                    res["store"] = "history file, 10 s rows"
+                ips = [a for a, d in ctl.device_ips().items() if d == dev]
+                if w == "10m" or not ctl.history:
+                    res["probes"] = ctl.probes.series(ips, since=time.time() - 600)
+                else:
+                    res["probes"] = ctl.history.probe_series(ips, w)["reports"]
+                return self.reply(200, res)
             if u.path == "/history":                     # outside the lock: History has its own; SQL may take ms
                 if not ctl.history:
                     return self.reply(404, {"error": "history is off (config 'history' or --history PATH)"})
@@ -1378,6 +1807,24 @@ def make_handler(ctl):
                     self.reply(*ctl.api_receipts())
                 elif u.path == "/info":
                     self.reply(*ctl.api_info())
+                elif u.path == "/devices":
+                    self.reply(*ctl.api_devices())
+                elif u.path == "/device":
+                    self.reply(*ctl.api_device(arg("id", ""), arg("window", "10m")))
+                elif u.path == "/queue-view":
+                    try:
+                        since = float(arg("since", "0"))
+                    except ValueError:
+                        since = 0.0
+                    self.reply(*ctl.api_queue_view(since))
+                elif u.path == "/priority":
+                    self.reply(*ctl.api_priority())
+                elif u.path == "/settings":
+                    self.reply(200, ctl.settings())
+                elif u.path == "/health":
+                    self.reply(200, ctl.api_health())
+                elif u.path == "/run":
+                    self.reply(*ctl.api_run())
                 else:
                     self.reply(404, {"error": "not found"})
 
@@ -1387,6 +1834,20 @@ def make_handler(ctl):
                 return self.reply(400, {"error": "bad JSON"})
             if self.path == "/line":
                 return self.reply(*ctl.line_proxy("POST", b))
+            if self.path == "/client-probe":             # outside the controller lock: own lock
+                return self.reply(*ctl.api_client_probe(self.client_address[0], b))
+            if self.path == "/device-alias":
+                if not ctl.inventory or not str(b.get("id", "")).startswith(("mac:", "ip:")):
+                    return self.reply(400, {"error": "give the device id from /devices"})
+                ctl.inventory.set_alias(str(b["id"])[:60], b.get("alias", ""))
+                return self.reply(200, {"status": "saved"})
+            if self.path == "/run/event":
+                e, err = ctl.run_ctx.add(str(b.get("kind", "")), b, source=str(b.get("who", "harness")))
+                if err:
+                    return self.reply(400, {"error": err})
+                if getattr(ctl, "history", None):
+                    ctl.history.event(e["t"], "run_" + e["kind"], json.dumps(e), ctl.cfg.get("name", ""))
+                return self.reply(200, e)
             with ctl.lock:
                 if self.path == "/policy":
                     self.reply(*ctl.api_policy(b))

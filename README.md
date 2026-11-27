@@ -1,6 +1,6 @@
 # VeriQoS
 
-VeriQoS is Team Titans’ adaptive home-network QoS prototype. On a Linux gateway, it adjusts CAKE shaping and can grant temporary priority to selected traffic. The controller checks eligible changes against observed delay and loss and records decisions on the dashboard. The dashboard shows throughput, latency, queues, observed fairness, traffic estimates, and SQLite history. See [current validation and next steps](NEXT.md) and the [CTRL-01 live test runbook](docs/CTRL01_LIVE_TEST.md).
+VeriQoS is Team Titans’ adaptive home-network QoS prototype. On a Linux gateway, it adjusts CAKE shaping and can grant temporary priority to selected traffic. The controller checks eligible changes against observed delay and loss and records decisions on the dashboard. The dashboard shows throughput, latency, queues, observed fairness, traffic estimates, and SQLite history. See [current validation and next steps](NEXT.md) and the [CTRL-01 live test runbook](docs/CTRL01_LIVE_TEST.md). The dashboard's devices, queue, priority and diagnostics views are mapped to their sources in [DASHBOARD_METRICS.md](docs/DASHBOARD_METRICS.md) and tested with [DASHBOARD_TESTING.md](docs/DASHBOARD_TESTING.md).
 
 The private team repository is [tata-titans/veriqos](https://github.com/tata-titans/veriqos), owned by the `tata-titans` organization. It is the single source of truth: the Ubuntu gateway updates with `git pull`.
 
@@ -12,6 +12,8 @@ The private team repository is [tata-titans/veriqos](https://github.com/tata-tit
 | `veriqos/linemon.py` | Standalone line monitor. It measures traffic and can send pings and optional speed tests. It does not change CAKE or priority. |
 | `veriqos/flowwatch.py`, `classifier.py` | Observe header metadata and estimate traffic categories from sizes, timing, and direction. |
 | `veriqos/dashboard.html`, `queueview.py`, `history.py` | Dashboard, queue inspection, and local SQLite history. The dashboard also exposes controller actions. |
+| `veriqos/dashboard-v2.js`, `inventory.py`, `qtelemetry.py`, `priority.py`, `clientprobe.py`, `runctx.py` | Devices, per-device detail and queue view, Queue & Prioritization panel, priority ledger, diagnostics, run context and export. |
+| `tools/dashboard_lab_check.sh`, `dashboard_record.py`, `dashboard_check_report.py`, `dashboard_replay.py`, `vq_client_probe.py` | Dashboard lab check, recorder, PASS/FAIL report, replay for browser checks, and the opt-in client probe. |
 | `router/`, `configs/`, `tools/make_laptop_config.py` | Gateway lifecycle, example configurations, and local configuration generation. |
 | `lab.sh`, `run_experiment.py`, `make_report.py`, `tests/` | Lab experiments, reports, and regression tests. |
 
