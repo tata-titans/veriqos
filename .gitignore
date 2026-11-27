@@ -22,3 +22,12 @@ venv/
 *.key
 .ssh/
 checkpoints/
+
+# ML data and outputs (never commit data)
+.venv-ml/
+features/
+*.parquet
+*.h5
+*.joblib
+*.pcap
+*.pcapng
