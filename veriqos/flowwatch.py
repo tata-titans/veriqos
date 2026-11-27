@@ -30,6 +30,7 @@ FORGET_S = 10.0            # a flow not seen for 10 s is forgotten
 # bulk - exactly when it needs help. Apps do not change what they are in the middle of a flow, so the
 # first stable verdict is kept unless there is strong, sustained evidence against it (or the user corrects it).
 LABELS = set(C.CLASSES) | {"unknown"}
+FEATURES_SHOWN = ("mean_len", "dom_mean_len", "kbps", "pps", "burst_rate", "gap_cv", "sym", "small_frac", "udp")
 
 
 class FlowWatch:
@@ -194,10 +195,12 @@ class FlowWatch:
                                    "kbps": round(f["kbps"]), "down_kbps": round(f["down_kbps"], 2) if "down_kbps" in f else None,
                                    "up_kbps": round(f["up_kbps"], 2) if "up_kbps" in f else None, "streak": streak, "rt_hits": rt_hits,
                                    "sticky": sticky, "bulk_run": bulk_run,
+                                   "features": {k: round(f[k], 3) for k in FEATURES_SHOWN if k in f},
                                    "first": old["first"] if old else t_end, "last": t_end}
             for key in [k for k, v in self.flows.items() if t_end - v["last"] > FORGET_S]:
                 del self.flows[key]
             self.windows_done += 1
+            self.last_window_t = t_end
 
     # ---------------- results ----------------
     def final_label(self, key, info):
@@ -216,6 +219,8 @@ class FlowWatch:
                             "confidence": v["conf"], "user_corrected": corrected, "kbit_s": v["kbps"],
                             "kept_as_realtime": bool(v["sticky"]) and not corrected,
                             "stable_windows": v["streak"], "why": v["reasons"],
+                            "features": v.get("features", {}), "realtime_windows": v.get("rt_hits", 0),
+                            "windows_needed": STREAK_NEEDED, "min_confidence": RT_MIN_CONF,
                             "age_s": round(time.time() - v["last"], 1)})   # since the flow was last seen
             return out
 
@@ -224,6 +229,24 @@ class FlowWatch:
         for f in self.snapshot():
             per[f["home"]][f["label"]] += f["kbit_s"]
         return {h: max(d.items(), key=lambda kv: kv[1])[0] for h, d in per.items()}
+
+    def skip_reasons(self):
+        """Flows that look like a call / game but are NOT (yet) automatic-protection candidates, with the rule
+        that was not met. Used for the dashboard's "skipped" records."""
+        out = []
+        with self.lock:
+            items = list(self.flows.items())
+        for key, v in items:
+            label, corrected = self.final_label(key, v)
+            if corrected or v["sticky"] or v["label"] not in ("interactive", "video_call"):
+                continue
+            flow = f"{key[1]} {key[0]}:{key[2]} <-> {key[3]}:{key[4]}"
+            if v["conf"] < RT_MIN_CONF:
+                why = f"confidence {v['conf']:.2f} below {RT_MIN_CONF:.2f}"
+            else:
+                why = f"stable in {v['rt_hits']} of {STREAK_NEEDED} required detector windows"
+            out.append({"key": flow, "host": key[1], "label": v["label"], "reason": why})
+        return out
 
     def protect_candidates(self, min_conf, max_flows):
         """Flows that should be in the priority lane: detected interactive / video_call with enough

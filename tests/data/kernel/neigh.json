@@ -1,0 +1,1 @@
+[{"dst":"10.42.0.23","lladdr":"3a:1f:00:aa:bb:01","state":["REACHABLE"]},{"dst":"fe80::381f:ff:feaa:bb01","lladdr":"3a:1f:00:aa:bb:01","state":["STALE"]},{"dst":"10.42.0.57","lladdr":"3a:1f:00:aa:bb:02","state":["STALE"]},{"dst":"10.42.0.80","state":["FAILED"]}]
