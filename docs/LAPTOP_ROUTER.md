@@ -36,3 +36,23 @@ To stop the hotspot: `nmcli connection down Hotspot`.
   the queue builds in the Wi-Fi driver where VeriQoS cannot see it (LIMITATIONS.md).
 - The CTRL-01 guard passes offline replay. The real laptop still reached the minimum when a traffic burst occurred during a ten-minute mixed-traffic smoke run. A controlled idle run and repeated hardware A/B runs are pending.
 - The Ubuntu deployment has started and served the dashboard on real hardware. See [validation and open work](../NEXT.md).
+
+## Switching the internet line: college Wi-Fi ⇄ iPhone hotspot
+
+`tools/wan.py` keeps both lines saved and switches with one command. Once, while `wlo1` is on each network
+(VeriQoS-Lab hotspot on `ap0` running, `configs/laptop-router.json` already made):
+
+```
+sudo python3 tools/wan.py save college --down 120 --up 80     # speeds = what a test shows WITHOUT VeriQoS
+sudo python3 tools/wan.py save hotspot --down 40 --up 15
+```
+
+Then: `sudo python3 tools/wan.py college`, `sudo python3 tools/wan.py hotspot`, `sudo python3 tools/wan.py status`.
+A switch stops VeriQoS, joins the other Wi-Fi on `wlo1`, brings `ap0` back up if the channel change dropped it
+(clients rejoin by themselves after a few seconds), waits for the internet, rewrites `configs/laptop-router.json`
+with that line's speeds and starts VeriQoS again. Profiles are in `configs/wan-profiles.local.json` (git-ignored,
+no passwords). On a Mac: `python3 tools/wan.py save college --ssid '<Wi-Fi name>'`, then `python3 tools/wan.py college`.
+
+Which line for what (measured 28 Nov, one session): college Wi-Fi ~125 Mbit/s down in the daytime, nothing blocked,
+**no IPv6**, noisier (idle jitter ~30 ms) and much worse late at night; hotspot 29–61 Mbit/s, calmer, has IPv6.
+Slide numbers still come from the emulated lab.
