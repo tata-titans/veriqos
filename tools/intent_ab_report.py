@@ -505,7 +505,9 @@ def report_run(run):
         v2, _ = verdict(ok_rows)
         L.append(f"Same rule, only rounds where priority held: {v2}")
     offs = {role: p["offset_ms"] for role, p in run["probes"].items()}
-    L += ["", f"Probes: {', '.join(f'{k} (clock offset {", ".join(format(x, "g") for x in v)} ms)' for k, v in offs.items()) or 'none found'}. "
+    probe_txt = ", ".join(k + " (clock offset " + ", ".join(format(x, "g") for x in v) + " ms)"
+                          for k, v in offs.items()) or "none found"
+    L += ["", f"Probes: {probe_txt}. "
               f"WebRTC dumps: {', '.join(run['webrtc']) or 'none'}. Observations: "
               f"{len(run['obs'])} phases rated."]
     for w in run["warnings"] + s.get("warnings", []):
