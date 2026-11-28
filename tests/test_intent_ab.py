@@ -1,0 +1,346 @@
+"""Prioritise-my-call A/B tools: client probe, gateway orchestrator, report.
+Offline: a local UDP echo server, a fake controller API and synthetic run folders. No network needed.
+Run: python3 -m unittest tests.test_intent_ab -v"""
+import contextlib, csv, io, json, os, random, socket, sys, tempfile, threading, time, unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import ab_probe as P  # noqa: E402
+import intent_ab as O  # noqa: E402
+import intent_ab_report as R  # noqa: E402
+
+
+# ---------------------------------------------------------------- probe
+class Rows:
+    def __init__(self):
+        self.rows = []
+
+    def emit(self, t, kind, target, value, lost=0, extra=""):
+        self.rows.append((t, kind, target, value, lost, extra))
+
+
+class TestProbe(unittest.TestCase):
+    def test_dns_query_roundtrip(self):
+        q = P.dns_query(0xBEEF, "one.one.one.one")
+        self.assertEqual(P.dns_id(q), 0xBEEF)
+        self.assertIn(b"\x03one\x03one\x03one\x03one\x00", q)
+        self.assertEqual(q[-4:], b"\x00\x01\x00\x01")
+        self.assertIsNone(P.dns_id(b"short"))
+
+    def test_udp_probe_replies_then_losses(self):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.settimeout(0.1)
+        port = srv.getsockname()[1]
+        echo_on = threading.Event()
+        echo_on.set()
+        done = threading.Event()
+
+        def echo():
+            while not done.is_set():
+                try:
+                    data, addr = srv.recvfrom(1500)
+                except socket.timeout:
+                    continue
+                if echo_on.is_set():
+                    srv.sendto(data, addr)
+        threading.Thread(target=echo, daemon=True).start()
+        out, stop = Rows(), threading.Event()
+        P.UdpProbe("127.0.0.1", port, "x.test", 50, 0.3, out, stop).start()
+        time.sleep(1.0)
+        echo_on.clear()                   # server goes silent: every later query must be counted lost
+        time.sleep(1.0)
+        stop.set()
+        done.set()
+        time.sleep(0.1)
+        ok = [r for r in out.rows if not r[4]]
+        lost = [r for r in out.rows if r[4]]
+        self.assertGreater(len(ok), 30)
+        self.assertGreater(len(lost), 20)
+        self.assertTrue(all(0 <= r[3] < 300 for r in ok))
+        self.assertTrue(all(r[1] == "udp" and r[2].startswith("127.0.0.1:") for r in out.rows))
+
+    def test_ping_gaps_become_lost_rows(self):
+        tr = P.SeqTracker(1000.0, 0.2, 1)
+        rows = []
+        for line in ["PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.",
+                     "64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=20.1 ms",
+                     "64 bytes from 1.1.1.1: icmp_seq=4 ttl=57 time=31.0 ms",
+                     "64 bytes from 1.1.1.1: icmp_seq=4 ttl=57 time=31.0 ms (DUP!)",
+                     "64 bytes from 1.1.1.1: icmp_seq=5 ttl=57 time=22 ms"]:
+            rows += tr.feed(line)
+        self.assertEqual([(round(t, 1), v) for t, v in rows],
+                         [(1000.0, 20.1), (1000.2, None), (1000.4, None), (1000.6, 31.0), (1000.8, 22.0)])
+
+
+# ---------------------------------------------------------------- orchestrator against a fake controller
+class FakeGateway:
+    def __init__(self):
+        self.calls, self.intent, self.mode = [], None, "auto"
+        gw = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def send(self, code, js):
+                b = json.dumps(js).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                gw.calls.append(("GET", path, None))
+                now = time.time()
+                if path == "/health":
+                    return self.send(200, {"t": now})
+                if path == "/info":
+                    return self.send(200, {"label": "fake"})
+                if path == "/status":
+                    return self.send(200, {"intent": gw.intent, "speed_limits_mbit": {"down": 17.1, "up": 5.7},
+                                           "policy": {"experiment": gw.mode}, "checking_change": None,
+                                           "auto_protected": [], "detector": {"auto_protect": False}})
+                if path == "/devices":
+                    devs = [{"addrs": [{"ip": ip}], "rate": {"down_mbit": mb, "up_mbit": 0.5}, "active": True,
+                             "status": "connected"} for ip, mb in
+                            (("10.42.0.23", 2.0), ("10.42.0.12", 14.0), ("10.42.0.99", 0.4))]
+                    return self.send(200, {"devices": devs})
+                if path == "/metrics":
+                    return self.send(200, {"points": [{"t": now, "mbit": {"down": 16.0}, "rtt_ms": 50.0}]})
+                if path == "/queue-view":
+                    return self.send(200, {"series": {"down": [{"t": now, "mbit": [0, 14, 2, 0], "drops": [0, 3, 0, 0]}]},
+                                           "lane": {"tin": 2}})
+                if path == "/priority":
+                    e = [{"id": "1", "state": "active", "receipt": "kept", "stages": [{"stage": "requested"}]}]
+                    return self.send(200, {"entries": e})
+                return self.send(404, {"error": "not found"})
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                b = json.loads(self.rfile.read(n) or b"{}")
+                gw.calls.append(("POST", self.path, b))
+                if self.path == "/experiment":
+                    gw.mode, gw.intent = b["mode"], None
+                    return self.send(200, {"mode": b["mode"]})
+                if self.path == "/intent":
+                    if gw.intent:
+                        return self.send(409, {"error": "one intent at a time"})
+                    gw.intent = {"hosts": b["hosts"]}
+                    return self.send(200, {"status": "applied, verifying", "ledger_id": "1"})
+                if self.path == "/run/event":
+                    return self.send(200, {})
+                return self.send(404, {})
+
+            def do_DELETE(self):
+                gw.calls.append(("DELETE", self.path, None))
+                if not gw.intent:
+                    return self.send(404, {"error": "no active intent"})
+                gw.intent = None
+                return self.send(200, {"status": "cancelled"})
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+
+class TestOrchestrator(unittest.TestCase):
+    def test_rotation_is_latin_square(self):
+        arms = ["off", "auto", "prio"]
+        orders = [O.rotation(arms, r) for r in range(3)]
+        for pos in range(3):
+            self.assertEqual(sorted(o[pos] for o in orders), sorted(arms))
+
+    def test_full_run_against_fake_gateway(self):
+        gw = FakeGateway()
+        out = os.path.join(tempfile.mkdtemp(), "run")
+        argv = ["intent_ab.py", "--network", "test", "--api", gw.url, "--device", "call=10.42.0.23",
+                "--device", "bulk=10.42.0.12", "--rounds", "2", "--phase-s", "2", "--settle-s", "1",
+                "--idle-s", "0", "--warmup-s", "0", "--poll-s", "0.2", "--yes", "--out", out]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            O.main()
+        gw.srv.shutdown()
+        phases = json.load(open(os.path.join(out, "phases.json")))
+        self.assertEqual([p["arm"] for p in phases], ["off", "auto", "prio", "auto", "prio", "off"])
+        prio = [p for p in phases if p["arm"] == "prio"]
+        self.assertTrue(all(p["intent_held_pct"] == 100.0 for p in prio))
+        self.assertTrue(all(p["intent_ledger"]["state"] == "active" for p in prio))
+        posts = [c[2] for c in gw.calls if c[:2] == ("POST", "/intent")]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0]["hosts"], ["10.42.0.23"])
+        writes = [c for c in gw.calls if c[0] in ("POST", "DELETE") and c[1] != "/run/event"]
+        self.assertEqual(writes[-2][:2], ("DELETE", "/intent"))           # cleanup: no priority left behind
+        self.assertEqual(writes[-1], ("POST", "/experiment", {"mode": "auto"}))
+        smp = [json.loads(x) for x in open(os.path.join(out, "samples.jsonl"))]
+        self.assertTrue(smp and all("roles" in s for s in smp))
+        self.assertEqual(smp[0]["roles"]["bulk"]["down_mbit"], 14.0)
+        self.assertEqual(smp[0]["roles"]["others"]["n_active"], 1)
+        for p in phases:
+            tag = f"{p['phase']:02d}_{p['arm']}"
+            for pre in ("metrics", "queue", "priority"):
+                self.assertTrue(os.path.exists(os.path.join(out, f"{pre}_{tag}.json")))
+        obs = list(csv.reader(open(os.path.join(out, "observations.csv"))))
+        self.assertEqual(obs[0], O.OBS_COLS)
+        self.assertEqual(len(obs), 1 + 6)
+
+    def test_preflight_stops_on_auto_protect(self):
+        gw = FakeGateway()
+        api = O.Api(gw.url)
+        with mock.patch.object(api, "get", side_effect=lambda p: {"/status": {"detector": {"auto_protect": True}},
+                                                                    "/devices": {"devices": []}}.get(p, {})):
+            _, stop, warn = O.preflight(api, {"call": ["10.42.0.23"]}, ["call"])
+        gw.srv.shutdown()
+        self.assertTrue(any("auto_protect" in s for s in stop))
+        self.assertTrue(any("not in the gateway's device list" in w for w in warn))
+
+
+# ---------------------------------------------------------------- report on a synthetic run
+T0 = 1_780_000_000.0
+PHASE, SETTLE = 20, 5
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def synth_run(prio_ms, auto_ms, off_ms, rounds=6, bulk_prio=13.0, offset_s=1.5, seed=1):
+    """A run folder as intent_ab.py + ab_probe.py would leave it. offset_s: gateway clock - device clock."""
+    rnd = random.Random(seed)
+    d = tempfile.mkdtemp()
+    arms = ["off", "auto", "prio"]
+    setup = {"network": "synthetic", "args": {"phase_s": PHASE, "settle_s": SETTLE}, "prioritise": ["call"],
+             "prio_hosts": ["10.42.0.23"], "arm_names": O.ARMS, "warnings": []}
+    phases, samples, probe = [], [], []
+    base = {"off": off_ms, "auto": auto_ms, "prio": prio_ms}
+    idx = 0
+    t = T0
+    for r in range(1, rounds + 1):
+        for arm in O.rotation(arms, r - 1):
+            idx += 1
+            phases.append({"phase": idx, "round": r, "arm": arm, "label": f"ab-{idx:02d}", "t_switch": t,
+                           "t_score_from": t + SETTLE, "t_end": t + PHASE,
+                           "intent_held_pct": 100.0 if arm == "prio" else None,
+                           "intent_ledger": {"state": "active"} if arm == "prio" else None})
+            for k in range(0, PHASE * 20):                      # 2 targets x 10/s
+                ts = t + k / 20
+                tgt = "1.1.1.1" if k % 2 else "8.8.8.8"
+                lost = rnd.random() < (0.02 if arm != "prio" else 0.002)
+                v = "" if lost else round(base[arm] + rnd.uniform(-5, 5) + (40 if rnd.random() < 0.06 else 0), 2)
+                probe.append([round(ts - offset_s, 3), "udp", tgt, v, int(lost), ""])
+            for k in range(0, PHASE, 2):
+                bulk = {"off": 15.0, "auto": 14.0, "prio": bulk_prio}[arm]
+                samples.append({"t": t + k, "phase": idx, "roles": {"bulk": {"down_mbit": bulk}, "call": {"down_mbit": 2.0}},
+                                "limits_mbit": {"down": 17.0}, "policy": {"experiment": "none" if arm == "off" else "auto"}})
+            t += PHASE
+    for k in range(0, int(t - T0), 15):
+        probe.append([round(T0 + k - offset_s, 3), "clock", "api", offset_s * 1000, 0, 3.0])
+    probe.sort(key=lambda x: x[0])
+    json.dump(setup, open(os.path.join(d, "setup.json"), "w"))
+    json.dump(phases, open(os.path.join(d, "phases.json"), "w"))
+    with open(os.path.join(d, "samples.jsonl"), "w") as f:
+        for s in samples:
+            f.write(json.dumps(s) + "\n")
+    with open(os.path.join(d, "probe-call-20261128-160000.csv"), "w", newline="") as f:
+        f.write("# " + json.dumps({"role": "call"}) + "\n")
+        w = csv.writer(f)
+        w.writerow(P.Writer.COLS)
+        w.writerows(probe)
+    return d, phases, offset_s
+
+
+class TestReport(unittest.TestCase):
+    def test_sign_flip(self):
+        self.assertAlmostEqual(R.sign_flip_p([-5] * 6), 2 / 64)
+        self.assertEqual(R.sign_flip_p([0, 0]), None)
+        self.assertGreater(R.sign_flip_p([-5, 4, -3, 6]), 0.5)
+
+    def test_helps_when_priority_lowers_call_delay(self):
+        d, _, _ = synth_run(prio_ms=60, auto_ms=120, off_ms=300)
+        txt, rows, v, g = R.report_run(R.load_run(d))
+        self.assertTrue(v.startswith("HELPS"), v)
+        self.assertTrue(g.startswith("PASS"), g)
+        prio = [m for m in rows if m["arm"] == "prio"]
+        self.assertTrue(all(50 <= m["call.udp_med_ms"] <= 70 for m in prio))
+        self.assertTrue(all(m["call.udp_loss_pct"] < 1.5 for m in prio))
+        self.assertIn("Paired by round: prio minus auto", txt)
+        self.assertIn("call device · UDP to internet, p95 RTT", txt)
+
+    def test_no_effect_and_starved_bulk(self):
+        d, _, _ = synth_run(prio_ms=118, auto_ms=120, off_ms=300, bulk_prio=5.0, seed=2)
+        _, _, v, g = R.report_run(R.load_run(d))
+        self.assertTrue(v.startswith("NO CLEAR EFFECT"), v)
+        self.assertTrue(g.startswith("FAIL"), g)
+
+    def test_too_few_rounds(self):
+        d, _, _ = synth_run(prio_ms=60, auto_ms=120, off_ms=300, rounds=3)
+        _, _, v, _ = R.report_run(R.load_run(d))
+        self.assertTrue(v.startswith("TOO FEW ROUNDS"), v)
+
+    def test_clock_offset_aligns_probe(self):
+        # if the offset were ignored, 1.5 s of each phase would be scored against the wrong arm;
+        # with clean phases the prio median must sit at its own level
+        d, phases, _ = synth_run(prio_ms=60, auto_ms=200, off_ms=200)
+        run = R.load_run(d)
+        ph = next(p for p in phases if p["arm"] == "prio")
+        rows = [x for x in run["probes"]["call"]["rows"] if ph["t_switch"] <= x["t"] < ph["t_switch"] + 1.4
+                and x["kind"] == "udp" and x["value"] is not None]
+        self.assertTrue(rows and max(x["value"] for x in rows) < 110)
+
+    def test_webrtc_dump_and_observations(self):
+        d, phases, off = synth_run(prio_ms=60, auto_ms=120, off_ms=300)
+        stats = {}
+        t_a, t_b = T0 - off, phases[-1]["t_end"] - off                 # device clock
+        n = int(t_b - t_a) + 1
+        def put(sid, name, typ, vals):
+            stats[f"{sid}-{name}"] = {"startTime": iso(t_a), "endTime": iso(t_a + n - 1), "statsType": typ,
+                                      "values": json.dumps(vals)}
+        put("IT01A1", "kind", "inbound-rtp", ["audio"] * n)
+        put("IT01A1", "packetsReceived", "inbound-rtp", [50 * i for i in range(n)])
+        put("IT01A1", "packetsLost", "inbound-rtp", [i // 10 for i in range(n)])
+        put("IT01A1", "jitter", "inbound-rtp", [0.012] * n)
+        put("IT01V1", "kind", "inbound-rtp", ["video"] * n)
+        put("IT01V1", "packetsReceived", "inbound-rtp", [300 * i for i in range(n)])
+        put("IT01V1", "framesPerSecond", "inbound-rtp", [30] * n)
+        put("IT01V1", "freezeCount", "inbound-rtp", [i // 100 for i in range(n)])
+        put("CP1", "bytesReceived", "candidate-pair", [1000 * i for i in range(n)])
+        put("CP1", "currentRoundTripTime", "candidate-pair", [0.08] * n)
+        json.dump({"PeerConnections": {"123-1": {"stats": stats}}}, open(os.path.join(d, "webrtc-call.txt"), "w"))
+        with open(os.path.join(d, "observations.csv"), "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(O.OBS_COLS)
+            for p in phases:
+                w.writerow([p["phase"], "", 5 if p["arm"] == "prio" else 3, "no", "", "", ""])
+        txt, rows, _, _ = R.report_run(R.load_run(d))
+        m = rows[0]
+        self.assertEqual(m["call.webrtc_audio_jitter_ms"], 12.0)
+        self.assertEqual(m["call.webrtc_video_fps"], 30)
+        self.assertEqual(m["call.webrtc_rtt_ms"], 80.0)
+        self.assertAlmostEqual(m["call.webrtc_audio_loss_pct"], 0.2, delta=0.1)
+        self.assertEqual({x["obs.call_quality_1to5"] for x in rows if x["arm"] == "prio"}, {5.0})
+        self.assertIn("call audio jitter (WebRTC)", txt)
+        self.assertIn("WebRTC dumps: call", txt)
+
+    def test_parse_time_formats(self):
+        self.assertEqual(R.parse_time("2026-11-28T10:00:00.000Z"), datetime(2026, 11, 28, 10, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(R.parse_time("Sat Nov 28 2026 15:30:00 GMT+0530 (India Standard Time)"),
+                         datetime(2026, 11, 28, 10, tzinfo=timezone.utc).timestamp())
+
+    def test_main_writes_report_and_csv(self):
+        d1, _, _ = synth_run(prio_ms=60, auto_ms=120, off_ms=300)
+        d2, _, _ = synth_run(prio_ms=118, auto_ms=120, off_ms=150, seed=3)
+        out = os.path.join(tempfile.mkdtemp(), "r.md")
+        with mock.patch.object(sys, "argv", ["x", d1, d2, "--out", out]), contextlib.redirect_stdout(io.StringIO()):
+            R.main()
+        md = open(out).read()
+        self.assertEqual(md.count("## Network: synthetic"), 2)
+        rows = list(csv.DictReader(open(out[:-3] + "_phases.csv")))
+        self.assertEqual(len(rows), 36)
+
+
+if __name__ == "__main__":
+    unittest.main()
