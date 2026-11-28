@@ -56,6 +56,13 @@ connected, video playing, match started). It beeps when time is up: stop it, the
 something went wrong (the call dropped, a VPN was on, the wrong app ran). It then waits 30 s of quiet before the
 next block. `activities.csv` is written as you go, so Ctrl-C loses nothing that is finished.
 
+**Dashboard page.** While it records, open `http://10.42.0.1:8080/dataset` (linked from the dashboard header) on any
+device on VeriQoS-Lab: it shows what to start on which device, the countdown, the quiet gap and the next block, packets
+per device (a device that stays silent while its block records is flagged), finished blocks, and progress against the
+targets below. It is read-only: Enter, `bad` and notes stay in the terminal. The recorder writes this to
+`<state_dir>/recording.json` (default `/run/veriqos/recording.json`); if it stops updating for 15 s the page says
+"Recorder not responding" instead of "recording".
+
 ### Rules for clean labels
 - **One activity per device at a time.** Light apps idling in the background (WhatsApp, Gmail, an idle browser tab)
   can stay open: that is real life, and their small flows are dropped by the 10% rule below. Stop anything **heavy**:

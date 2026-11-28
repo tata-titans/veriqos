@@ -21,6 +21,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 syst
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
 header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
 header .site { color: var(--ink2); }
+header .pages { display: flex; gap: 12px; } header .pages a { color: var(--down); font-size: 13px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .chip { padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 12.5px; white-space: nowrap; }
 .chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); font-weight: 600; }
@@ -111,6 +112,7 @@ canvas.short { height: 170px; }
 <header>
   <h1>VeriQoS</h1>
   <span class="site" id="site">connecting…</span>
+  <nav class="pages"><a href="/queues">Queues</a><a href="/dataset">Dataset recording</a></nav>
   <div class="chips" id="chips"></div>
 </header>
 <div class="ctx" id="ctx" hidden></div>

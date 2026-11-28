@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config as CFG
 import runner as RUN
 import queueview
+import recordingview
 import clientprobe
 import qtelemetry
 import runctx
@@ -1745,9 +1746,10 @@ def make_handler(ctl):
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
-            if u.path in ("/", "/dashboard", "/queues"):            # the dashboard page (job 7): one static file
+            if u.path in ("/", "/dashboard", "/queues", "/dataset"):  # the dashboard pages (job 7): static files
                 try:
-                    page_path = os.path.join(os.path.dirname(DASHBOARD), "queues.html") if u.path == "/queues" else DASHBOARD
+                    page_path = os.path.join(os.path.dirname(DASHBOARD), {"/queues": "queues.html",
+                                             "/dataset": "dataset.html"}.get(u.path, "dashboard.html"))
                     with open(page_path, "rb") as page_file:
                         page = page_file.read()
                 except OSError:
@@ -1770,6 +1772,8 @@ def make_handler(ctl):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return self.wfile.write(js)
+            if u.path == "/dataset-state":               # outside the lock: reads the recorder's file only
+                return self.reply(*recordingview.read(ctl.state_dir))
             if u.path == "/queue-state":
                 host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
                 return self.reply(*queueview.inspect(ctl, RUNNER, host))

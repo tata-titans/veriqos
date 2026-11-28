@@ -211,3 +211,60 @@ def test_eval_own_scoring_and_verdicts():
     assert s["shipped"]["A"] == (1, 1) and s["candidate"]["A"] == (0, 1)
     rep, dfl = E.verdicts(s)
     assert all(rep.values()) and all(dfl.values())
+
+
+# ---------------------------------------------------------------- live state for the dashboard's Dataset page
+def test_run_plan_tells_the_dashboard_each_step(tmp_path):
+    blocks = [[{"block": "1", "device": "10.42.0.23", "device_alias": "laptop-a", "app": "meet", "activity": "meet",
+                "label": "call", "minutes": 4, "condition": "quiet"}],
+              [{"block": "2", "device": "10.42.0.30", "device_alias": "phone-b", "app": "iso", "activity": "iso",
+                "label": "bulk", "minutes": 2, "condition": ""}],
+              [{"block": "3", "device": "10.42.0.30", "device_alias": "phone-b", "app": "x", "activity": "x",
+                "label": "web", "minutes": 1, "condition": ""}]]
+    t0 = dt.datetime(2026, 11, 29, 14, 0, 0).timestamp()
+    path = str(tmp_path / "recording.json")
+    live = R.LiveStatus(path, {"recording": "rec1"})
+    seen = []
+
+    def spy(**kw):
+        seen.append(dict(kw))
+        live(**kw)
+    R.run_plan(blocks, str(tmp_path / "activities.csv"), "rec1", FakeUI(["", "", "", "bad - wrong app", "s"], t0),
+               gap_s=30, live=spy)
+    phases = [(s["phase"], s.get("block_no")) for s in seen if "phase" in s]
+    assert phases == [("start", 1), ("recording", None), ("stop", None), ("gap", None),
+                      ("start", 2), ("recording", None), ("stop", None), ("gap", None), ("start", 3)]
+    rec = next(s for s in seen if s.get("phase") == "recording")
+    assert rec["deadline"] - rec["since"] == 240                      # the page counts down to this
+    doc = json.load(open(path))                                       # what the controller serves
+    assert doc["recording"] == "rec1" and doc["phase"] == "start" and doc["block_no"] == 3
+    assert [(b["block_no"], b.get("bad"), b.get("skipped")) for b in doc["done"]] == \
+        [(1, False, None), (2, True, None), (3, None, True)]
+    assert doc["done"][1]["note"] == "bad - wrong app"
+
+
+def test_live_status_never_breaks_the_recording(tmp_path):
+    live = R.LiveStatus(str(tmp_path / "missing-dir" / "recording.json"))
+    assert live(phase="start")["phase"] == "start"                    # write fails quietly, state is kept
+    assert R.LiveStatus(None)(phase="gap")["phase"] == "gap"
+
+
+def test_count_sessions_counts_good_rows_and_the_lockbox(tmp_path):
+    def rec(name, labels, lockbox=None):
+        os.makedirs(tmp_path / name)
+        with open(tmp_path / name / "activities.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=R.ACT_COLS)
+            w.writeheader()
+            for lab in labels:
+                w.writerow({"label": lab})
+        if lockbox is not None:
+            json.dump({"lockbox": lockbox}, open(tmp_path / name / "session.json", "w"))
+    rec("day1", ["call", "call", "skip", "bulk"], lockbox=False)
+    rec("day4", ["call", "web"], lockbox=True)
+    rec("today", ["interactive"])                                     # being recorded: no session.json yet
+    os.makedirs(tmp_path / "not-a-recording")
+    out = R.count_sessions(str(tmp_path), current="today", current_lockbox=True)
+    assert out["recordings"] == 3
+    assert out["all"] == {"call": 3, "interactive": 1, "streaming": 0, "bulk": 1, "web": 1}
+    assert out["lockbox"] == {"call": 1, "interactive": 1, "streaming": 0, "bulk": 0, "web": 1}
+    assert R.count_sessions(str(tmp_path / "nowhere"))["recordings"] == 0

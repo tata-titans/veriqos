@@ -48,7 +48,7 @@ MIN_SHARE = 0.10
 NOISE_PORTS = {53, 67, 68, 123, 137, 138, 139, 1900, 5353, 5355}
 TRAIN_LABELS = ("call", "streaming", "bulk", "interactive")
 # targets from docs/OWN_DATASET.md (training + lockbox together)
-TARGET_SESSIONS = {"call": 20, "interactive": 12, "streaming": 15, "bulk": 12, "web": 8}   # minimums; the 4 plans give a little more
+from record_session import TARGET_SESSIONS   # noqa: E402  (one copy: the dashboard's Dataset page shows it too)
 
 
 def read_recording(folder):

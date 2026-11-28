@@ -12,6 +12,10 @@
    label check report. **`ml/eval_own.py`**: replays lockbox flows through `FlowWatch` for rules, shipped file, candidate.
 4. `docs/ML_LIVE_TEST.md` no longer suggests `classifier.py capture` on the internet side (no device identity there,
    and home-side directions). `score_live.py` counts `web` flows as false alarms in check A.
+5. **Dashboard: Dataset recording page** (`/dataset`, linked from the header next to Queues): live view of
+   `record_session.py` (what to start, countdown, quiet gap, next block, packets per device with silent devices
+   flagged, finished blocks, progress against the targets). Read-only; the recorder writes
+   `<state_dir>/recording.json`, served by `GET /dataset-state` (`veriqos/recordingview.py`), "not responding" after 15 s.
 
 ## ML option now trained on VNAT + Purdue video calls; Rules stay the default (28 Nov 2026)
 

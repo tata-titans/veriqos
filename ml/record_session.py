@@ -56,6 +56,8 @@ import config as CFG     # noqa: E402
 import flowwatch as FW   # noqa: E402
 
 LABELS = ("call", "streaming", "bulk", "interactive", "web", "skip")
+TARGET_SESSIONS = {"call": 20, "interactive": 12, "streaming": 15, "bulk": 12, "web": 8}   # minimums; the 4 plans give a little more
+LIVE_FILE = "recording.json"     # in the gateway's state_dir; the dashboard's Dataset page (/dataset) reads it
 HEADER_COLS = ["t", "dir", "proto", "home", "home_port", "remote", "remote_port", "length"]
 ACT_COLS = ["start", "end", "device", "activity", "label", "device_alias", "app", "condition", "block",
             "start_epoch", "end_epoch", "recording", "notes"]
@@ -206,6 +208,69 @@ class Recorder:
         self.fh.close()
 
 
+# ---------------------------------------------------------------- live state for the dashboard
+class LiveStatus:
+    """Publishes the session's state to <state_dir>/recording.json for the dashboard's Dataset page.
+
+    Display only: the recording never depends on it, so a write that fails is ignored. The file holds what the
+    dashboard already shows (device addresses and aliases) plus the plan; no packet data."""
+    def __init__(self, path, base=None):
+        self.path, self.base, self.state, self.lock = path, dict(base or {}), {}, threading.Lock()
+
+    def __call__(self, **changes):
+        with self.lock:
+            self.state.update(changes)
+            doc = dict(self.base, **self.state, updated=time.time())
+            if not self.path:
+                return doc
+            tmp = self.path + ".tmp"
+            try:
+                with open(tmp, "w") as fh:
+                    json.dump(doc, fh)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, self.path)
+            except OSError:
+                pass
+            return doc
+
+
+def count_sessions(parent, current=None, current_lockbox=False):
+    """Sessions recorded so far in every recording folder under `parent`: {"all": {label: n}, "lockbox": {...}}.
+    A session is one activity on one device (one activities.csv row); rows marked bad (skip) do not count.
+    `current` is the folder being recorded now: its session.json is only written at the end."""
+    out = {"all": dict.fromkeys(TARGET_SESSIONS, 0), "lockbox": dict.fromkeys(TARGET_SESSIONS, 0), "recordings": 0}
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return out
+    for name in names:
+        acts = os.path.join(parent, name, "activities.csv")
+        if not os.path.isfile(acts):
+            continue
+        out["recordings"] += 1
+        lockbox = bool(current_lockbox) if name == current else False
+        try:
+            with open(os.path.join(parent, name, "session.json")) as fh:
+                lockbox = bool(json.load(fh).get("lockbox"))
+        except (OSError, ValueError):
+            pass
+        try:
+            with open(acts, newline="") as fh:
+                for r in csv.DictReader(fh):
+                    lab = (r.get("label") or "").strip()
+                    if lab in out["all"]:
+                        out["all"][lab] += 1
+                        if lockbox:
+                            out["lockbox"][lab] += 1
+        except OSError:
+            continue
+    return out
+
+
+def _plan_row(r):
+    return {k: r[k] for k in ("device_alias", "device", "app", "activity", "label", "minutes", "condition")}
+
+
 # ---------------------------------------------------------------- the guided session
 class Console:
     """Terminal prompts. Tests replace this with a scripted fake."""
@@ -240,8 +305,11 @@ def describe(block):
                      for r in block)
 
 
-def run_plan(blocks, acts_path, recording, ui, gap_s=30.0, status=None):
-    """Guides through every block and appends one activities.csv row per plan row. Returns rows written."""
+def run_plan(blocks, acts_path, recording, ui, gap_s=30.0, status=None, live=None):
+    """Guides through every block and appends one activities.csv row per plan row. Returns rows written.
+    `live(**fields)`, if given, is told each step (LiveStatus: the dashboard's Dataset page)."""
+    live = live or (lambda **kw: None)
+    done = []                      # finished blocks, newest last, for the dashboard
     new = not os.path.exists(acts_path)
     fh = open(acts_path, "a", newline="")
     w = csv.DictWriter(fh, fieldnames=ACT_COLS)
@@ -251,6 +319,8 @@ def run_plan(blocks, acts_path, recording, ui, gap_s=30.0, status=None):
     try:
         for i, block in enumerate(blocks, 1):
             ui.say(f"\n=== Block {i} of {len(blocks)} ===\nStart this now:\n{describe(block)}")
+            live(phase="start", block_no=i, blocks_total=len(blocks), block=[_plan_row(r) for r in block],
+                 since=ui.now(), deadline=None)
             if status:
                 ui.say(status())
             ans = ui.ask("Press Enter as soon as it is really running (call connected, video playing)."
@@ -258,10 +328,15 @@ def run_plan(blocks, acts_path, recording, ui, gap_s=30.0, status=None):
             if ans == "q":
                 break
             if ans == "s":
+                done.append({"block_no": i, "skipped": True, "rows": [_plan_row(r) for r in block]})
+                live(done=done[-40:])
                 continue
             start = ui.now()
-            ui.countdown(max(r["minutes"] for r in block) * 60, "recording")
+            minutes = max(r["minutes"] for r in block)
+            live(phase="recording", since=start, deadline=start + minutes * 60)
+            ui.countdown(minutes * 60, "recording")
             end = ui.now()
+            live(phase="stop", since=end, deadline=None)
             note = ui.ask("STOP it now. Then type a note, or 'bad' if something went wrong (Enter = all fine): ").strip()
             for r in block:
                 row = {"start": dt.datetime.fromtimestamp(start).strftime("%H:%M:%S"),
@@ -274,7 +349,12 @@ def run_plan(blocks, acts_path, recording, ui, gap_s=30.0, status=None):
                 w.writerow(row)
                 written += 1
             fh.flush()
+            done.append({"block_no": i, "start": start, "end": end, "bad": note.lower().startswith("bad"),
+                         "note": note, "rows": [_plan_row(r) for r in block]})
+            live(done=done[-40:], written=written)
             if i < len(blocks) and gap_s > 0:
+                t = ui.now()
+                live(phase="gap", since=t, deadline=t + gap_s)
                 ui.countdown(gap_s, "quiet gap, start nothing new")
     finally:
         fh.close()
@@ -300,6 +380,8 @@ def main():
                     help="mark this whole recording as held-out test data (never used for training)")
     ap.add_argument("--all-devices", action="store_true", help="keep every home device, not only the plan's")
     ap.add_argument("--wan-note", default="", help="e.g. 'iPhone hotspot, Jio 5G'")
+    ap.add_argument("--state-dir", help="where the dashboard's Dataset page looks for live progress "
+                                        "(default: the config's state_dir)")
     a = ap.parse_args()
 
     cfg = CFG.load(a.config)
@@ -322,16 +404,53 @@ def main():
             "lan_prefixes": cfg["lan_prefixes"], "devices": homes, "lockbox": bool(a.lockbox),
             "plan": os.path.basename(a.plan), "git_commit": git_commit(), "wan_note": a.wan_note,
             "fields": HEADER_COLS, "remote": "keyed hash, key not stored", "payload": "never read or stored"}
+    state_dir = a.state_dir or cfg.get("state_dir")
+    parent = os.path.dirname(os.path.abspath(a.out))
+    live_path = None
+    if state_dir:
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            live_path = os.path.join(state_dir, LIVE_FILE)
+        except OSError:
+            pass
+    live = LiveStatus(live_path, {"recording": name, "plan": os.path.basename(a.plan), "lockbox": bool(a.lockbox),
+                                  "dev": dev, "side": side, "started": info["started"], "wan_note": a.wan_note,
+                                  "devices": [{"alias": al, "ip": ip} for al, ip in
+                                              sorted({(r["device_alias"], r["device"]) for b in blocks for r in b})],
+                                  "plan_blocks": [[_plan_row(r) for r in b] for b in blocks],
+                                  "targets": TARGET_SESSIONS})
+
+    def totals():
+        return count_sessions(parent, current=name, current_lockbox=a.lockbox)
+
+    def publish(**changes):
+        if "done" in changes:                        # a block just finished: recount this day and earlier days
+            changes["totals"] = totals()
+        live(**changes)
+
+    publish(phase="ready", totals=totals(), packets={}, packets_total=0, done=[])
+
+    def heartbeat():                                 # keeps the page's packet counts fresh, and proves we're alive
+        while rec.running:
+            live(packets=dict(rec.per_home), packets_total=rec.written)
+            time.sleep(2.0)
+    threading.Thread(target=heartbeat, daemon=True).start()
     print(f"Recording headers on {dev} ({side} side) for {', '.join(homes)} -> {a.out}")
+    if live_path:
+        print(f"Live progress on the dashboard: http://{cfg.get('api_bind', '<gateway>')}:{cfg.get('api_port', 8080)}/dataset")
     print("Before you start: close other apps on these devices, pause cloud photo sync and app updates.")
 
     def status():
         return f"  (recorded so far: {rec.written} packets; per device: " + \
                ", ".join(f"{h} {rec.per_home.get(h, 0)}" for h in homes) + ")"
-    n = 0
+    n, phase = 0, "finished"
     try:
-        n = run_plan(blocks, os.path.join(a.out, "activities.csv"), name, Console(), a.gap, status)
+        n = run_plan(blocks, os.path.join(a.out, "activities.csv"), name, Console(), a.gap, status, publish)
+        finished = [d["block_no"] for d in live.state.get("done", [])]
+        if not finished or finished[-1] != len(blocks):     # quit with q before the last block
+            phase = "stopped"
     except KeyboardInterrupt:
+        phase = "stopped"
         print("\nstopped by Ctrl-C; finished activities are saved")
     finally:
         rec.stop()
@@ -339,6 +458,8 @@ def main():
                      "packets_dropped_no_listed_device": rec.dropped, "packets_per_device": rec.per_home})
         with open(os.path.join(a.out, "session.json"), "w") as fh:
             json.dump(info, fh, indent=1)
+        live(phase=phase, ended=info["ended"], deadline=None, packets=dict(rec.per_home),
+             packets_total=rec.written, totals=totals())
     print(f"done: {n} activities, {rec.written} packet headers. Silent devices: "
           f"{', '.join(h for h in homes if not rec.per_home.get(h)) or 'none'}")
 
