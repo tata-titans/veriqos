@@ -1,5 +1,19 @@
 # Changes
 
+## ML option now trained on VNAT + Purdue video calls; Rules stay the default (28 Nov 2026)
+
+1. **New `veriqos/models/rf_t1.json.gz`** (287 kB): the same forest recipe, trained on VNAT + Purdue VCA t1 windows with
+   equal weight per dataset. It is only used when the classifier switch is on "ML"; `detect.classifier` still defaults
+   to `"rules"`. `meta.warning`: "lab-trained (VNAT + Purdue); not yet tested on our gateway; no QUIC video or game
+   traffic in training". The parity file now includes 20 real Purdue call windows.
+2. **Ship check** (`docs/ML_SHIP_RULE.md`, fixed before running; `ml/replay_gateway.py`): every flow is replayed through
+   `FlowWatch`. VNAT streaming/download flows protected: 0 (was 0). VNAT call/interactive flows protected: 252 (was 244).
+   Purdue calls protected for most of the call, with the app held out: 100% (VNAT-only model: 72.7%). VNAT macro-F1 0.927
+   (was 0.943). Parity: 0 label differences. 0.089 ms per window.
+3. **`docs/ML_LIVE_TEST.md`** + **`ml/score_live.py`**: a 30-minute live test plan, scored from `flows.jsonl` with the same rule.
+4. `ml/export_model.py` accepts several `--data` files, `--equal-weight`, `--purdue-zip` (Purdue parity windows) and
+   meta text options.
+
 ## Purdue VCA video calls: converter and evaluation, shipped model unchanged (27 Nov 2026)
 
 1. **`ml/prepare_purdue.py`** converts the Purdue VCA dataset (PAM 2026; Zoom, Meet, Teams, Webex) into the same

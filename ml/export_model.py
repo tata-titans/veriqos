@@ -80,31 +80,87 @@ def raw_windows(h5, n_real, rng):
     return out
 
 
+def _purdue_hook(meta, flow):
+    """First-second window of a kept Purdue flow, as the gateway would see it (prepare_purdue.py packets)."""
+    ts = np.asarray(flow["ts"], float)
+    o = np.argsort(ts, kind="stable")
+    ts = ts[o] - ts[o][0]
+    k = int(np.searchsorted(ts, 1.0, side="right"))
+    if not F.MIN_PKTS <= k <= 400:
+        return None
+    return {"src": f"purdue:{meta['app']}:{meta['label']}", "ts": ts[:k].tolist(),
+            "size": np.asarray(flow["size"])[o][:k].astype(int).tolist(),
+            "dirn": np.asarray(flow["dirn"])[o][:k].astype(int).tolist(), "proto_udp": int(flow["proto"]) == 17}
+
+
+def purdue_windows(zpath, per_app=5):
+    """Real Purdue windows for the parity file: up to `per_app` call windows per app (+ bulk ones met on the way),
+    from the first sessions of each app in name order (deterministic)."""
+    import prepare_purdue as P
+    src = P.Source(zpath)
+    sessions, _ = P.find_sessions(src.names())
+    out, got = [], {}
+    for s in sessions:
+        app = P.APPS[s[0]]
+        if got.get(app, 0) >= per_app:
+            continue
+        res = P.process_session((zpath, s, False, _purdue_hook))
+        for w in res[4]:
+            if w is None:
+                continue
+            if w["src"].endswith(":call"):
+                if got.get(app, 0) >= per_app:
+                    continue
+                got[app] = got.get(app, 0) + 1
+            out.append(w)
+        if len(got) == len(P.APPS) and min(got.values()) >= per_app:
+            break
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", required=True)
+    ap.add_argument("--data", required=True, nargs="+", help="one or more feature Parquet files")
+    ap.add_argument("--equal-weight", action="store_true", help="equal total training weight per dataset")
+    ap.add_argument("--purdue-zip", help="pam2026.zip: adds real Purdue call windows to the parity file")
+    ap.add_argument("--trained-on", help="text for meta.trained_on")
+    ap.add_argument("--validation", help="text for meta.validation")
+    ap.add_argument("--warning", help="text for meta.warning")
     ap.add_argument("--h5", help="VNAT_Dataframe_release_1.h5 for real parity windows (optional)")
     ap.add_argument("--out", default="veriqos/models/rf_t1.json.gz")
     ap.add_argument("--parity", default="tests/data/ml_parity.json")
     ap.add_argument("--n-real", type=int, default=40)
     a = ap.parse_args()
 
-    df = T.prepare(pd.read_parquet(a.data))
+    frames = []
+    for path in a.data:
+        f = pd.read_parquet(path)
+        if "dataset" not in f:
+            f["dataset"] = os.path.basename(path).split(".")[0]
+        frames.append(f)
+    df = T.prepare(pd.concat(frames, ignore_index=True))
     d = df[df["window"] == "t1"].reset_index(drop=True)
     cols = T.feature_columns(d, strong=False, drop="all")
     X, y = d[cols].fillna(-1.0), d["y"].to_numpy()
-    rf = RandomForestClassifier(**PARAMS).fit(X, y)
+    w = None
+    if a.equal_weight:
+        n = d["dataset"].map(d["dataset"].value_counts()).to_numpy(float)
+        w = len(d) / (d["dataset"].nunique() * n)
+    rf = RandomForestClassifier(**PARAMS).fit(X, y, sample_weight=w)
 
-    counts = d.groupby(["vpn", "label"]).agg(windows=("flow_id", "size"), flows=("flow_id", "nunique"),
-                                             sessions=("session_id", "nunique")).reset_index()
+    counts = d.groupby(["dataset", "vpn", "label"]).agg(windows=("flow_id", "size"), flows=("flow_id", "nunique"),
+                                                        sessions=("session_id", "nunique")).reset_index()
     model = {"format": "veriqos-forest-1", "features": cols, "classes": list(T.CLASSES),
              "meta": {"what": "random forest, 100 trees, max_depth 12, min_samples_leaf 2, balanced_subsample",
-                      "window": "1 s (t1), >= 5 packets", "trained_on": "VNAT (MIT LL), non-VPN + VPN t1 windows",
+                      "window": "1 s (t1), >= 5 packets",
+                      "trained_on": a.trained_on or "VNAT (MIT LL), non-VPN + VPN t1 windows",
                       "rows": int(len(d)), "per_class": counts.to_dict("records"),
-                      "validation": ("same setting, VNAT non-VPN, session-held-out test: macro-F1 0.923, "
-                                     "5-fold grouped CV 0.887, train non-VPN -> test VPN 0.817 (ml/train.py, 27 Nov 2026)"),
-                      "warning": ("experimental: 'call' learned from 3 VoIP audio sessions, no video calls; "
-                                  "not validated on our own traffic"),
+                      "validation": a.validation or (
+                          "same setting, VNAT non-VPN, session-held-out test: macro-F1 0.923, "
+                          "5-fold grouped CV 0.887, train non-VPN -> test VPN 0.817 (ml/train.py, 27 Nov 2026)"),
+                      "warning": a.warning or ("experimental: 'call' learned from 3 VoIP audio sessions, no video calls; "
+                                               "not validated on our own traffic"),
+                      "equal_weight_per_dataset": bool(a.equal_weight),
                       "sklearn": __import__("sklearn").__version__},
              "trees": [tree_json(e) for e in rf.estimators_]}
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
@@ -115,6 +171,10 @@ def main():
 
     rng = np.random.default_rng(T.SEED)
     wins = raw_windows(a.h5, a.n_real, rng) if a.h5 else _synth(rng)
+    if a.purdue_zip:
+        pw = purdue_windows(a.purdue_zip)
+        print(f"parity: {sum(w['src'].endswith(':call') for w in pw)} Purdue call windows, {len(pw)} Purdue windows in all")
+        wins += pw
     for w in wins:
         f = F.window_features(np.asarray(w["ts"]), np.asarray(w["size"]), np.asarray(w["dirn"]),
                               17 if w["proto_udp"] else 6)

@@ -16,6 +16,8 @@ python ml/check_env.py                     # libraries + a tiny self-test
 | `prepare_purdue.py` | Purdue VCA `pam2026.zip` (or the unzipped folder) → labelled feature rows; prints a kept/dropped accounting table per app |
 | `gateway_windows.py` | Replays labelled flows through the gateway's own 2 s rules and the ML switch's 1 s halves, so both are scored on the same steps |
 | `eval_purdue.py` | VNAT + Purdue evaluation: repeated grouped CV, leave one app out, false alarms, shortcut check, calibration, rules vs ML |
+| `replay_gateway.py` | The ship check (`docs/ML_SHIP_RULE.md`): replays every flow through the gateway's own `FlowWatch` with fold-trained forests |
+| `score_live.py` | Scores a live session from the controller's `flows.jsonl` with the same rule (`docs/ML_LIVE_TEST.md`) |
 | `train.py` | Compares port and rule baselines, decision trees, random forests, LightGBM, XGBoost and k-NN on session-grouped splits; reports macro-F1, calibration, coverage, speed, size and a cross-dataset test |
 | `compare_cv.py` | Repeated grouped cross-validation across windows and feature sets |
 | `export_model.py` | Trains the shipped forest and writes `veriqos/models/rf_t1.json.gz` + `tests/data/ml_parity.json` |
@@ -32,7 +34,18 @@ python ml/export_model.py --data features/vnat.parquet --h5 VNAT_Dataframe_relea
 make test                                  # includes the parity test
 ```
 
-## Purdue VCA video calls (evaluated, not in the shipped model)
+## Reproduce the shipped model (VNAT + Purdue, since 28 Nov 2026)
+
+```sh
+python ml/export_model.py --data features/vnat.parquet features/purdue.parquet --equal-weight \
+    --h5 VNAT_Dataframe_release_1.h5 --purdue-zip ~/Downloads/pam2026.zip \
+    --out veriqos/models/rf_t1.json.gz --parity tests/data/ml_parity.json   # plus --trained-on/--validation/--warning text
+python ml/replay_gateway.py --vnat features/vnat.parquet --purdue features/purdue.parquet \
+    --h5 VNAT_Dataframe_release_1.h5 --zip ~/Downloads/pam2026.zip --out results/ship_check   # ~12 min, 8 cores
+make test
+```
+
+## Purdue VCA video calls
 
 ```sh
 python ml/prepare_vnat.py --h5 VNAT_Dataframe_release_1.h5 --out features/vnat.parquet --gateway-out features/vnat_gw
