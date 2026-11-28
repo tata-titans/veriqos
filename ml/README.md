@@ -18,6 +18,9 @@ python ml/check_env.py                     # libraries + a tiny self-test
 | `eval_purdue.py` | VNAT + Purdue evaluation: repeated grouped CV, leave one app out, false alarms, shortcut check, calibration, rules vs ML |
 | `replay_gateway.py` | The ship check (`docs/ML_SHIP_RULE.md`): replays every flow through the gateway's own `FlowWatch` with fold-trained forests |
 | `score_live.py` | Scores a live session from the controller's `flows.jsonl` with the same rule (`docs/ML_LIVE_TEST.md`) |
+| `record_session.py` | Runs on the gateway: guides a timed session from a plan in `plans/` and records header-only packets per home device (`docs/OWN_DATASET.md`) |
+| `prepare_own.py` | Our recordings → labelled feature rows, a separate lockbox file, and a label check report |
+| `eval_own.py` | Ship check on the lockbox: replays held-out flows through `FlowWatch` for the rules, the shipped file and a candidate |
 | `train.py` | Compares port and rule baselines, decision trees, random forests, LightGBM, XGBoost and k-NN on session-grouped splits; reports macro-F1, calibration, coverage, speed, size and a cross-dataset test |
 | `compare_cv.py` | Repeated grouped cross-validation across windows and feature sets |
 | `export_model.py` | Trains the shipped forest and writes `veriqos/models/rf_t1.json.gz` + `tests/data/ml_parity.json` |
@@ -60,9 +63,8 @@ and in `docs/ML_CLASSIFIER.md`.
 
 Keep data, feature files and results out of Git. They are large, and the dataset licences apply to them.
 
-## Next step: our own dataset
+## Our own dataset
 
-The model's weakest class is the one VeriQoS needs most: **video calls**. VNAT has no video calls. To fix that:
-1. On the gateway, record header-only sessions of real **Zoom, Meet and Teams calls**, YouTube or Netflix, games, and downloads, one activity per session. `veriqos/classifier.py capture` writes the same header fields the detector sees. Note what each session was. With the ML switch on, `flows.jsonl` also gives both classifiers' answers for each flow.
-2. Convert the captures to rows with `features.segment_rows()`, labelling each row with the session's activity, and add them to the VNAT rows.
-3. Rerun `train.py`. Session-grouped splits keep a call's windows out of its own test fold. Then rerun `export_model.py`, and compare against the rules live and with `make classify`.
+The model's weakest classes are the ones VeriQoS needs most: **video calls**, and anything it has never seen
+(YouTube over QUIC, games). The plan, the four day plans and the commands are in `docs/OWN_DATASET.md`:
+`record_session.py` on the gateway, then `prepare_own.py` and `eval_own.py` on the training laptop.

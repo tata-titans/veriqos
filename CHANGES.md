@@ -1,5 +1,18 @@
 # Changes
 
+## Tools and plan for our own labelled dataset (28 Nov 2026; nothing recorded yet)
+
+1. **`docs/OWN_DATASET.md`**: what to record (calls, games, QUIC video, downloads, browsing, mixed), how much (sessions,
+   not hours), clean-label rules, privacy, splits by session/day/device, a lockbox day, and the ship rule for our data,
+   fixed before any recording. Four day plans in `ml/plans/`.
+2. **`ml/record_session.py`** (gateway): guides a timed plan, writes `activities.csv` (works with `score_live.py`), and
+   records header-only packets on the detector's interface, mapped to home devices with the detector's own conntrack
+   code. Remote addresses are replaced by a keyed hash; only the plan's devices are kept.
+3. **`ml/prepare_own.py`**: recordings to feature rows (same columns as VNAT/Purdue), a separate lockbox file, and a
+   label check report. **`ml/eval_own.py`**: replays lockbox flows through `FlowWatch` for rules, shipped file, candidate.
+4. `docs/ML_LIVE_TEST.md` no longer suggests `classifier.py capture` on the internet side (no device identity there,
+   and home-side directions). `score_live.py` counts `web` flows as false alarms in check A.
+
 ## ML option now trained on VNAT + Purdue video calls; Rules stay the default (28 Nov 2026)
 
 1. **New `veriqos/models/rf_t1.json.gz`** (287 kB): the same forest recipe, trained on VNAT + Purdue VCA t1 windows with

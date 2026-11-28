@@ -55,9 +55,10 @@ Each flow gets the label of the activity whose device and time window hold most 
 **How to read it.** The ML is ready to become the default only if it beats the rules on C and does no worse on A. Even one YouTube or game flow in the priority lane is worth looking at (`flows.jsonl` shows the per-step probabilities).
 
 ## Turning the recording into training data
-The live test also gives us labelled data of our own:
-1. Also record packet headers during the session: `sudo python3 veriqos/classifier.py capture --dev <wan dev> --duration 1800 --out live_headers.csv`. Headers only, no payload. This uses the same fields the detector uses.
-2. Label flows by device and time from `activities.csv`, convert them with `features.segment_rows()` (session id = `live:<date>:<activity>`), and add them to the VNAT and Purdue rows (see `ml/README.md`).
-3. Rerun `ml/eval_purdue.py` and `ml/replay_gateway.py`. Live sessions are few, so report them per session, never pooled with lab windows only.
+Use `ml/record_session.py` instead of writing `activities.csv` by hand: it guides the session, writes
+`activities.csv` (this format, plus extra columns `score_live.py` ignores) and records header-only packets on the
+detector's own interface, mapped back to each home device. Do not use `classifier.py capture --dev <wan dev>` for
+this: on the internet side it only sees the router's public address (no device), and it marks directions for the
+home side. The full plan (what to record, how much, splits, privacy, ship rule) is in `docs/OWN_DATASET.md`.
 
 Keep the recordings out of Git, like all other data.

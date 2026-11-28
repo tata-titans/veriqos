@@ -31,3 +31,7 @@ features/
 *.joblib
 *.pcap
 *.pcapng
+# own recordings (ml/record_session.py): keep them out of Git, even pseudonymised
+headers.csv.gz
+veriqos-data/
+/ml/plans/devices.csv

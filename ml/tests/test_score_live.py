@@ -35,5 +35,5 @@ def test_end_to_end(tmp_path):
     out = subprocess.run([sys.executable, os.path.join(os.path.dirname(S.__file__), "score_live.py"),
                           "--flows", str(fl), "--activities", str(acts), "--out", str(tmp_path / "o")],
                          capture_output=True, text=True, check=True).stdout
-    assert "| A: streaming+bulk flows ever protected | 0 of 1 | 1 of 1 |" in out
+    assert "| A: streaming+bulk+web flows ever protected | 0 of 1 | 1 of 1 |" in out
     assert "| C: call flows protected >= 50% of steps | 1 of 1 | 0 of 1 |" in out

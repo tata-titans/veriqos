@@ -1,0 +1,20 @@
+block,device,app,activity,label,minutes,condition
+1,laptop-a,meet,"Google Meet call, camera off",call,4,quiet
+2,phone-a,zoom,"Zoom call (phone app)",call,4,quiet
+3,phone-b,whatsapp,"WhatsApp video call",call,4,quiet
+4,laptop-b,netflix,"Netflix in the browser",streaming,4,quiet
+5,phone-a,shorts-reels,"YouTube Shorts / Instagram Reels scrolling",streaming,4,quiet
+6,laptop-a,spotify,"Spotify music",streaming,4,quiet
+7,phone-b,freefire,"Free Fire match",interactive,5,quiet
+8,phone-a,clash-royale,"Clash Royale match",interactive,5,quiet
+9,laptop-b,gdrive-upload,"Google Drive upload (1 GB)",bulk,3,quiet
+10,phone-b,app-update,"Play Store / App Store app update",bulk,3,quiet
+11,laptop-a,web-news,"Browse news sites",web,3,quiet
+12,phone-b,web-wiki,"Wikipedia / blogs in the browser",web,3,quiet
+13,laptop-a,teams,"Teams call while a download runs",call,5,busy
+13,laptop-b,ubuntu-iso,"Ubuntu ISO download during a call",bulk,5,busy
+14,phone-b,freefire,"Free Fire match while Netflix plays",interactive,5,busy
+14,laptop-b,netflix,"Netflix during a game",streaming,5,busy
+15,phone-a,whatsapp,"WhatsApp video call while YouTube plays",call,5,busy
+15,laptop-a,youtube-chrome,"YouTube in Chrome during a call",streaming,5,busy
+16,laptop-b,meet,"Google Meet call with screen sharing",call,4,quiet

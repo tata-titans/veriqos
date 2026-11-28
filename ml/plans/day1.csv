@@ -1,0 +1,20 @@
+block,device,app,activity,label,minutes,condition
+1,laptop-a,meet,"Google Meet call, camera on",call,4,quiet
+2,laptop-a,zoom,"Zoom call, audio only",call,4,quiet
+3,phone-a,whatsapp,"WhatsApp video call",call,4,quiet
+4,laptop-b,youtube-chrome,"YouTube in Chrome, 1080p",streaming,4,quiet
+5,phone-a,youtube-app,"YouTube app",streaming,4,quiet
+6,phone-b,netflix,"Netflix app",streaming,4,quiet
+7,phone-b,bgmi,"BGMI match",interactive,5,quiet
+8,phone-a,freefire,"Free Fire match",interactive,5,quiet
+9,laptop-b,ubuntu-iso,"Ubuntu ISO download in Chrome",bulk,3,quiet
+10,phone-a,app-update,"Play Store / App Store app update",bulk,3,quiet
+11,laptop-a,web-news,"Browse news and shopping sites",web,3,quiet
+12,phone-b,web-reddit,"Browse Reddit / Wikipedia in the browser",web,3,quiet
+13,laptop-a,meet,"Google Meet call while a download runs",call,5,busy
+13,laptop-b,ubuntu-iso,"Ubuntu ISO download during a call",bulk,5,busy
+14,phone-b,bgmi,"BGMI match while YouTube plays",interactive,5,busy
+14,laptop-b,youtube-chrome,"YouTube in Chrome during a game",streaming,5,busy
+15,laptop-a,teams,"Teams call with screen sharing, while uploading",call,5,busy
+15,phone-a,gdrive-upload,"Google Drive upload (big video)",bulk,5,busy
+16,phone-a,meet,"Google Meet call (phone app), camera off",call,4,quiet
