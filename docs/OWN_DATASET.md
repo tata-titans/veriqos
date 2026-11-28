@@ -57,7 +57,10 @@ something went wrong (the call dropped, a VPN was on, the wrong app ran). It the
 next block. `activities.csv` is written as you go, so Ctrl-C loses nothing that is finished.
 
 ### Rules for clean labels
-- **One activity per device at a time.** Close other apps. On phones, pause photo backup and auto-updates for the day.
+- **One activity per device at a time.** Light apps idling in the background (WhatsApp, Gmail, an idle browser tab)
+  can stay open: that is real life, and their small flows are dropped by the 10% rule below. Stop anything **heavy**:
+  iCloud/Google Photos/Drive/OneDrive/Dropbox sync, Time Machine, system and app updates, game launchers. Don't
+  actively use a second app on that device during the session. On phones, pause photo backup and auto-updates for the day.
 - Leave Wi-Fi on VeriQoS-Lab and mobile data **off** on the client phones, and no VPN.
 - YouTube in Chrome should use QUIC (the default). The label check warns if it fell back to TCP.
 - Spread each app over at least 2 devices and 2 days, so the model learns the app, not the phone.
