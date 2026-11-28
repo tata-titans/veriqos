@@ -1473,7 +1473,8 @@ class Controller:
             import flowwatch
             fw = {"STREAK_NEEDED": flowwatch.STREAK_NEEDED, "RT_MIN_CONF": flowwatch.RT_MIN_CONF,
                   "UNSTICK_BULK_WINDOWS": flowwatch.UNSTICK_BULK_WINDOWS, "WINDOW_S": flowwatch.C.WINDOW_S,
-                  "CLASSIFIER": self.watch.mode, "ML_UNKNOWN_BELOW": flowwatch.ML.UNKNOWN_BELOW}
+                  "CLASSIFIER": self.watch.mode, "ML_UNKNOWN_BELOW": flowwatch.ML.UNKNOWN_BELOW,
+                  "DISPLAY_S": self.watch.display_s}
         return {"controller": {n: g[n] for n in names}, "detector": fw,
                 "features": {"autorate": bool(self.policy.get("autorate")), "detector": bool(self.watch),
                              "auto_protect": bool(self.cfg["detect"].get("auto_protect")),
@@ -1648,7 +1649,8 @@ class Controller:
             dev = self.cfg["up_dev"] if side == "wan" else self.cfg["lan_dev"]
             self.watch = FlowWatch(dev, self.lan, self.state_dir, side=side,
                                    classifier=self.cfg["detect"].get("classifier", "rules"),
-                                   ml_model=self.cfg["detect"].get("ml_model"))
+                                   ml_model=self.cfg["detect"].get("ml_model"),
+                                   display_s=self.cfg["detect"].get("display_s", 5.0))
             if self.watch.ml_error:
                 print(self.watch.ml_error)
             self.watch.start()

@@ -214,16 +214,19 @@ function renderDetail() {
     const opts = (info.labels || []).map(l => `<option value="${l}">${l === "clear" ? "undo my correction" : LABEL[l] || l}</option>`).join("");
     el("dd-flows").innerHTML = r.flows.map((f, i) => {
       const p = (r.priority.flows || [])[i] || {};
-      const eff = (LABEL[f.label] || f.label) + (f.user_corrected ? " · your correction" : f.kept_as_realtime ? " · kept as real-time" : "");
+      const shownL = f.shown_label || f.label, shownD = f.shown_detected || f.detected;
+      const shownC = f.shown_confidence ?? f.confidence;
+      const eff = (LABEL[shownL] || shownL) + (f.user_corrected ? " · your correction" : f.kept_as_realtime ? " · kept as real-time" : "");
       const one = (x, who) => x ? `${who}: ${LABEL[x.label] || x.label} ${Math.round(x.conf * 100)}%` : `${who}: –`;
       const det = f.ml || f.decided_by === "ml"
-        ? `${one(f.rules, "Rules")}${f.decided_by === "rules" ? " ◀" : ""} · ${one(f.ml, "ML")}${f.decided_by === "ml" ? " ◀" : ""}${f.agree === false ? " · disagree" : ""}`
-        : `${LABEL[f.detected] || f.detected} · score ${Math.round(f.confidence * 100)}%${f.confidence < (f.min_confidence || .6) ? " (low)" : ""}`;
+        ? `${one(f.shown_rules || f.rules, "Rules")}${f.decided_by === "rules" ? " ◀" : ""} · ${one(f.shown_ml || f.ml, "ML")}${f.decided_by === "ml" ? " ◀" : ""}${f.agree === false ? " · disagree" : ""}`
+        : `${LABEL[shownD] || shownD} · score ${Math.round(shownC * 100)}%${shownC < (f.min_confidence || .6) ? " (low)" : ""}`;
+      const every = f.display_s ? ` · label: majority of last ${f.display_s} s${f.shown_share != null ? ` (${Math.round(f.shown_share * 100)}%)` : ""}` : "";
       const feat = f.features || {};
       const ft = `avg packet ${fmt(feat.mean_len)} B · ${fmt(feat.pps)} pkt/s · ${fmt(feat.burst_rate, 1)} bursts/s · timing CV ${fmt(feat.gap_cv, 2)} · both-ways ratio ${fmt(feat.sym, 2)}`;
       const stale = f.age_s > 3;
       const pri = p.protected ? `<span class="tag measured">protected</span> ${p.by.map(x => esc(`${x.group === "intent" ? "manual" : "auto"} r${x.rid || "?"}: ${x.scope}`)).join("; ")}${p.state ? ` · ${esc(STATE_TXT[p.state] || p.state)}` : ""}` : `<span class="muted">not prioritised</span>`;
-      return `<tr><td class="small">${esc(f.proto.toUpperCase())} :${f.home_port} ↔ ${esc(f.remote)}:${f.remote_port}<div class="muted">${stale ? `stale (${f.age_s} s)` : `seen ${f.age_s} s ago`} · ${f.stable_windows} window(s)</div></td>
+      return `<tr><td class="small">${esc(f.proto.toUpperCase())} :${f.home_port} ↔ ${esc(f.remote)}:${f.remote_port}<div class="muted">${stale ? `stale (${f.age_s} s)` : `seen ${f.age_s} s ago`} · ${f.stable_windows} window(s)${esc(every)}</div></td>
         <td>${esc(eff)}</td><td class="small">${esc(det)}</td><td class="small" title="${esc(ft)}">${esc((f.why || []).join(", ") || "none")}<div class="muted">${esc(ft)}</div></td>
         <td class="num">${stale ? "–" : mb(f.down_kbit_s / 1000)}</td><td class="num">${stale ? "–" : mb(f.up_kbit_s / 1000)}</td><td class="small">${pri}</td>
         <td><select data-t="${esc(f.home + "/" + f.proto)}" aria-label="Correct this flow's label"><option value="">correct…</option>${opts}</select></td></tr>`;
@@ -288,7 +291,7 @@ function renderQueue() {
   const flowRows = flows.map(f => {
     const i = r.flows.indexOf(f), p = (r.priority.flows || [])[i] || {};
     const cls = p.protected ? `${laneName(q ? q.lane.priority : "1:3")} via ${p.by.map(x => (x.group === "intent" ? "manual" : "auto") + " r" + (x.rid || "?")).join(", ")}` : "by its DSCP marking (usually Best Effort 1:2; not verified per packet)";
-    return `<tr><td class="small">${esc(f.proto.toUpperCase())} :${f.home_port} ↔ ${esc(f.remote)}:${f.remote_port}</td><td>${esc(LABEL[f.label] || f.label)}</td><td class="num">${mb((dn ? f.down_kbit_s : f.up_kbit_s) / 1000)}</td><td class="small">${esc(cls)}</td></tr>`;
+    return `<tr><td class="small">${esc(f.proto.toUpperCase())} :${f.home_port} ↔ ${esc(f.remote)}:${f.remote_port}</td><td>${esc(LABEL[f.shown_label || f.label] || f.shown_label || f.label)}</td><td class="num">${mb((dn ? f.down_kbit_s : f.up_kbit_s) / 1000)}</td><td class="small">${esc(cls)}</td></tr>`;
   }).join("") || `<tr><td colspan="4" class="muted">${r.detector ? "No active internet flow in this direction." : "Detector off: flows unavailable."}</td></tr>`;
   const kerr = S.priority && S.priority.kernel && S.priority.kernel.error;
   const ruleRows = kr.map(x => `<tr><td>${esc(x.comment || "")}</td><td class="small">${esc(x.scope)}<div class="muted">${esc(x.match.join(" · "))}</div></td><td>${esc(laneName(x.priority))}</td><td class="num">${x.packets ?? "–"}</td><td class="num">${x.packets_delta ?? "–"}</td></tr>`).join("")
@@ -429,7 +432,7 @@ function renderPriority() {
   el("pl-skip").innerHTML = p.skips.slice(0, 15).map(s => `<tr><td class="small">${clk(s.last)}</td><td class="small">${esc(s.key)}<div class="muted">${esc(s.detail)}</div></td><td class="small">${esc(s.reason)}</td></tr>`).join("")
     || `<tr><td colspan="3" class="muted">${p.auto_protect ? "No call-like flow was skipped." : "Automatic protection is disabled; flows that would qualify are listed here when seen."}</td></tr>`;
   const st = p.settings || {}, c = st.controller || {}, dt = st.detector || {};
-  el("pl-set").innerHTML = `Active settings (live from the controller): automatic protection <b>${p.auto_protect ? "on" : "off"}</b>; needs a call/game label with confidence ≥ ${dt.RT_MIN_CONF ?? c.AUTO_MIN_CONF} in ${dt.STREAK_NEEDED ?? "?"} consecutive ${dt.WINDOW_S ?? 2} s detector windows; at most ${c.AUTO_MAX_FLOWS} automatic flows; ${c.AUTO_PAUSE_S} s pause after a guard. Every change is verified for ${c.VERIFY_S} s and rolled back if typical delay rises more than ${c.ROLLBACK_MARGIN_MS} ms (and above ${c.BLOAT_MS} ms) or priority-lane loss exceeds ${c.LOSS_LIMIT_PCT}%. Guards: lane loss ${c.GUARD_SOFT_PCT}% twice or ${c.GUARD_HARD_PCT}% once; bulk floor ${Math.round((c.FLOOR_SHARE || 0) * 100)}% of the limit. Manual requests last at most ${c.MAX_INTENT_MIN} min. Priority lane ${esc(c.INTENT_LANE || "")}. Kernel rules ${p.kernel && p.kernel.rules ? `read ${clk(p.kernel.t)}` : esc((p.kernel && p.kernel.error) || "not read")}.${p.checking ? ` Checking now: ${esc(p.checking)}.` : ""}`;
+  el("pl-set").innerHTML = `Active settings (live from the controller): automatic protection <b>${p.auto_protect ? "on" : "off"}</b>; needs a call/game label with confidence ≥ ${dt.RT_MIN_CONF ?? c.AUTO_MIN_CONF} in ${dt.STREAK_NEEDED ?? "?"} consecutive ${dt.WINDOW_S ?? 2} s detector windows (flow labels on screen update every ${dt.DISPLAY_S ?? 5} s: majority of those windows); at most ${c.AUTO_MAX_FLOWS} automatic flows; ${c.AUTO_PAUSE_S} s pause after a guard. Every change is verified for ${c.VERIFY_S} s and rolled back if typical delay rises more than ${c.ROLLBACK_MARGIN_MS} ms (and above ${c.BLOAT_MS} ms) or priority-lane loss exceeds ${c.LOSS_LIMIT_PCT}%. Guards: lane loss ${c.GUARD_SOFT_PCT}% twice or ${c.GUARD_HARD_PCT}% once; bulk floor ${Math.round((c.FLOOR_SHARE || 0) * 100)}% of the limit. Manual requests last at most ${c.MAX_INTENT_MIN} min. Priority lane ${esc(c.INTENT_LANE || "")}. Kernel rules ${p.kernel && p.kernel.rules ? `read ${clk(p.kernel.t)}` : esc((p.kernel && p.kernel.error) || "not read")}.${p.checking ? ` Checking now: ${esc(p.checking)}.` : ""}`;
 }
 
 // ---------------------------------------------------------------- diagnostics
