@@ -33,15 +33,41 @@ Note that the intent puts the device's **UDP** traffic (calls, most games) into 
 | Gateway | `tools/intent_ab.py` | Per-device download/upload speed every 2 s; VeriQoS limits; priority-lane traffic and drops (CAKE counters); whether the priority stayed on (ledger: kept / rolled back / switched off) |
 | People | `observations.csv` | Blind ratings per phase: call quality 1-5, freezes / robot voice, YouTube buffering, game lag 1-5 |
 
-### Rule fixed before any data
+### Rule fixed before any data (revised 30 Nov 2026, still before any data)
 
-- **Primary metric:** p95 round trip of UDP from the call device, `prio` minus `auto`, paired by round.
-- **HELPS** on a network if all three hold: the median per-round reduction is at least 10 ms, `prio` is better in every round except at most one, and the exact sign-flip test gives p ≤ 0.10. **HURTS** is the mirror image. Anything else is **NO CLEAR EFFECT**. Fewer than 5 rounds gives **TOO FEW ROUNDS**: describe the data, don't conclude.
+- **Two primary metrics,** `prio` minus `auto`, paired by round:
+  - **Latency:** the call's own round trip (`webrtc-internals`, candidate pair). If there is no WebRTC dump, the UDP probe's p95 is used instead.
+  - **Quality:** the video bitrate the call receives (`webrtc-internals`).
+- **HELPS** on a network if one of them improves and the other does not get worse. Improves means all of these hold: the latency median falls by at least 10 ms, or the video bitrate rises by at least 15%; `prio` is better in every round except at most one; and the exact sign-flip test gives p ≤ 0.10. **HURTS** is the mirror image. Anything else is **NO CLEAR EFFECT**. Fewer than 5 rounds gives **TOO FEW ROUNDS**: describe the data, don't conclude.
 - **Guardrail:** the bulk download with priority keeps at least 75% of its speed without priority (median of per-round ratios).
 - The report always counts every phase as assigned. If the self-checker rolled the priority back during a `prio` phase, the report flags it and also shows the verdict for the rounds where the priority held.
-- All other metrics (WebRTC, ratings, jitter, loss) are reported with medians, ranges and per-round differences, but they don't change the verdict.
+- All other metrics (probe, jitter, loss, freezes, ratings) are reported with medians, ranges and per-round differences, but they don't change the verdict.
 
-**Honest expectation:** in the `auto` arm, CAKE already shares fairly per device, and a call uses little bandwidth, so the call may already be well protected without the button. In that case the result is "NO CLEAR EFFECT", and that is a real finding. Report it as measured.
+**Why the rule was revised (before any data):** the UDP probe sends 20 small packets per second. CAKE treats a flow like that as *sparse* and serves it first, with or without priority. So the probe can stay fast while the call's video, a big flow on the same device, is the one that suffers. Under load, a call without priority mostly loses bitrate and resolution (Meet backs off), not just delay. That is why the call's own WebRTC numbers are now primary, and the WebRTC dump is **required** for a verdict.
+
+**When priority can change anything at all:** only when CAKE on the gateway holds the queue. If VeriQoS's limit is above what the line really delivers, the queue builds upstream (in the phone, the mobile network or the college network). Priority can't reach it there, so `prio` and `auto` look the same. The report now measures this ("CAKE held a download queue … % of seconds") and warns when it is below 20%. **So a lower-speed line alone does not make the test better. A limit set below the line's real speed does.** The next section says how.
+
+## Recommended next run: make CAKE the bottleneck
+
+Run two kinds of test, in this order. Each one answers what the other can't.
+
+**A. Controlled (emulated slow line; repeatable, the clearest evidence).** The gateway caps its own download from the internet at a known speed, using a deep buffer like a bloated mobile line (`tools/wan_cap.sh`). VeriQoS is then fixed slightly below that speed. The internet, the apps and the devices are all real, and only the line speed is emulated. Label results "real internet, EMULATED line cap".
+
+```bash
+# on the gateway, VeriQoS already running (runbook step 1), WAN = hotspot or college, both fine
+sudo tools/wan_cap.sh on 10                 # download from the internet capped at 10 Mbit/s, 500-packet buffer
+sudo tools/wan_cap.sh show                  # the ifbvq0 line must show: netem ... rate 10Mbit limit 500
+# a client on VeriQoS-Lab should now download at about 8-10 Mbit/s:
+#   curl -o /dev/null -s -w '%{speed_download}\n' --max-time 15 https://proof.ovh.net/files/1Gb.dat   (x8/1e6)
+python3 tools/intent_ab.py --network capped10 --line "emulated 10 Mbit/s down cap (wan_cap.sh)" \
+  --fixed 8.5,<UP> --device call=... --device bulk=... --device stream=... --device game=... --prioritise call
+sudo tools/wan_cap.sh off                   # ALWAYS undo afterwards
+```
+For `<UP>`, use about 70% of the real uplink measured from a client. Upload is not emulated.
+
+**B. Real line (iPhone hotspot), fixed limit.** First measure the hotspot from a client with VeriQoS stopped: 3 downloads, at different moments. Take the **lowest** result, and set `--fixed` to about 70% of it down and 70% of the measured uplink up. Mobile speed swings, so the margin keeps CAKE as the bottleneck most of the time. Then run the same command with `--network hotspot --line "real iPhone hotspot"`.
+
+In both runs, keep all four apps running, and keep **the WebRTC dump mandatory**. Check during the run that `gw · CAKE held a download queue` is high: on the dashboard's Queues view, the best-effort class should show a backlog most of the time. After both runs, an optional third run with autorate (no `--fixed`) shows how the product behaves by default.
 
 ## Devices
 

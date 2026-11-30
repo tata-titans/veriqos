@@ -188,6 +188,32 @@ class TestOrchestrator(unittest.TestCase):
         self.assertEqual(obs[0], O.OBS_COLS)
         self.assertEqual(len(obs), 1 + 6)
 
+    def test_fixed_limit_mode(self):
+        gw = FakeGateway()
+        out = os.path.join(tempfile.mkdtemp(), "run")
+        argv = ["intent_ab.py", "--network", "capped", "--api", gw.url, "--device", "call=10.42.0.23",
+                "--arms", "auto,prio", "--fixed", "8.5,4", "--line", "emulated 10 Mbit/s cap",
+                "--rounds", "1", "--phase-s", "1", "--settle-s", "0", "--idle-s", "0", "--warmup-s", "0",
+                "--poll-s", "0.2", "--yes", "--out", out]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            O.main()
+        gw.srv.shutdown()
+        exp = [c[2] for c in gw.calls if c[:2] == ("POST", "/experiment")]
+        self.assertIn({"mode": "fixed", "down_mbit": 8.5, "up_mbit": 4.0}, exp)
+        self.assertNotIn({"mode": "none"}, exp)
+        self.assertEqual(exp[-1], {"mode": "auto"})                  # cleanup still returns to autorate
+        setup = json.load(open(os.path.join(out, "setup.json")))
+        self.assertEqual(setup["shaper"], "fixed 8.5/4 Mbit/s")
+        self.assertEqual(setup["line"], "emulated 10 Mbit/s cap")
+        self.assertIn("fixed 8.5/4", setup["arm_names"]["prio"])
+
+    def test_parse_fixed(self):
+        self.assertEqual(O.parse_fixed("8.5,4"), (8.5, 4.0))
+        self.assertIsNone(O.parse_fixed(None))
+        for bad in ("8", "a,b", "0,4"):
+            with self.assertRaises(SystemExit):
+                O.parse_fixed(bad)
+
     def test_preflight_stops_on_auto_protect(self):
         gw = FakeGateway()
         api = O.Api(gw.url)
@@ -324,6 +350,47 @@ class TestReport(unittest.TestCase):
         self.assertEqual({x["obs.call_quality_1to5"] for x in rows if x["arm"] == "prio"}, {5.0})
         self.assertIn("call audio jitter (WebRTC)", txt)
         self.assertIn("WebRTC dumps: call", txt)
+
+    def test_video_bitrate_alone_can_show_help(self):
+        # RTT and probe identical in both arms, but the call receives more video with priority
+        d, phases, off = synth_run(prio_ms=120, auto_ms=120, off_ms=300)
+        arm_at = [(p["t_switch"] - off, p["t_end"] - off, p["arm"]) for p in phases]
+        t_a, t_b = phases[0]["t_switch"] - off, phases[-1]["t_end"] - off
+        n = int(t_b - t_a) + 1
+        rate = {"off": 300_000, "auto": 150_000, "prio": 250_000}       # bytes/s received
+        cum, b = [], 0
+        for i in range(n):
+            t = t_a + i
+            arm = next((a for x, y, a in arm_at if x <= t < y), "auto")
+            b += rate[arm]
+            cum.append(b)
+        stats = {}
+        def put(sid, name, typ, vals):
+            stats[f"{sid}-{name}"] = {"startTime": iso(t_a), "endTime": iso(t_a + n - 1), "statsType": typ,
+                                      "values": json.dumps(vals)}
+        put("IT01V1", "kind", "inbound-rtp", ["video"] * n)
+        put("IT01V1", "packetsReceived", "inbound-rtp", [100 * i for i in range(n)])
+        put("IT01V1", "bytesReceived", "inbound-rtp", cum)
+        put("CP1", "bytesReceived", "candidate-pair", cum)
+        put("CP1", "currentRoundTripTime", "candidate-pair", [0.08] * n)
+        json.dump({"PeerConnections": {"1-1": {"stats": stats}}}, open(os.path.join(d, "webrtc-call.txt"), "w"))
+        txt, rows, v, _ = R.report_run(R.load_run(d))
+        self.assertTrue(v.startswith("HELPS"), v)
+        self.assertIn("video bitrate: priority/no priority = 167%", v)
+        self.assertIn("latency, call RTT (WebRTC): median change +0 ms", v)
+        prio = [m for m in rows if m["arm"] == "prio"]
+        self.assertTrue(all(abs(m["call.webrtc_video_kbps"] - 2000) < 60 for m in prio))
+
+    def test_warns_when_cake_never_queued(self):
+        d, phases, _ = synth_run(prio_ms=118, auto_ms=120, off_ms=300)
+        for p in phases:
+            pts = [{"t": p["t_switch"] + k, "backlog": [0, 0, 0, 0], "mbit": [0, 5, 0.1, 0], "drops": [0, 0, 0, 0]}
+                   for k in range(PHASE)]
+            json.dump({"series": {"down": pts}, "lane": {"tin": 2}},
+                      open(os.path.join(d, f"queue_{p['phase']:02d}_{p['arm']}.json"), "w"))
+        txt, rows, _, _ = R.report_run(R.load_run(d))
+        self.assertIn("CAKE held a download queue in only 0% of seconds", txt)
+        self.assertEqual(rows[0]["gw.cake_queued_down_pct"], 0.0)
 
     def test_parse_time_formats(self):
         self.assertEqual(R.parse_time("2026-11-28T10:00:00.000Z"), datetime(2026, 11, 28, 10, tzinfo=timezone.utc).timestamp())

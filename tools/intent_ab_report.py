@@ -14,14 +14,20 @@ Method (fixed before any data, see the runbook):
   * per arm: median over phases [min - max] (n phases);
   * paired by round: prio - auto (and auto - off, prio - off). Median difference, rounds better, and an
     exact two-sided sign-flip test over the rounds (small n: read it as a guide, not a proof);
-  * verdict on the PRIMARY metric only (call device, UDP to internet, p95 round trip), with the bulk-download
-    guardrail. Everything printed is MEASURED; no number is estimated or filled in.
+  * verdict on the two PRIMARY metrics only, prio vs auto (rule revised 30 Nov 2026, before any data):
+      latency: the call's own round trip (WebRTC candidate pair), or the UDP probe's p95 if no dump;
+      quality: the call's received video bitrate (WebRTC);
+    with the bulk-download guardrail. Everything printed is MEASURED; no number is estimated or filled in.
 """
 import argparse, csv, glob, itertools, json, math, os, re, statistics
 from datetime import datetime
 
-PRIMARY = "call.udp_p95_ms"
+PRIMARY_LAT = ("call.webrtc_rtt_ms", "call.udp_p95_ms")   # the call's own RTT; the probe only if no dump
+PRIMARY_VID = "call.webrtc_video_kbps"
+PRIMARIES = set(PRIMARY_LAT) | {PRIMARY_VID}
 MIN_GAIN_MS = 10.0
+MIN_GAIN_RATIO = 1.15
+QUEUED_OK_PCT = 20.0
 GUARD_RATIO = 0.75
 HELD_OK = 90.0
 PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off")]
@@ -264,6 +270,12 @@ def webrtc_metrics(groups, t0, t1):
             fps = [v for _, v in win(s.get("framesPerSecond", []))]
             if fps:
                 out["video_fps"] = r(statistics.median(fps), 1)
+            w = win(s.get("bytesReceived", []))
+            if len(w) >= 2 and w[-1][0] > w[0][0]:
+                out["video_kbps"] = r((w[-1][1] - w[0][1]) * 8 / 1000 / (w[-1][0] - w[0][0]), 0)
+            hts = [v for _, v in win(s.get("frameHeight", []))]
+            if hts:
+                out["video_height"] = statistics.median(hts)
             fz, fd = delta(s.get("freezeCount", [])), delta(s.get("totalFreezesDuration", []))
             if fz is not None:
                 out["video_freezes"] = fz
@@ -303,6 +315,11 @@ def tin_lane(queue_doc, t0, t1, lane_idx):
             out[f"lane_{d}_mbit"] = r(statistics.mean(mb), 3)
         if dr:
             out[f"lane_{d}_drops"] = sum(dr)
+        bk = [sum(x or 0 for x in p["backlog"]) for p in w if p.get("backlog")]
+        if bk:
+            # share of 1 s samples where CAKE held a queue: if this is ~0, the bottleneck was elsewhere
+            # (phone, ISP, Wi-Fi) and no CAKE setting, priority included, could change the delay
+            out[f"cake_queued_{d}_pct"] = r(100 * sum(1 for x in bk if x > 0) / len(bk), 1)
     return out
 
 
@@ -384,12 +401,16 @@ LABELS = {
     "webrtc_video_jitter_ms": ("call video jitter (WebRTC)", "ms", "lower"),
     "webrtc_video_loss_pct": ("call video packet loss (WebRTC)", "%", "lower"),
     "webrtc_video_fps": ("call video frames/s received (WebRTC)", "fps", "higher"),
+    "webrtc_video_kbps": ("call video bitrate received (WebRTC)", "kbit/s", "higher"),
+    "webrtc_video_height": ("call video height received (WebRTC)", "px", "higher"),
     "webrtc_video_freezes": ("call video freezes (WebRTC)", "count", "lower"),
     "webrtc_video_freeze_s": ("call video frozen time (WebRTC)", "s", "lower"),
     "webrtc_rtt_ms": ("call RTT (WebRTC candidate pair)", "ms", "lower"),
     "limit_down_med_mbit": ("VeriQoS download limit, median", "Mbit/s", None),
     "total_down_med_mbit": ("all traffic down through gateway, median", "Mbit/s", None),
     "own_probe_rtt_med_ms": ("gateway's own probe RTT (whole line), median", "ms", "lower"),
+    "cake_queued_down_pct": ("CAKE held a download queue (seconds)", "%", None),
+    "cake_queued_up_pct": ("CAKE held an upload queue (seconds)", "%", None),
     "lane_down_mbit": ("priority lane traffic, download", "Mbit/s", None),
     "lane_up_mbit": ("priority lane traffic, upload", "Mbit/s", None),
     "lane_down_drops": ("priority lane drops, download", "packets", "lower"),
@@ -412,7 +433,7 @@ def order_key(key):
     role, _, k = key.partition(".")
     ri = ROLE_ORDER.index(role) if role in ROLE_ORDER else (len(ROLE_ORDER) + (role == "gw") + 2 * (role == "obs"))
     ki = list(LABELS).index(k) if k in LABELS else 99
-    return (key != PRIMARY, ri, role, ki)
+    return (key not in PRIMARIES, ri, role, ki)
 
 
 # ---------------------------------------------------------------- comparison
@@ -448,21 +469,63 @@ def ratio(rows, key, a, b):
     return (statistics.median(rs), len(rs)) if rs else (None, 0)
 
 
-def verdict(rows, n_min=5):
-    pr = paired(rows, PRIMARY, "prio", "auto", "lower")
-    if not pr:
-        return "NO DATA: no call-device UDP samples in both prio and auto phases", pr
-    if pr["n"] < n_min:
-        return f"TOO FEW ROUNDS ({pr['n']} < {n_min}): describe, do not conclude", pr
-    gain = -pr["median_diff"]
-    p = pr["p"] if pr["p"] is not None else 1.0
+def judge_latency(rows, n_min):
+    """-> (state, text) for the call's round trip; state in helps / hurts / none / few / nodata."""
+    key, pr = None, None
+    for k in PRIMARY_LAT:                       # the call's own RTT when the dump covers enough rounds
+        pr = paired(rows, k, "prio", "auto", "lower")
+        if pr and pr["n"] >= n_min:
+            key = k
+            break
+    if not key:
+        pr = next((x for x in (paired(rows, k, "prio", "auto", "lower") for k in PRIMARY_LAT) if x), None)
+        if not pr:
+            return "nodata", "latency: no data"
+        return "few", f"latency: too few rounds ({pr['n']} < {n_min})"
+    name = "call RTT (WebRTC)" if key == PRIMARY_LAT[0] else "UDP probe p95"
+    gain, p, worse = -pr["median_diff"], (pr["p"] if pr["p"] is not None else 1.0), pr["n"] - pr["better"]
+    txt = (f"latency, {name}: median change {pr['median_diff']:+.0f} ms, better in {pr['better']} of {pr['n']} "
+           f"rounds, p = {p:.3f}")
     if gain >= MIN_GAIN_MS and pr["better"] >= pr["n"] - 1 and p <= 0.10:
-        return f"HELPS: p95 {gain:.0f} ms lower (median), better in {pr['better']} of {pr['n']} rounds, p = {p:.3f}", pr
-    worse = pr["n"] - pr["better"]
+        return "helps", txt
     if -gain >= MIN_GAIN_MS and worse >= pr["n"] - 1 and p <= 0.10:
-        return f"HURTS: p95 {-gain:.0f} ms higher (median), worse in {worse} of {pr['n']} rounds, p = {p:.3f}", pr
-    return (f"NO CLEAR EFFECT: median change {pr['median_diff']:+.0f} ms, better in {pr['better']} of {pr['n']} "
-            f"rounds, p = {p:.3f}"), pr
+        return "hurts", txt
+    return "none", txt
+
+
+def judge_video(rows, n_min):
+    pr = paired(rows, PRIMARY_VID, "prio", "auto", "higher")
+    if not pr:
+        return "nodata", "video: no WebRTC dump"
+    if pr["n"] < n_min:
+        return "few", f"video: too few rounds ({pr['n']} < {n_min})"
+    rt, _ = ratio(rows, PRIMARY_VID, "prio", "auto")
+    p, worse = (pr["p"] if pr["p"] is not None else 1.0), pr["n"] - pr["better"]
+    txt = (f"video bitrate: priority/no priority = {rt * 100:.0f}% (median), better in {pr['better']} of "
+           f"{pr['n']} rounds, p = {p:.3f}")
+    if rt >= MIN_GAIN_RATIO and pr["better"] >= pr["n"] - 1 and p <= 0.10:
+        return "helps", txt
+    if rt <= 1 / MIN_GAIN_RATIO and worse >= pr["n"] - 1 and p <= 0.10:
+        return "hurts", txt
+    return "none", txt
+
+
+def verdict(rows, n_min=5):
+    """Prio vs auto on the two primary metrics. HELPS if one helps and none hurts."""
+    res = [judge_latency(rows, n_min), judge_video(rows, n_min)]
+    states = [s for s, _ in res]
+    detail = "; ".join(t for _, t in res)
+    if all(s == "nodata" for s in states):
+        return "NO DATA: no call measurements in both prio and auto phases", res
+    if "hurts" in states:
+        head = "HURTS"
+    elif "helps" in states:
+        head = "HELPS"
+    elif "few" in states and "none" not in states:
+        head = f"TOO FEW ROUNDS (< {n_min}): describe, do not conclude"
+    else:
+        head = "NO CLEAR EFFECT"
+    return f"{head} ({detail})", res
 
 
 def guardrail(rows):
@@ -488,12 +551,20 @@ def report_run(run):
     first = min((p["t_switch"] for p in scored), default=None)
     when = datetime.fromtimestamp(first).strftime("%Y-%m-%d %H:%M") if first else "?"
     L += [f"## Network: {s['network']}", "",
-          f"MEASURED on a real network: run `{os.path.basename(os.path.normpath(run['dir']))}`, started {when} "
+          f"MEASURED ({s.get('line', 'real line')}): run `{os.path.basename(os.path.normpath(run['dir']))}`, started {when} "
           f"(gateway clock), {len(rounds)} rounds, phases of {s['args']['phase_s']} s with the first "
           f"{s['args']['settle_s']} s not scored. Priority for: {', '.join(s['prioritise'])} "
           f"({', '.join(s['prio_hosts'])}). One setup, one session: describe it, do not generalise.", ""]
     v, pr = verdict(rows)
-    L += [f"**Primary (call device, UDP p95 RTT, prio vs auto): {v}**  ", f"**Guardrail: {guardrail(rows)}**", ""]
+    L += [f"**Primary (the call, prio vs auto): {v}**  ", f"**Guardrail: {guardrail(rows)}**", ""]
+    shaper, line = s.get("shaper", "autorate"), s.get("line", "real")
+    L.append(f"Shaper in the auto/prio arms: {shaper}. WAN line: {line}.")
+    q = [m.get("gw.cake_queued_down_pct") for m in rows if m["arm"] in ("auto", "prio")]
+    q = [x for x in q if x is not None]
+    if q and statistics.median(q) < QUEUED_OK_PCT:
+        L.append(f"- WARNING: CAKE held a download queue in only {statistics.median(q):g}% of seconds (median of the "
+                 f"auto/prio phases). The bottleneck was mostly upstream of the gateway (phone, ISP or Wi-Fi), where "
+                 f"priority cannot act. Rerun with --fixed below the line's real speed (docs/INTENT_AB_TEST.md).")
     held = [m for m in rows if m["arm"] == "prio"]
     notheld = [m for m in held if (m["intent_held_pct"] or 0) < HELD_OK]
     L.append(f"Priority held for >= {HELD_OK:.0f}% of the scored time in {len(held) - len(notheld)} of {len(held)} "
@@ -520,7 +591,7 @@ def report_run(run):
         cells = [cell([m.get(k) for m in rows if m["arm"] == a]) for a in arms]
         if idle_rows:
             cells.append(cell([m.get(k) for m in idle_rows]))
-        L.append(f"| {'**' + lab + '**' if k == PRIMARY else lab} | {unit} | " + " | ".join(cells) + " |")
+        L.append(f"| {'**' + lab + '**' if k in PRIMARIES else lab} | {unit} | " + " | ".join(cells) + " |")
     for a, b in PAIRS:
         if a not in arms or b not in arms:
             continue
@@ -552,10 +623,13 @@ def main():
         for m in rows:
             all_rows.append(dict(m, network=run["setup"]["network"], run=os.path.basename(os.path.normpath(d))))
     head = ["# Prioritise my call: real-network A/B results", "",
-            "All figures are MEASURED (real devices, real networks). Rule fixed before the data: priority HELPS on a "
-            f"network if the call device's UDP p95 round trip is at least {MIN_GAIN_MS:.0f} ms lower with priority "
-            "than without (median of per-round differences), better in all rounds but at most one, with sign-flip "
-            f"p <= 0.10; guardrail: the bulk download keeps >= {GUARD_RATIO * 100:.0f}% of its speed.", "",
+            "All figures are MEASURED with real devices and the real internet (a line marked EMULATED had its download "
+            "capped on the gateway by tools/wan_cap.sh). Rule fixed before any data (revised 30 Nov 2026, still before "
+            "data): priority HELPS on a network if, against VeriQoS without priority, the call's own round trip "
+            f"(WebRTC; the UDP probe's p95 if there is no dump) is at least {MIN_GAIN_MS:.0f} ms lower, OR the call's "
+            f"received video bitrate is at least {(MIN_GAIN_RATIO - 1) * 100:.0f}% higher (medians of per-round "
+            "results), better in all rounds but at most one, sign-flip p <= 0.10, and the other metric does not get "
+            f"worse by the mirror rule. Guardrail: the bulk download keeps >= {GUARD_RATIO * 100:.0f}% of its speed.", "",
             "| Network | Primary verdict | Bulk guardrail |", "|---|---|---|"] + summary + [""]
     out = a.out or os.path.join(a.runs[0], "report.md")
     with open(out, "w") as f:

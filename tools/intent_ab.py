@@ -9,6 +9,10 @@ between settings ("arms") on a timer and records what the gateway saw:
   auto  VeriQoS on, no priority                                      (POST /experiment {"mode": "auto"})
   prio  VeriQoS on + "Prioritise my call" for the chosen device(s)   (auto, then POST /intent)
 
+With --fixed D,U the "auto" and "prio" arms use a FIXED CAKE limit (POST /experiment {"mode": "fixed"}) instead of
+autorate. Set it below the line's real speed so the queue forms in CAKE, where priority can act; with autorate
+or a limit above the line, the queue sits upstream (phone, ISP) and priority cannot change anything.
+
 Each round runs every arm once, in a rotated order (so a slow drift of the line hits all arms alike).
 Each phase: switch, wait --settle-s (not scored), score the rest. The client probes (tools/ab_probe.py)
 and the call's own WebRTC stats are recorded on the devices; tools/intent_ab_report.py joins everything.
@@ -70,6 +74,27 @@ def rotation(arms, rnd):
     return arms[k:] + arms[:k]
 
 
+def parse_fixed(text):
+    """'8.5,4' -> (8.5, 4.0); None/'' -> None."""
+    if not text:
+        return None
+    try:
+        d, u = (float(x) for x in text.split(","))
+    except ValueError:
+        raise SystemExit(f"--fixed wants DOWN,UP in Mbit/s, e.g. 8.5,4 (got {text!r})")
+    if d <= 0 or u <= 0:
+        raise SystemExit("--fixed limits must be > 0")
+    return d, u
+
+
+def arm_names(fixed):
+    if not fixed:
+        return dict(ARMS)
+    lim = f"fixed {fixed[0]:g}/{fixed[1]:g} Mbit/s"
+    return {"off": ARMS["off"], "auto": f"VeriQoS {lim}, no priority",
+            "prio": f"VeriQoS {lim} + Prioritise my call"}
+
+
 def parse_devices(items):
     roles = {}
     for it in items:
@@ -107,6 +132,7 @@ class Runner:
         self.samples = open(os.path.join(out, "samples.jsonl"), "a")
         self.phases = []
         self.offset = 0.0           # gateway clock - this clock (s); 0 when this runs on the gateway
+        self.fixed = parse_fixed(a.fixed)
 
     # -- helpers
     def gw_now(self):
@@ -135,7 +161,11 @@ class Runner:
         if arm == "off":
             steps.append(("POST /experiment none",) + self.api.retry("POST", "/experiment", {"mode": "none"}))
         else:
-            steps.append(("POST /experiment auto",) + self.api.retry("POST", "/experiment", {"mode": "auto"}))
+            if self.fixed:
+                body = {"mode": "fixed", "down_mbit": self.fixed[0], "up_mbit": self.fixed[1]}
+            else:
+                body = {"mode": "auto"}
+            steps.append((f"POST /experiment {body['mode']}",) + self.api.retry("POST", "/experiment", body))
             if arm == "prio":
                 minutes = min(120, math.ceil(self.a.phase_s / 60) + 1)
                 steps.append(("POST /intent",) + self.api.retry(
@@ -261,6 +291,9 @@ def main():
     p.add_argument("--warmup-s", type=int, default=30, help="after the apps start, before round 1 (not scored)")
     p.add_argument("--poll-s", type=float, default=2.0)
     p.add_argument("--show-arms", action="store_true", help="print which arm runs (observers then are not blind)")
+    p.add_argument("--fixed", help="DOWN,UP Mbit/s: auto/prio arms use this fixed CAKE limit instead of autorate")
+    p.add_argument("--line", default="real", help="what the WAN line was, for the report, e.g. "
+                   "'real iPhone hotspot' or 'emulated 10 Mbit/s cap (tools/wan_cap.sh)'")
     p.add_argument("--allow-auto-protect", action="store_true")
     p.add_argument("--yes", action="store_true", help="do not wait for Enter at the prompts")
     p.add_argument("--out")
@@ -288,7 +321,8 @@ def main():
     n_phases = a.rounds * len(arms)
     total = a.idle_s + a.warmup_s + n_phases * a.phase_s
     setup = {"tool": "intent_ab/1", "network": a.network, "args": vars(a), "roles": roles,
-             "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms, "arm_names": ARMS,
+             "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms, "arm_names": arm_names(run.fixed),
+             "shaper": (f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
              "gateway_info": info, "clock_offset_ms": off_ms, "clock_rtt_ms": rtt_ms,
              "started_gateway_t": round(run.gw_now(), 2), "started_local": time.strftime("%Y-%m-%d %H:%M:%S %z"),
              "warnings": warn}
