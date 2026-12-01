@@ -48,6 +48,7 @@ class FlowWatch:
         self.nat_t = 0.0
         self.lock = threading.Lock()
         self.rows = []
+        self.tap = None                    # optional fn(rows): gets every 2 s batch after un_nat (datarec.py)
         self.flows = {}                    # key -> info dict
         self.windows_done = 0
         self.running = True
@@ -162,6 +163,11 @@ class FlowWatch:
             with self.lock:
                 rows, self.rows = self.rows, []
             rows = self.un_nat(rows)
+            if self.tap:
+                try:
+                    self.tap(rows)             # dataset recording: header fields only, never affects detection
+                except Exception as e:     # noqa: BLE001
+                    self.tap_error = str(e)
             wins = C.flow_windows_rows(rows, t0=t_end - C.WINDOW_S, lan=self.lan)
             pkts = ML.flow_packets(rows, self.lan, C.is_home) if self.ml else None
             self.update(wins, t_end, pkts=pkts, t0=t_end - C.WINDOW_S)

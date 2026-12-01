@@ -25,35 +25,51 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16p
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
 .card h2 { font-size: 14px; margin: 0 0 8px; }
 .muted { color: var(--ink2); } .small { font-size: 12px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
-#now { border-width: 2px; }
-#now.start { border-color: var(--accent); } #now.recording { border-color: var(--good); }
-#now.stop { border-color: var(--bad); } #now.gap { border-color: var(--warn); } #now.stale { border-color: var(--bad); }
-.phase { font-size: 13px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--ink2); }
-#now.start .phase { color: var(--accent); } #now.recording .phase { color: var(--good); }
-#now.stop .phase, #now.stale .phase { color: var(--bad); } #now.gap .phase { color: var(--warn); }
-.headline { font-size: 26px; font-weight: 650; margin: 4px 0 6px; overflow-wrap: anywhere; }
-.clock { font-size: 44px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.bar { height: 8px; background: var(--chip); border-radius: 999px; overflow: hidden; margin: 8px 0; }
-.bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .3s; }
-#now.recording .bar i { background: var(--good); } #now.gap .bar i { background: var(--warn); }
-ul.acts { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
-ul.acts li { padding: 8px 10px; background: var(--chip); border-radius: 8px; }
-ul.acts b { font-size: 16px; }
+.ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px 14px; margin-bottom: 12px; }
+label.f { display: grid; gap: 4px; font-size: 12px; color: var(--ink2); }
+select, input[type=text], input[type=number] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; min-width: 0; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 13px; align-self: end; padding-bottom: 8px; }
+.uc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.uc button { font: inherit; text-align: left; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; display: grid; gap: 2px; min-height: 64px; }
+.uc button:hover:not(:disabled) { border-color: var(--accent); }
+.uc button:disabled { opacity: .45; cursor: not-allowed; }
+.uc button b { font-size: 15px; }
+.uc button span { font-size: 12px; color: var(--ink2); }
+button.act { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+button.act.stop { background: var(--good); border-color: var(--good); color: #fff; }
+button.act.badbtn { color: var(--bad); }
+#msg { min-height: 20px; margin-top: 10px; }
+.sess { border: 2px solid var(--good); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; }
+.sess.closing { border-color: var(--warn); }
+.sess .top { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.sess .title { font-size: 17px; font-weight: 650; }
+.sess .clock { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.sess .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+#active { display: grid; gap: 10px; }
+.bar { height: 8px; background: var(--chip); border-radius: 999px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--good); width: 0; transition: width .3s; }
 .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; white-space: nowrap; }
-.tag.call { color: var(--good); } .tag.interactive { color: var(--accent); } .tag.bad, .tag.skip { color: var(--bad); }
+.tag.call { color: var(--good); } .tag.interactive { color: var(--accent); } .tag.skip { color: var(--bad); }
 .tag.lockbox { color: var(--warn); font-weight: 600; }
 .tablewrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--ink2); font-weight: 600; font-size: 12px; }
 td.num, th.num { text-align: right; }
-.ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 .tgt { display: grid; grid-template-columns: 90px 1fr auto; gap: 4px 10px; align-items: center; }
-.tgt .bar { margin: 0; }
+.tgt .bar i { background: var(--accent); }
 code { background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
-pre { background: var(--chip); padding: 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
-@media (max-width: 600px) { .headline { font-size: 21px; } .clock { font-size: 36px; } th, td { padding: 6px 4px; } }
+#term .phase { font-size: 13px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--ink2); }
+#term .headline { font-size: 20px; font-weight: 650; margin: 4px 0; }
+ul.acts { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+ul.acts li { padding: 8px 10px; background: var(--chip); border-radius: 8px; }
+@media (max-width: 600px) { th, td { padding: 6px 4px; } .sess .clock { font-size: 28px; }
+  #saved-table thead { display: none; }
+  #saved-table, #saved-table tbody { display: block; }
+  #saved tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  #saved td { border: 0; padding: 0; text-align: left; }
+  #saved td[colspan] { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>
@@ -63,62 +79,97 @@ pre { background: var(--chip); padding: 10px; border-radius: 8px; white-space: p
   <nav><a href="/">Dashboard</a><a href="/queues">Queues</a></nav>
 </header>
 <main>
-  <section class="card" id="now">
-    <div class="phase" id="phase">Connecting…</div>
-    <div class="headline" id="headline"></div>
-    <div class="clock" id="clock" hidden></div>
-    <div class="bar" id="bar" hidden><i id="bar-i"></i></div>
-    <div id="pre" class="muted"></div>
-    <ul class="acts" id="acts"></ul>
-    <div id="hint" class="muted"></div>
+  <section class="card" id="rec-card">
+    <h2>Record a session</h2>
+    <p class="small muted" style="margin:-4px 0 10px">Choose the device, start the activity on it, then click its use case the moment it is really
+      running (call connected, video playing, match started). Each session is saved as its own file.</p>
+    <div class="form">
+      <label class="f">Device on VeriQoS-Lab<select id="dev"></select></label>
+      <label class="f">App (optional)<input type="text" id="app" list="apps" placeholder="e.g. meet, bgmi, netflix" maxlength="32"></label>
+      <label class="f">Minutes (blank = suggested)<input type="number" id="mins" min="0.25" max="30" step="0.5" placeholder="suggested"></label>
+      <label class="check"><input type="checkbox" id="lockbox"> Lockbox (test-only) session</label>
+    </div>
+    <datalist id="apps"></datalist>
+    <div class="uc" id="uc"></div>
+    <div id="msg" role="status" class="small"></div>
   </section>
 
-  <div class="grid2">
-    <section class="card">
-      <h2>This recording</h2>
-      <div id="meta" class="muted">–</div>
-      <div class="bar" title="blocks done"><i id="day-bar"></i></div>
-      <div id="next" class="small"></div>
-    </section>
-    <section class="card">
-      <h2>Devices <span class="muted small">packet headers recorded on the gateway</span></h2>
-      <div class="tablewrap"><table>
-        <thead><tr><th>Device</th><th>Address</th><th class="num">Packets</th><th>Now</th></tr></thead>
-        <tbody id="devs"><tr><td colspan="4" class="muted">–</td></tr></tbody>
-      </table></div>
-    </section>
-  </div>
+  <section class="card" id="active-card" hidden>
+    <h2>Recording now</h2>
+    <div id="active"></div>
+  </section>
 
   <section class="card">
-    <h2>Progress against the targets <span class="muted small">all recordings in this data folder · docs/OWN_DATASET.md</span></h2>
+    <h2>Progress against the targets <span class="muted small">good sessions recorded from this page · docs/OWN_DATASET.md</span></h2>
     <div class="tgt" id="targets"><span class="muted">–</span></div>
-    <p class="small muted" id="targets-note"></p>
+    <p class="small muted" id="where"></p>
   </section>
 
   <section class="card">
-    <h2>Finished blocks</h2>
-    <div class="tablewrap"><table>
-      <thead><tr><th>#</th><th>Time</th><th>Device · activity</th><th>Label</th><th>Result</th></tr></thead>
-      <tbody id="done"><tr><td colspan="5" class="muted">None yet</td></tr></tbody>
+    <h2>Saved sessions</h2>
+    <div class="tablewrap"><table id="saved-table">
+      <thead><tr><th>Time</th><th>Device</th><th>Use case · app</th><th>Label</th><th class="num">Packets</th><th>Result</th><th></th></tr></thead>
+      <tbody id="saved"><tr><td colspan="7" class="muted">None yet</td></tr></tbody>
     </table></div>
   </section>
 
-  <p class="small muted">This page only shows what the recorder is doing. Start, stop and notes stay in the recorder's
-  terminal on the gateway. Only packet headers are recorded; payload is never read.</p>
+  <section class="card" id="term" hidden>
+    <h2>Terminal recorder <span class="muted small">ml/record_session.py on the gateway</span></h2>
+    <div class="phase" id="t-phase"></div>
+    <div class="headline" id="t-head"></div>
+    <ul class="acts" id="t-acts"></ul>
+    <div class="small muted" id="t-meta"></div>
+  </section>
+
+  <p class="small muted">Only packet headers (time, size, direction, protocol, ports) of the chosen device are kept. Payload is never read;
+    server addresses are replaced by a keyed hash. Leave about 30 s of quiet on a device between sessions.</p>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const LABEL = {call:'Call', interactive:'Game', streaming:'Streaming', bulk:'Download', web:'Browsing', skip:'Skip'};
-const clockTime = t => new Date(t * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
-const hhmm = t => new Date(t * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
-const mmss = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const tag = lab => '<span class="tag ' + esc(lab) + '">' + esc(LABEL[lab] || lab) + '</span>';
-const actLi = r => '<li><b>' + esc(r.device_alias) + '</b> <span class="muted">' + esc(r.device) + '</span><br>' +
-  esc(r.activity) + ' ' + tag(r.label) + ' <span class="muted small">' + esc(r.minutes) + ' min' +
-  (r.condition ? ' · ' + esc(r.condition) : '') + '</span></li>';
+const hhmm = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '–';
+const mmss = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
-let data = null, offset = 0, lastPackets = {}, lastPacketsT = 0, rates = {}, busy = false;
+function setHTML(el, html, wire) {           // rebuild only on change, so buttons aren't replaced mid-click
+  if (el.dataset.html === html) return;
+  el.innerHTML = html; el.dataset.html = html;
+  if (wire) wire(el);
+}
+
+let st = null, offset = 0, devices = [], busy = false, msgTimer = null;
+
+function say(text, cls) {
+  $('msg').className = 'small ' + (cls || '');
+  $('msg').textContent = text;
+  clearTimeout(msgTimer);
+  if (text) msgTimer = setTimeout(() => { $('msg').textContent = ''; }, 8000);
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(d.error || r.statusText);
+  return d;
+}
+
+async function loadDevices() {
+  try {
+    const r = await fetch('/devices', {cache: 'no-store'});
+    const d = await r.json();
+    // Every device the dashboard's Devices card lists (/devices already drops long-gone ones): Wi-Fi associations
+    // when the gateway runs the hotspot, else DHCP leases + neighbour table + traffic (e.g. an access point on eno1).
+    devices = (d.devices || []).filter(x => ['connected', 'observed', 'recent'].includes(x.status) || x.active).map(x => {
+      const a = (x.addrs || []).find(a => a.family === 4 && a.scope !== 'link-local') || (x.addrs || []).find(a => a.family === 4);
+      return a ? {ip: a.ip, name: x.alias || x.name || a.ip} : null;
+    }).filter(Boolean);
+  } catch (e) { devices = []; }
+  const sel = $('dev'), keep = sel.value;
+  const opts = devices.map(x => '<option value="' + esc(x.ip) + '" data-name="' + esc(x.name) + '">' + esc(x.name) + ' · ' + esc(x.ip) + '</option>');
+  const html = opts.join('') || '<option value="">No device seen on VeriQoS-Lab in the last 10 minutes</option>';
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; if (devices.some(x => x.ip === keep)) sel.value = keep; }
+}
 
 async function poll() {
   if (busy) return;
@@ -127,121 +178,136 @@ async function poll() {
     const r = await fetch('/dataset-state', {cache: 'no-store'});
     const d = await r.json();
     if (!r.ok) throw Error(d.error || r.statusText);
-    offset = d.t - Date.now() / 1000;          // gateway clock minus this device's clock
-    if (d.packets && d.updated !== lastPacketsT) {
-      const dt = lastPacketsT ? d.updated - lastPacketsT : 0;
-      for (const [ip, n] of Object.entries(d.packets)) rates[ip] = dt > 0 ? (n - (lastPackets[ip] || 0)) / dt : null;
-      lastPackets = {...d.packets}; lastPacketsT = d.updated;
-    }
-    data = d;
+    offset = d.t - Date.now() / 1000;
+    st = d;
+    renderStatic();
     render();
-  } catch (e) {
-    $('phase').textContent = 'Dashboard unreachable';
-    $('headline').textContent = e.message;
-  } finally { busy = false; }
+  } catch (e) { say('Dashboard unreachable: ' + e.message, 'bad'); }
+  finally { busy = false; }
+}
+
+let ucBuilt = false;
+function renderStatic() {
+  const D = st.dashboard || {};
+  if (!ucBuilt && D.use_cases) {
+    $('uc').innerHTML = Object.entries(D.use_cases).map(([k, u]) =>
+      '<button data-uc="' + esc(k) + '"><b>' + esc(u.title) + '</b><span>' + esc(LABEL[u.label] || u.label) + ' · ' + esc(u.minutes) + ' min suggested</span></button>').join('');
+    $('uc').querySelectorAll('button').forEach(b => b.onclick = () => start(b.dataset.uc));
+    $('uc').querySelectorAll('button').forEach(b => b.onmouseenter = b.onfocus = () => {
+      $('apps').innerHTML = (D.use_cases[b.dataset.uc].apps || []).map(a => '<option value="' + esc(a) + '">').join('');
+    });
+    $('apps').innerHTML = [...new Set(Object.values(D.use_cases).flatMap(u => u.apps))].map(a => '<option value="' + esc(a) + '">').join('');
+    ucBuilt = true;
+  }
+}
+
+async function start(uc) {
+  const ip = $('dev').value;
+  if (!ip) return say('Connect a device to VeriQoS-Lab first.', 'bad');
+  const opt = $('dev').selectedOptions[0];
+  const body = {use_case: uc, device: ip, alias: opt ? opt.dataset.name : '', app: $('app').value.trim(),
+                lockbox: $('lockbox').checked};
+  if ($('mins').value) body.minutes = Number($('mins').value);
+  try {
+    const d = await post('/dataset/start', body);
+    say('Recording ' + d.session.title + ' on ' + (d.session.name || d.session.alias) + '.', 'ok');
+    $('app').value = '';
+    poll();
+  } catch (e) { say(e.message, 'bad'); }
+}
+
+async function stop(id, result) {
+  let note = '';
+  if (result === 'bad') { note = prompt('What went wrong? (call dropped, VPN on, wrong app…)', '') ?? null; if (note === null) return; note = 'bad - ' + note; }
+  try { await post('/dataset/stop', {id, result, note}); poll(); } catch (e) { say(e.message, 'bad'); }
+}
+
+async function mark(id, result) {
+  let note;
+  if (result === 'bad') { note = prompt('What went wrong?', ''); if (note === null) return; note = 'bad - ' + note; }
+  try { await post('/dataset/mark', {id, result, note}); poll(); } catch (e) { say(e.message, 'bad'); }
 }
 
 function render() {
-  const d = data, now = Date.now() / 1000 + offset;
-  const live = d.state === 'live', phase = live ? d.phase : d.state;
-  $('now').className = 'card ' + phase;
-  let ph = '', head = '', hint = '', pre = '', acts = [], clock = null, frac = null;
-  if (d.state === 'none') {
-    ph = 'No recording'; head = 'Nothing is being recorded on this gateway.';
-    hint = 'Start one in a terminal on the gateway (docs/OWN_DATASET.md):<pre>sudo python3 ml/record_session.py --config configs/laptop-router.json \\\n  --plan ml/plans/day1.csv --devices ~/veriqos-data/devices.csv --out ~/veriqos-data/&lt;date&gt;_day1</pre>';
-  } else if (d.state === 'error') {
-    ph = 'Cannot read the recorder'; head = d.error;
-  } else if (d.state === 'stale') {
-    ph = 'Recorder not responding'; head = 'No update for ' + mmss(d.age_s) + ' min.';
-    hint = 'The recorder was probably closed or crashed during block ' + esc(d.block_no) + '. Finished blocks are saved in activities.csv; the block that was running is not. Check the terminal on the gateway.';
-  } else if (d.state === 'ended') {
-    ph = d.phase === 'stopped' ? 'Stopped early' : 'Recording finished';
-    head = (d.done || []).filter(b => !b.skipped && !b.bad).length + ' good blocks recorded' + (d.ended ? ', ended ' + clockTime(d.ended) : '') + '.';
-    hint = 'Copy <code>' + esc(d.recording) + '</code> to the training laptop and run <code>ml/prepare_own.py</code>, then read the label check.';
-  } else if (d.phase === 'ready') {
-    ph = 'Getting ready'; head = 'Recorder started. Block 1 is coming up.';
-  } else if (d.phase === 'start') {
-    ph = 'Block ' + d.block_no + ' of ' + d.blocks_total + ' · start now';
-    head = 'Start this now';
-    acts = d.block || [];
-    hint = 'When it is <b>really</b> running (call connected, video playing, match started), press <b>Enter</b> in the recorder terminal. The clock starts then.';
-  } else if (d.phase === 'recording') {
-    ph = 'Block ' + d.block_no + ' of ' + d.blocks_total + ' · recording';
-    head = 'Keep it running';
-    acts = d.block || [];
-    clock = d.deadline - now; frac = (now - d.since) / (d.deadline - d.since);
-    hint = 'One activity per device. Don\'t start anything else on these devices. The terminal beeps when time is up.';
-  } else if (d.phase === 'stop') {
-    ph = 'Block ' + d.block_no + ' of ' + d.blocks_total + ' · time is up';
-    head = 'Stop it now';
-    acts = d.block || [];
-    hint = 'Then type a note in the terminal, or <b>bad</b> if something went wrong (call dropped, VPN on, wrong app). Enter = all fine.';
-  } else if (d.phase === 'gap') {
-    ph = 'Quiet gap'; head = 'Start nothing new';
-    clock = d.deadline - now; frac = (now - d.since) / (d.deadline - d.since);
-    const nx = (d.plan_blocks || [])[d.block_no];
-    if (nx) { pre = 'Get ready for block ' + (d.block_no + 1) + ' (start it when the recorder says so):'; acts = nx; }
+  if (!st) return;
+  const D = st.dashboard || {}, now = Date.now() / 1000 + offset;
+  // recording controls
+  const recording = (D.active || []).filter(s => s.state === 'recording');
+  const dev = $('dev').value, gap = (D.quiet_gap || {})[dev], gapLeft = gap ? gap - (now - st.t) : 0;
+  const devBusy = recording.some(s => s.device === dev);
+  const blocked = !D.available || !dev || devBusy || gapLeft > 0;
+  $('uc').querySelectorAll('button').forEach(b => b.disabled = blocked);
+  if (!D.available) say(D.error || 'Recording unavailable', 'bad');
+  else if (devBusy && !$('msg').textContent) $('msg').innerHTML = '<span class="muted">This device is already recording: stop it first (one activity per device).</span>';
+  else if (gapLeft > 0) $('msg').innerHTML = '<span class="warn">Quiet gap: leave this device idle ' + mmss(gapLeft) + ' more so flows don\'t mix.</span>';
+  else if ($('msg').innerHTML.includes('Quiet gap') || $('msg').innerHTML.includes('already recording')) $('msg').textContent = '';
+
+  // active sessions
+  const act = D.active || [];
+  $('active-card').hidden = !act.length;
+  setHTML($('active'), act.map(s => {
+    if (s.state !== 'recording') return '<div class="sess closing"><div class="top"><span class="title">' + esc(s.title) + '</span><b>' + esc(s.name || s.alias) +
+      '</b></div><div class="warn">Time is up: stop it on the device. Saving the last packets…</div></div>';
+    return '<div class="sess" data-id="' + esc(s.id) + '"><div class="top"><span class="title">' + esc(s.title) + '</span><b>' + esc(s.name || s.alias) + '</b><span class="muted">' + esc(s.device) +
+      '</span>' + tag(s.label) + ' <span class="muted small">' + esc(s.app) + ' · ' + esc(s.condition) + '</span>' + (s.lockbox ? ' <span class="tag lockbox">lockbox</span>' : '') +
+      '</div><div class="clock"></div><div class="bar"><i></i></div><div class="small pk"></div>' +
+      '<div class="btns"><button class="act stop" data-stop="' + esc(s.id) + '">Stop · all fine</button><button class="act badbtn" data-bad="' + esc(s.id) + '">Stop · something went wrong</button></div></div>';
+  }).join(''), el => {
+    el.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => stop(b.dataset.stop, 'ok'));
+    el.querySelectorAll('[data-bad]').forEach(b => b.onclick = () => stop(b.dataset.bad, 'bad'));
+  });
+  for (const s of act.filter(s => s.state === 'recording')) {          // live parts, updated in place
+    const el = $('active').querySelector('[data-id="' + CSS.escape(s.id) + '"]');
+    if (!el) continue;
+    const frac = (now - s.start) / (s.deadline - s.start), silent = s.packets === 0 && now - s.start > 10;
+    el.querySelector('.clock').textContent = mmss(s.deadline - now);
+    el.querySelector('.bar i').style.width = Math.min(100, Math.max(0, frac * 100)) + '%';
+    el.querySelector('.pk').innerHTML = Number(s.packets).toLocaleString() + ' packets recorded' +
+      (silent ? ' · <span class="bad">no packets yet: is the device on VeriQoS-Lab and the activity running?</span>' : '');
   }
-  $('phase').textContent = ph;
-  $('headline').textContent = head;
-  $('hint').innerHTML = hint;
-  $('pre').textContent = pre;
-  $('acts').innerHTML = acts.map(actLi).join('');
-  $('clock').hidden = clock === null; $('bar').hidden = frac === null;
-  if (clock !== null) $('clock').textContent = mmss(clock);
-  if (frac !== null) $('bar-i').style.width = Math.min(100, Math.max(0, frac * 100)) + '%';
 
-  if (d.state === 'none' || d.state === 'error') {
-    $('meta').textContent = '–'; $('next').textContent = ''; $('day-bar').style.width = '0';
-    $('devs').innerHTML = '<tr><td colspan="4" class="muted">–</td></tr>';
-    $('targets').innerHTML = '<span class="muted">Shown while a recording runs.</span>'; $('targets-note').textContent = '';
-    $('done').innerHTML = '<tr><td colspan="5" class="muted">None yet</td></tr>';
-    return;
-  }
-  const done = d.done || [], total = d.blocks_total || (d.plan_blocks || []).length;
-  $('meta').innerHTML = '<b>' + esc(d.recording) + '</b> · plan <code>' + esc(d.plan) + '</code>' +
-    (d.lockbox ? ' <span class="tag lockbox">lockbox: test only</span>' : '') +
-    '<br>Started ' + clockTime(d.started) + ' · capture on ' + esc(d.dev) + ' (' + esc(d.side) + ' side)' +
-    (d.wan_note ? ' · ' + esc(d.wan_note) : '') + ' · ' + Number(d.packets_total || 0).toLocaleString() + ' packet headers';
-  $('day-bar').style.width = (total ? Math.min(100, 100 * done.length / total) : 0) + '%';
-  const nextNo = live && d.phase !== 'gap' && d.phase !== 'ready' ? d.block_no + 1 : null;
-  const nx = nextNo && (d.plan_blocks || [])[nextNo - 1];
-  $('next').innerHTML = done.length + ' of ' + total + ' blocks done' +
-    (nx ? '<br>Next (block ' + nextNo + '): ' + nx.map(r => esc(r.device_alias) + ' · ' + esc(r.activity)).join('; ') : '');
-
-  const inBlock = new Set(live && ['recording', 'start', 'stop'].includes(d.phase) ? (d.block || []).map(r => r.device) : []);
-  $('devs').innerHTML = (d.devices || []).map(x => {
-    const n = (d.packets || {})[x.ip] || 0, rt = rates[x.ip];
-    let nowTxt = '<span class="muted">–</span>';
-    if (live && rt != null) {
-      if (rt > 0) nowTxt = '<span class="ok">' + Math.round(rt) + ' pkt/s</span>';
-      else nowTxt = inBlock.has(x.ip) && d.phase === 'recording' ? '<span class="bad">silent: check the device is on VeriQoS-Lab</span>' : '<span class="muted">idle</span>';
-    }
-    return '<tr><td><b>' + esc(x.alias) + '</b>' + (inBlock.has(x.ip) ? ' <span class="tag">in this block</span>' : '') +
-      '</td><td>' + esc(x.ip) + '</td><td class="num">' + n.toLocaleString() + '</td><td>' + nowTxt + '</td></tr>';
-  }).join('') || '<tr><td colspan="4" class="muted">No devices</td></tr>';
-
-  const tot = d.totals || {}, all = tot.all || {}, lb = tot.lockbox || {}, tg = d.targets || {};
-  $('targets').innerHTML = Object.keys(tg).map(k => {
-    const n = all[k] || 0, pct = Math.min(100, 100 * n / tg[k]);
-    return '<span>' + tag(k) + '</span><div class="bar"><i style="width:' + pct + '%;background:var(--' + (n >= tg[k] ? 'good' : 'accent') + ')"></i></div>' +
+  // targets
+  const tg = D.targets || {}, all = (D.totals || {}).all || {}, lb = (D.totals || {}).lockbox || {};
+  setHTML($('targets'), Object.keys(tg).map(k => {
+    const n = all[k] || 0;
+    return '<span>' + tag(k) + '</span><div class="bar"><i style="width:' + Math.min(100, 100 * n / tg[k]) + '%' + (n >= tg[k] ? ';background:var(--good)' : '') + '"></i></div>' +
       '<span class="small"><b>' + n + '</b> / ' + tg[k] + (lb[k] ? ' <span class="muted">(' + lb[k] + ' lockbox)</span>' : '') + '</span>';
-  }).join('');
-  $('targets-note').textContent = 'One session = one activity on one device. Blocks marked bad do not count. ' +
-    (tot.recordings || 0) + ' recording folder(s) so far, including this one. Updated after each block.';
+  }).join('') || '<span class="muted">–</span>');
+  $('where').innerHTML = D.dir ? 'Saved on the gateway in <code>' + esc(D.dir) + '</code>: one folder per session (read by <code>ml/prepare_own.py</code>) and one CSV per use case in <code>by_use_case/</code>.' +
+    (D.last_error ? '<br><span class="bad">' + esc(D.last_error) + '</span>' : '') : '';
 
-  $('done').innerHTML = done.slice().reverse().map(b => {
-    const res = b.skipped ? '<span class="muted">skipped</span>' : b.bad ? '<span class="bad">bad</span>' + (b.note ? ' · ' + esc(b.note) : '')
-      : '<span class="ok">ok</span>' + (b.note ? ' · ' + esc(b.note) : '');
-    return '<tr><td>' + esc(b.block_no) + '</td><td>' + (b.start ? '<span style="white-space:nowrap">' + hhmm(b.start) + '–' + hhmm(b.end) + '</span>' : '–') + '</td><td>' +
-      b.rows.map(r => '<b>' + esc(r.device_alias) + '</b> · ' + esc(r.activity)).join('<br>') + '</td><td>' +
-      b.rows.map(r => tag(b.bad ? 'skip' : r.label)).join('<br>') + '</td><td>' + res + '</td></tr>';
-  }).join('') || '<tr><td colspan="5" class="muted">None yet</td></tr>';
+  // saved sessions
+  const rec = D.recent || [];
+  setHTML($('saved'), rec.map(s => '<tr><td style="white-space:nowrap">' + hhmm(s.start) + '–' + hhmm(s.end) + '<br><span class="muted small">' +
+    (s.start ? new Date(s.start * 1000).toLocaleDateString() : '') + '</span></td><td><b>' + esc(s.name || s.alias) + '</b><br><span class="muted small">' + esc(s.device) +
+    '</span></td><td>' + esc(s.title) + '<br><span class="muted small">' + esc(s.app) + ' · ' + esc(s.condition) + '</span>' + (s.lockbox ? ' <span class="tag lockbox">lockbox</span>' : '') +
+    '</td><td>' + tag(s.result === 'bad' ? 'skip' : s.label) + '</td><td class="num">' + Number(s.packets).toLocaleString() +
+    (s.packets === 0 ? '<br><span class="bad small">empty</span>' : '') + '</td><td>' + (s.result === 'bad' ? '<span class="bad">bad</span>' : '<span class="ok">ok</span>') +
+    (s.note ? '<br><span class="small muted">' + esc(s.note) + '</span>' : '') + '</td><td>' +
+    (s.result === 'bad' ? '<button class="act" data-good="' + esc(s.id) + '">Mark good</button>' : '<button class="act badbtn" data-markbad="' + esc(s.id) + '">Mark bad</button>') +
+    '</td></tr>').join('') || '<tr><td colspan="7" class="muted">None yet</td></tr>', el => {
+    el.querySelectorAll('[data-good]').forEach(b => b.onclick = () => mark(b.dataset.good, 'ok'));
+    el.querySelectorAll('[data-markbad]').forEach(b => b.onclick = () => mark(b.dataset.markbad, 'bad'));
+  });
+
+  // terminal recorder (record_session.py), only when one has run since boot
+  const T = st;
+  $('term').hidden = !T.state || T.state === 'none';
+  if (!$('term').hidden) {
+    const P = {start: 'Start now', recording: 'Recording', stop: 'Time is up: stop it', gap: 'Quiet gap', ready: 'Getting ready'};
+    $('t-phase').textContent = T.state === 'live' ? 'Block ' + T.block_no + ' of ' + T.blocks_total + ' · ' + (P[T.phase] || T.phase)
+      : T.state === 'stale' ? 'Recorder not responding' : T.state === 'ended' ? (T.phase === 'stopped' ? 'Stopped early' : 'Finished') : T.state;
+    $('t-head').textContent = T.state === 'live' && T.deadline ? mmss(T.deadline - now) + ' left' : (T.error || '');
+    $('t-acts').innerHTML = T.state === 'live' ? (T.block || []).map(r => '<li><b>' + esc(r.device_alias) + '</b> ' + esc(r.activity) + ' ' + tag(r.label) + '</li>').join('') : '';
+    $('t-meta').innerHTML = T.recording ? esc(T.recording) + ' · plan ' + esc(T.plan) + ' · ' + (T.done || []).length + ' blocks done' : '';
+  }
 }
 
+loadDevices();
+setInterval(loadDevices, 5000);
 poll();
 setInterval(poll, 1000);
-setInterval(() => { if (data) render(); }, 250);
+setInterval(render, 250);
 </script>
 </body>
 </html>

@@ -24,6 +24,8 @@ Keys (all optional; missing keys take the lab values below):
               act on it; side = where it listens: "wan" (up_dev, before our own shaper: recommended, measured
               better) or "lan" (lan_dev)
   state_dir   where heartbeat, user corrections and logs live
+  dataset_dir where sessions recorded from the dashboard's Dataset page are saved (default: ~/veriqos-data of the
+              config file's owner; files are owned by that user). Needs detect.enabled
   api_bind    address the API + dashboard listen on (default 127.0.0.1 = router only; on a router use the
               LAN address so phones/laptops in the home can open the dashboard. The API has no login: LAN only)
   line_api    optional URL of a line laptop (line/line.py serve) for the dashboard's line-speed slider
@@ -47,6 +49,7 @@ DEFAULTS = {
     "detect": {"enabled": True, "auto_protect": False, "side": "wan", "classifier": "rules", "ml_model": None},
     "api_port": 8080, "api_bind": "127.0.0.1", "line_api": None, "label": "",
     "state_dir": "/run/veriqos",
+    "dataset_dir": None,   # dataset sessions recorded from the dashboard (/dataset); None = ~/veriqos-data of the config's owner
     "history": None,   # path of the dashboard history file (SQLite); None = no history (lab experiments)
     "exec": None,   # None = shape on this machine; split mode: {"ssh": {"host": ..., "key": ..., "known_hosts": ...}}
 }

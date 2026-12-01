@@ -268,3 +268,40 @@ def test_count_sessions_counts_good_rows_and_the_lockbox(tmp_path):
     assert out["all"] == {"call": 3, "interactive": 1, "streaming": 0, "bulk": 1, "web": 1}
     assert out["lockbox"] == {"call": 1, "interactive": 1, "streaming": 0, "bulk": 0, "web": 1}
     assert R.count_sessions(str(tmp_path / "nowhere"))["recordings"] == 0
+
+
+# ---------------------------------------------------------------- sessions recorded from the dashboard (veriqos/datarec.py)
+sys.path.insert(0, os.path.join(os.path.dirname(ML), "veriqos"))
+import datarec as DR  # noqa: E402
+
+
+def test_dashboard_and_terminal_recorders_write_the_same_rows():
+    rows = [{"t": 1.5, "dir": "up", "proto": "udp", "src": "10.42.0.23", "sport": 5000, "dst": "8.8.8.8", "dport": 443, "length": 900},
+            {"t": 1.6, "dir": "down", "proto": "tcp", "src": "8.8.4.4", "sport": 443, "dst": "10.42.0.30", "dport": 6000, "length": 60},
+            {"t": 1.7, "dir": "up", "proto": "udp", "src": "10.42.0.99", "sport": 1, "dst": "8.8.8.8", "dport": 2, "length": 70}]
+    ps = R.Pseudonym(b"k" * 32)
+    keep = {"10.42.0.23", "10.42.0.30"}
+    assert DR.to_header_rows(rows, LAN, keep, ps) == R.to_header_rows(rows, LAN, keep, ps)[0]
+    assert DR.HEADER_COLS == R.HEADER_COLS and DR.ACT_COLS == R.ACT_COLS
+    assert DR.TARGET_SESSIONS == R.TARGET_SESSIONS
+    assert {u["label"] for u in DR.USE_CASES.values()} <= set(R.LABELS)
+
+
+def test_prepare_own_reads_a_dashboard_session(tmp_path):
+    t0 = dt.datetime(2026, 11, 29, 14, 0, 0).timestamp()
+    clock = [t0]
+    rec = DR.DatasetRecorder(str(tmp_path), LAN, clock=lambda: clock[0])
+    sid = rec.start({"use_case": "video_call", "device": "10.42.0.23", "alias": "laptop-a", "app": "meet", "minutes": 1})[1]["session"]["id"]
+    rows = []
+    for k in range(int(55 / 0.02)):                       # 55 s of call media, 50 pkt/s each way
+        t = t0 + k * 0.02
+        rows.append({"t": t, "dir": "up", "proto": "udp", "src": "10.42.0.23", "sport": 50000, "dst": "142.250.1.1", "dport": 19305, "length": 1000})
+        rows.append({"t": t + 0.01, "dir": "down", "proto": "udp", "src": "142.250.1.1", "sport": 19305, "dst": "10.42.0.23", "dport": 50000, "length": 1100})
+    for i in range(0, len(rows), 200):
+        rec.feed(rows[i:i + 200])
+    clock[0] = t0 + 61 + DR.SETTLE_S
+    rec.tick()
+    flows, qa = P.label_flows(str(tmp_path / sid))
+    kept = [(m["label"], m["device"], f["proto"]) for m, f, k in flows if k]
+    assert kept == [("call", "laptop-a", 17)]
+    assert qa[0]["label"] == "call" and qa[0]["kept"] == 1

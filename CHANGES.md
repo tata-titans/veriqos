@@ -16,6 +16,12 @@
    `record_session.py` (what to start, countdown, quiet gap, next block, packets per device with silent devices
    flagged, finished blocks, progress against the targets). Read-only; the recorder writes
    `<state_dir>/recording.json`, served by `GET /dataset-state` (`veriqos/recordingview.py`), "not responding" after 15 s.
+6. **Record from the dashboard** (`veriqos/datarec.py`): pick a device on `/dataset` and click a use case to record a
+   session; it stops by itself after the set minutes or on Stop, and can be marked bad later. Packets come from the live
+   detector (`FlowWatch.tap`), header fields only, remote addresses keyed-hashed per session. Each session is a
+   `prepare_own.py`-compatible folder in `dataset_dir` (new config key; default `~/veriqos-data` of the config's
+   owner, files owned by that user), plus one CSV per use case in `by_use_case/`. One session per device at a time,
+   30 s quiet gap per device. API: `POST /dataset/start|stop|mark`; `GET /dataset-state` adds `dashboard`.
 
 ## ML option now trained on VNAT + Purdue video calls; Rules stay the default (28 Nov 2026)
 

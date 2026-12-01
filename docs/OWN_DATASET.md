@@ -56,12 +56,17 @@ connected, video playing, match started). It beeps when time is up: stop it, the
 something went wrong (the call dropped, a VPN was on, the wrong app ran). It then waits 30 s of quiet before the
 next block. `activities.csv` is written as you go, so Ctrl-C loses nothing that is finished.
 
-**Dashboard page.** While it records, open `http://10.42.0.1:8080/dataset` (linked from the dashboard header) on any
-device on VeriQoS-Lab: it shows what to start on which device, the countdown, the quiet gap and the next block, packets
-per device (a device that stays silent while its block records is flagged), finished blocks, and progress against the
-targets below. It is read-only: Enter, `bad` and notes stay in the terminal. The recorder writes this to
-`<state_dir>/recording.json` (default `/run/veriqos/recording.json`); if it stops updating for 15 s the page says
-"Recorder not responding" instead of "recording".
+**Or record from the dashboard (no terminal).** Open `http://10.42.0.1:8080/dataset` (linked from the dashboard
+header) on any device on VeriQoS-Lab. Pick the device, start the activity on it, and click its use case (Video call,
+Voice call, Online game, Video streaming, Music, Download / upload, Browsing) the moment it is really running. The page
+counts down the suggested minutes (or the minutes you type) and stops by itself; "Stop · something went wrong" or
+"Mark bad" later keeps the session but labels it `skip`. One device can run one session at a time, and the page holds a
+30 s quiet gap on a device between sessions. A device that sends nothing for 10 s is flagged. It uses the live
+detector's own capture (`detect.enabled: true`), so the controller must be running; no sudo is needed in a terminal.
+Each session is saved in `dataset_dir` (default `~/veriqos-data` of the config file's owner) as its own folder in the
+same format as `record_session.py` (`prepare_own.py` reads it unchanged), and one CSV per use case lists every session
+of that use case: `by_use_case/video_call.csv`, `by_use_case/game.csv`, and so on. While `record_session.py` runs
+in a terminal, the same page also shows its progress.
 
 ### Rules for clean labels
 - **One activity per device at a time.** Light apps idling in the background (WhatsApp, Gmail, an idle browser tab)
