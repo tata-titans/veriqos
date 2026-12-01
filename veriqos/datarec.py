@@ -276,6 +276,38 @@ class DatasetRecorder:
                 return 500, {"error": f"cannot update the session files: {e}"}
             return 200, {"status": "saved", "session": pub}
 
+    def delete(self, body):
+        """Delete a saved session: its row leaves the use-case CSV (so the page and totals forget it) and its folder
+        moves to <dataset_dir>/deleted/, so prepare_own.py no longer finds it there. Not erased: the dashboard has no
+        login, so a wrong click must be undoable (move the folder back and re-add its row from session.json)."""
+        body = body if isinstance(body, dict) else {}
+        sid = body.get("id")
+        with self.lock:
+            if sid in self.active:
+                return 409, {"error": "this session is still recording: stop it first"}
+            pub = next((p for p in self.recent if p["id"] == sid), None)
+            if not pub:
+                return 404, {"error": "no such session"}
+            name = os.path.basename(pub["recording"])
+            src = os.path.join(self.dir, name)
+            trash = os.path.join(self.dir, "deleted")
+            try:
+                path = os.path.join(self.dir, "by_use_case", pub["use_case"] + ".csv")
+                if os.path.exists(path):
+                    with open(path, newline="") as fh:
+                        rows = [r for r in csv.DictReader(fh) if r["recording"] != name]
+                    _write_csv(path, INDEX_COLS, rows)
+                if name and os.path.isdir(src):
+                    self._mkdir(trash)
+                    dst = os.path.join(trash, name)
+                    if os.path.exists(dst):
+                        dst += time.strftime("_%Y%m%d%H%M%S")
+                    os.rename(src, dst)
+            except OSError as e:
+                return 500, {"error": f"cannot delete the session files: {e}"}
+            self.recent = [p for p in self.recent if p["id"] != sid]
+            return 200, {"status": "deleted", "id": sid, "moved_to": trash}
+
     def state(self):
         now = self.clock()
         with self.lock:

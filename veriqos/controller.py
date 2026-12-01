@@ -1874,11 +1874,11 @@ def make_handler(ctl):
                 return self.reply(400, {"error": "bad JSON"})
             if self.path == "/line":
                 return self.reply(*ctl.line_proxy("POST", b))
-            if self.path in ("/dataset/start", "/dataset/stop", "/dataset/mark"):   # own lock (datarec.py)
+            if self.path in ("/dataset/start", "/dataset/stop", "/dataset/mark", "/dataset/delete"):   # own lock
                 if not getattr(ctl, "datarec", None):
                     return self.reply(503, {"error": "the controller is starting"})
                 fn = {"/dataset/start": ctl.datarec.start, "/dataset/stop": ctl.datarec.stop,
-                      "/dataset/mark": ctl.datarec.mark}[self.path]
+                      "/dataset/mark": ctl.datarec.mark, "/dataset/delete": ctl.datarec.delete}[self.path]
                 return self.reply(*fn(b))
             if self.path == "/client-probe":             # outside the controller lock: own lock
                 return self.reply(*ctl.api_client_probe(self.client_address[0], b))

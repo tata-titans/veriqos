@@ -60,7 +60,8 @@ next block. `activities.csv` is written as you go, so Ctrl-C loses nothing that 
 header) on any device on VeriQoS-Lab. Pick the device, start the activity on it, and click its use case (Video call,
 Voice call, Online game, Video streaming, Music, Download / upload, Browsing) the moment it is really running. The page
 counts down the suggested minutes (or the minutes you type) and stops by itself; "Stop · something went wrong" or
-"Mark bad" later keeps the session but labels it `skip`. One device can run one session at a time, and the page holds a
+"Mark bad" later keeps the session but labels it `skip`. "Delete" removes a session from the page, the totals and its
+`by_use_case/` CSV, and moves its folder to `deleted/` in `dataset_dir` (not erased: move it back to undo). One device can run one session at a time, and the page holds a
 30 s quiet gap on a device between sessions. A device that sends nothing for 10 s is flagged. It uses the live
 detector's own capture (`detect.enabled: true`), so the controller must be running; no sudo is needed in a terminal.
 Each session is saved in `dataset_dir` (default `~/veriqos-data` of the config file's owner) as its own folder in the

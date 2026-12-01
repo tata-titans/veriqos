@@ -155,6 +155,25 @@ class DatasetRecorderTests(unittest.TestCase):
         self.assertEqual(self.r.mark({"id": sid, "result": "maybe"})[0], 400)
         self.assertEqual(self.r.mark({"id": "nope", "result": "bad"})[0], 404)
 
+    def test_delete_moves_the_folder_and_drops_the_index_row(self):
+        keep = self.start(device=B)[1]["session"]["id"]
+        self.finish(keep)
+        sid = self.start()[1]["session"]["id"]
+        self.assertEqual(self.r.delete({"id": sid})[0], 409)                     # still recording
+        self.finish(sid)
+        self.assertEqual(self.r.state()["totals"]["all"]["call"], 2)
+        code, out = self.r.delete({"id": sid})
+        self.assertEqual(code, 200)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, sid)))
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, "deleted", sid, "headers.csv.gz")))
+        idx = list(csv.DictReader(open(os.path.join(self.dir, "by_use_case", "video_call.csv"))))
+        self.assertEqual([r["recording"] for r in idx], [keep])
+        st = self.r.state()
+        self.assertEqual(([s["id"] for s in st["recent"]], st["totals"]["all"]["call"]), ([keep], 1))
+        self.assertEqual([s["id"] for s in DR.DatasetRecorder(self.dir, LAN, clock=self.clock).state()["recent"]], [keep])
+        self.assertEqual(self.r.delete({"id": sid})[0], 404)
+        self.assertEqual(self.r.delete({"id": "../../etc"})[0], 404)
+
     def test_each_use_case_gets_its_own_csv_and_totals(self):
         for uc, dev in (("video_call", A), ("game", B)):
             sid = self.start(use_case=uc, device=dev, lockbox=(uc == "game"))[1]["session"]["id"]
@@ -243,6 +262,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.call("/dataset/stop", {"id": out["session"]["id"]})[0], 200)
         self.assertEqual(self.call("/dataset/start", {"use_case": "bad"})[0], 400)
         self.assertEqual(self.call("/dataset/mark", {"id": "x", "result": "ok"})[0], 404)
+        self.assertEqual(self.call("/dataset/delete", {"id": "x"})[0], 404)
 
 
 if __name__ == "__main__":

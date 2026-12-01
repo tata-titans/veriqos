@@ -228,6 +228,11 @@ async function mark(id, result) {
   try { await post('/dataset/mark', {id, result, note}); poll(); } catch (e) { say(e.message, 'bad'); }
 }
 
+async function del(id, what) {
+  if (!confirm('Delete this session (' + what + ')?\n\nIt disappears from this page and from the totals, and its folder moves to deleted/ on the gateway, so training no longer uses it.')) return;
+  try { await post('/dataset/delete', {id}); say('Deleted ' + what + '.', 'ok'); poll(); } catch (e) { say(e.message, 'bad'); }
+}
+
 function render() {
   if (!st) return;
   const D = st.dashboard || {}, now = Date.now() / 1000 + offset;
@@ -285,9 +290,11 @@ function render() {
     (s.packets === 0 ? '<br><span class="bad small">empty</span>' : '') + '</td><td>' + (s.result === 'bad' ? '<span class="bad">bad</span>' : '<span class="ok">ok</span>') +
     (s.note ? '<br><span class="small muted">' + esc(s.note) + '</span>' : '') + '</td><td>' +
     (s.result === 'bad' ? '<button class="act" data-good="' + esc(s.id) + '">Mark good</button>' : '<button class="act badbtn" data-markbad="' + esc(s.id) + '">Mark bad</button>') +
+    ' <button class="act badbtn" data-del="' + esc(s.id) + '" data-what="' + esc(s.title + ' on ' + (s.name || s.alias) + ', ' + hhmm(s.start)) + '">Delete</button>' +
     '</td></tr>').join('') || '<tr><td colspan="7" class="muted">None yet</td></tr>', el => {
     el.querySelectorAll('[data-good]').forEach(b => b.onclick = () => mark(b.dataset.good, 'ok'));
     el.querySelectorAll('[data-markbad]').forEach(b => b.onclick = () => mark(b.dataset.markbad, 'bad'));
+    el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => del(b.dataset.del, b.dataset.what));
   });
 
   // terminal recorder (record_session.py), only when one has run since boot
