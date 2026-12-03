@@ -138,7 +138,7 @@ function setHTML(el, html, wire) {           // rebuild only on change, so butto
   if (wire) wire(el);
 }
 
-let st = null, offset = 0, devices = [], busy = false, msgTimer = null;
+let st = null, offset = 0, devices = [], busy = false, msgTimer = null, devPicked = false;   // devPicked: the user chose a device by hand
 
 function say(text, cls) {
   $('msg').className = 'small ' + (cls || '');
@@ -165,10 +165,17 @@ async function loadDevices() {
       return a ? {ip: a.ip, name: x.alias || x.name || a.ip} : null;
     }).filter(Boolean);
   } catch (e) { devices = []; }
-  const sel = $('dev'), keep = sel.value;
-  const opts = devices.map(x => '<option value="' + esc(x.ip) + '" data-name="' + esc(x.name) + '">' + esc(x.name) + ' · ' + esc(x.ip) + '</option>');
+  // The device this page is open on comes first and is chosen by default, so every phone or laptop can open
+  // http://10.42.0.1:8080/dataset and record itself, several at the same time (one activity per device).
+  const you = st && st.you;
+  if (you && !devices.some(x => x.ip === you)) devices.unshift({ip: you, name: you});
+  devices.sort((a, b) => (b.ip === you) - (a.ip === you));
+  const sel = $('dev'), keep = devPicked ? sel.value : (you && devices.some(x => x.ip === you) ? you : sel.value);
+  const opts = devices.map(x => '<option value="' + esc(x.ip) + '" data-name="' + esc(x.name) + '">' + esc(x.name) + ' · ' + esc(x.ip) +
+    (x.ip === you ? ' (this device)' : '') + '</option>');
   const html = opts.join('') || '<option value="">No device seen on VeriQoS-Lab in the last 10 minutes</option>';
-  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; if (devices.some(x => x.ip === keep)) sel.value = keep; }
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  if (devices.some(x => x.ip === keep) && sel.value !== keep) sel.value = keep;
 }
 
 async function poll() {
@@ -243,7 +250,8 @@ function render() {
   const blocked = !D.available || !dev || devBusy || gapLeft > 0;
   $('uc').querySelectorAll('button').forEach(b => b.disabled = blocked);
   if (!D.available) say(D.error || 'Recording unavailable', 'bad');
-  else if (devBusy && !$('msg').textContent) $('msg').innerHTML = '<span class="muted">This device is already recording: stop it first (one activity per device).</span>';
+  else if (devBusy && !$('msg').textContent) $('msg').innerHTML = '<span class="muted">' + esc($('dev').selectedOptions[0] ? $('dev').selectedOptions[0].dataset.name : 'This device') +
+    ' is already recording (one activity per device). To record another device at the same time, pick it in the list above, or open this page on that device.</span>';
   else if (gapLeft > 0) $('msg').innerHTML = '<span class="warn">Quiet gap: leave this device idle ' + mmss(gapLeft) + ' more so flows don\'t mix.</span>';
   else if ($('msg').innerHTML.includes('Quiet gap') || $('msg').innerHTML.includes('already recording')) $('msg').textContent = '';
 
@@ -310,9 +318,9 @@ function render() {
   }
 }
 
-loadDevices();
+$('dev').addEventListener('change', () => { devPicked = true; $('msg').textContent = ''; });
+poll().then(loadDevices);
 setInterval(loadDevices, 5000);
-poll();
 setInterval(poll, 1000);
 setInterval(render, 250);
 </script>

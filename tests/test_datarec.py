@@ -230,6 +230,7 @@ class RouteTests(unittest.TestCase):
         class Ctl:
             state_dir = cls.tmp.name
             datarec = DR.DatasetRecorder(os.path.join(cls.tmp.name, "data"), LAN)
+            lan = [ipaddress.ip_network("127.0.0.0/8")]       # so the test client counts as a home device
         cls.ctl = Ctl
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), controller.make_handler(Ctl()))
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
@@ -263,6 +264,21 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.call("/dataset/start", {"use_case": "bad"})[0], 400)
         self.assertEqual(self.call("/dataset/mark", {"id": "x", "result": "ok"})[0], 404)
         self.assertEqual(self.call("/dataset/delete", {"id": "x"})[0], 404)
+
+    def test_page_learns_which_device_it_is_open_on(self):
+        code, st = self.call("/dataset-state")
+        self.assertEqual(st["you"], "127.0.0.1")              # the page selects this device by default
+
+    def test_two_devices_record_at_the_same_time(self):
+        a = self.call("/dataset/start", {"use_case": "video_call", "device": "10.42.0.31", "skip_gap": True})
+        b = self.call("/dataset/start", {"use_case": "download", "device": "10.42.0.32", "skip_gap": True})
+        self.assertEqual((a[0], b[0]), (200, 200))
+        self.assertEqual(b[1]["session"]["condition"], "busy")
+        st = self.call("/dataset-state")[1]
+        self.assertEqual(sorted(s["device"] for s in st["dashboard"]["active"] if s["state"] == "recording"),
+                         ["10.42.0.31", "10.42.0.32"])
+        for s in (a, b):
+            self.assertEqual(self.call("/dataset/stop", {"id": s[1]["session"]["id"]})[0], 200)
 
 
 if __name__ == "__main__":

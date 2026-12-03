@@ -1787,7 +1787,10 @@ def make_handler(ctl):
                 code, terminal = recordingview.read(ctl.state_dir)
                 dash = ctl.datarec.state() if getattr(ctl, "datarec", None) else \
                     {"available": False, "error": "the controller is starting"}
-                return self.reply(code, dict(terminal, dashboard=dash))
+                you = self.client_address[0]
+                you = you[7:] if you.startswith("::ffff:") else you   # IPv4 seen through an IPv6 socket
+                you = you if datarec.C.is_home(you, getattr(ctl, "lan", None) or []) else None  # only a home device can record itself
+                return self.reply(code, dict(terminal, dashboard=dash, you=you))   # the page picks "this device"
             if u.path == "/queue-state":
                 host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
                 return self.reply(*queueview.inspect(ctl, RUNNER, host))
