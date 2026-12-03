@@ -23,6 +23,21 @@
    owner, files owned by that user), plus one CSV per use case in `by_use_case/`. One session per device at a time,
    30 s quiet gap per device. API: `POST /dataset/start|stop|mark`; `GET /dataset-state` adds `dashboard`.
 
+## Flow labels on screen update every 5 s by majority vote (28 Nov 2026)
+
+1. **Display only.** The detector still classifies every flow every 2 s, and auto-protection, the sticky rule,
+   fairness and `flows.jsonl` still use that per-step answer, unchanged.
+2. **What changed on screen.** Each flow's label, detected class, score and Rules/ML answers now change once per
+   5-second block, aligned to the clock. The answer covering the most seconds of the block wins: each 2-second step
+   votes with the seconds it overlaps the block. "unknown" only wins when nothing else was seen. Ties go to the
+   higher confidence, then the latest. A user correction shows at once. Until the first block closes, the live
+   answer is shown.
+3. **Why 5 s and not 3 s.** A 3 s block holds only 1.5 detector steps, so there is almost nothing to vote on. A
+   5 s block holds 2.5 steps, and it spans a video player's download-then-pause cycle, so streaming stops
+   flickering to download.
+4. **New snapshot fields:** `shown_label`, `shown_detected`, `shown_confidence`, `shown_share`, `shown_rules`,
+   `shown_ml`, `shown_at`, `display_s`. **New config key:** `detect.display_s` (default 5, allowed 2-60).
+
 ## ML option now trained on VNAT + Purdue video calls; Rules stay the default (28 Nov 2026)
 
 1. **New `veriqos/models/rf_t1.json.gz`** (287 kB): the same forest recipe, trained on VNAT + Purdue VCA t1 windows with

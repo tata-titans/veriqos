@@ -527,8 +527,9 @@ function devices(flows) {
   const per = {};
   for (const f of flows) {
     const d = per[f.home] || (per[f.home] = {kbit: 0, by: {}, conf: {}, corrected: false});
-    d.kbit += f.kbit_s; d.by[f.label] = (d.by[f.label] || 0) + f.kbit_s;
-    d.conf[f.label] = Math.max(d.conf[f.label] || 0, f.confidence); d.corrected = d.corrected || f.user_corrected;
+    const lab = f.shown_label || f.label, cf = f.shown_confidence ?? f.confidence;
+    d.kbit += f.kbit_s; d.by[lab] = (d.by[lab] || 0) + f.kbit_s;
+    d.conf[lab] = Math.max(d.conf[lab] || 0, cf); d.corrected = d.corrected || f.user_corrected;
   }
   const hosts = Object.keys(per).sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
   const sel = $("in-host"), keep = sel.value;

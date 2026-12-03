@@ -21,8 +21,14 @@ competition asks for) and "ml" (ml_classifier: a random forest trained on the VN
 When the model file loads, BOTH run on every flow in every window, so the dashboard can show where they agree.
 Only the one switched on feeds the sticky logic below and so decides the priority lane. If "ml" has no answer
 for a flow (too few packets in each 1-second half, or an error) that flow uses the rules answer for that window.
+
+Shown labels (display only): the detector still decides every 2 s, and protection, fairness and flows.jsonl use
+that per-step answer. What the dashboard SHOWS changes only once per display block (DISPLAY_S, default 5 s,
+aligned to the clock): the label that covered the most seconds of that block wins. Each 2-second step votes with
+the seconds it overlaps the block (a 5 s block = 2.5 steps, so weights like 2 + 2 + 1); "unknown" only wins when
+nothing else was seen; a tie goes to the higher confidence, then the latest. A user correction shows at once.
 """
-import ipaddress, json, os, socket, subprocess, threading, time
+import ipaddress, json, math, os, socket, subprocess, threading, time
 from collections import defaultdict
 
 import classifier as C
@@ -32,6 +38,8 @@ STREAK_NEEDED = 2          # a flow must look the same in 2 windows in a row bef
 RT_MIN_CONF = 0.60         # ...with at least this confidence, to count as a real-time flow (call / game)
 UNSTICK_BULK_WINDOWS = 5   # a real-time flow is only re-labelled bulk after 5 confident bulk windows in a row
 FORGET_S = 10.0            # a flow not seen for 10 s is forgotten
+DISPLAY_S = 5.0            # shown labels change once per 5 s block: majority of the steps inside it (see top)
+SHOWN_FIELDS = ("label", "detected", "rules", "ml")
 # Why "sticky": measured in the detect test, a video call is recognised while the line is calm, but once a
 # download congests the line its packets arrive late and in clumps, and the same flow starts to look like
 # bulk - exactly when it needs help. Apps do not change what they are in the middle of a flow, so the
@@ -41,9 +49,29 @@ FEATURES_SHOWN = ("mean_len", "dom_mean_len", "kbps", "pps", "burst_rate", "gap_
 MODES = ("rules", "ml")
 
 
+def majority(items):
+    """items = [(label, seconds, confidence, t_end)] -> {"label", "conf", "share", "seconds"} or None.
+    The label covering the most seconds wins; "unknown" only if nothing else; ties: confidence, then latest."""
+    secs, conf_s, last = {}, {}, {}
+    for label, s, conf, t in items:
+        secs[label] = secs.get(label, 0.0) + s
+        conf_s[label] = conf_s.get(label, 0.0) + s * conf
+        last[label] = max(last.get(label, t), t)
+    if not secs:
+        return None
+    pool = [k for k in secs if k != "unknown"] or list(secs)
+    best = max(pool, key=lambda k: (round(secs[k], 6), conf_s[k] / secs[k], last[k]))
+    total = sum(secs.values())
+    return {"label": best, "conf": round(conf_s[best] / secs[best], 2),
+            "share": round(secs[best] / total, 2), "seconds": round(total, 1)}
+
+
 class FlowWatch:
-    def __init__(self, dev, lan_nets, state_dir, side="wan", classifier="rules", ml_model=None):
+    def __init__(self, dev, lan_nets, state_dir, side="wan", classifier="rules", ml_model=None,
+                 display_s=DISPLAY_S):
         self.dev, self.lan, self.side = dev, lan_nets, side
+        self.display_s = float(display_s)
+        self.block_end = None              # end of the display block being collected (clock-aligned)
         self.nat = {}                      # (proto, public addr, public port, remote, rport) -> (home addr, home port)
         self.nat_t = 0.0
         self.lock = threading.Lock()
@@ -83,7 +111,7 @@ class FlowWatch:
             if mode != self.mode:
                 self.mode, self.mode_t, self.agree, self.compared = mode, time.time(), 0, 0
                 for v in self.flows.values():
-                    v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0)
+                    v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0, votes=[])
         tmp = self.mode_path + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"mode": mode, "t": round(time.time(), 3)}, f)
@@ -276,11 +304,41 @@ class FlowWatch:
                                    "ml": None if not ml else {"label": ml[0], "conf": round(ml[1], 2),
                                                               "probs": ml[3]["probs"], "windows": ml[3]["windows"]},
                                    "features": {k: round(f[k], 3) for k in FEATURES_SHOWN if k in f},
-                                   "first": old["first"] if old else t_end, "last": t_end}
+                                   "first": old["first"] if old else t_end, "last": t_end,
+                                   "votes": old.get("votes", []) if old else [],
+                                   "shown": old.get("shown") if old else None}
+                info = self.flows[key]
+                eff, _ = self.final_label(key, info)
+                info["votes"].append((t_end, {"label": (eff, conf), "detected": (label, conf),
+                                              "rules": (r_label, r_conf),
+                                              "ml": (ml[0], ml[1]) if ml else None}))
+            self.close_blocks(t_end)
             for key in [k for k, v in self.flows.items() if t_end - v["last"] > FORGET_S]:
                 del self.flows[key]
             self.windows_done += 1
             self.last_window_t = t_end
+
+    # ---------------- shown labels: one majority answer per display block ----------------
+    def close_blocks(self, t_end):
+        """Publish every display block that has ended by t_end. Caller holds the lock."""
+        if self.block_end is None:
+            self.block_end = (math.floor(t_end / self.display_s) + 1) * self.display_s
+        while t_end >= self.block_end:
+            a, b = self.block_end - self.display_s, self.block_end
+            for v in self.flows.values():
+                shown = {}
+                for field in SHOWN_FIELDS:
+                    items = []
+                    for t, votes in v["votes"]:
+                        overlap = min(t, b) - max(t - C.WINDOW_S, a)
+                        if overlap > 1e-9 and votes.get(field):
+                            items.append((votes[field][0], overlap, votes[field][1], t))
+                    shown[field] = majority(items)
+                v["votes"] = [x for x in v["votes"] if x[0] > b]     # older steps cannot reach the next block
+                if shown["label"]:                                    # no step in this block: keep the last one
+                    shown["t"] = round(b, 3)
+                    v["shown"] = shown
+            self.block_end += self.display_s
 
     # ---------------- results ----------------
     def final_label(self, key, info):
@@ -293,7 +351,22 @@ class FlowWatch:
             out = []
             for key, v in sorted(self.flows.items(), key=lambda kv: -kv[1]["kbps"]):
                 label, corrected = self.final_label(key, v)
-                out.append({"flow": f"{key[1]} {key[0]}:{key[2]} <-> {key[3]}:{key[4]}", "home": key[1],
+                sh = v.get("shown") or {}
+                live = {"label": label, "detected": v["label"], "rules": (v.get("rules") or {}).get("label"),
+                        "ml": (v.get("ml") or {}).get("label")}
+                # before the first block closes, show the live answer; a user correction shows at once
+                shown = {k: (sh[k]["label"] if sh.get(k) else live[k]) for k in SHOWN_FIELDS}
+                if corrected:
+                    shown["label"] = label
+                out.append({"shown_label": shown["label"], "shown_detected": shown["detected"],
+                            "shown_confidence": sh["detected"]["conf"] if sh.get("detected") else v["conf"],
+                            "shown_share": sh["label"]["share"] if sh.get("label") else None,
+                            "shown_rules": ({"label": shown["rules"], "conf": sh["rules"]["conf"]}
+                                            if sh.get("rules") else v.get("rules")),
+                            "shown_ml": ({"label": shown["ml"], "conf": sh["ml"]["conf"]}
+                                         if sh.get("ml") else v.get("ml")),
+                            "shown_at": sh.get("t"), "display_s": self.display_s,
+                            "flow":f"{key[1]} {key[0]}:{key[2]} <-> {key[3]}:{key[4]}", "home": key[1],
                             "proto": key[0], "home_port": key[2], "remote": key[3], "remote_port": key[4],
                             "down_kbit_s": v.get("down_kbps"), "up_kbit_s": v.get("up_kbps"), "label": label, "detected": v["label"],
                             "confidence": v["conf"], "user_corrected": corrected, "kbit_s": v["kbps"],

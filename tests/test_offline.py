@@ -98,6 +98,58 @@ class StickyDetectorTests(unittest.TestCase):
             self.assertEqual(fw2.overrides, {"10.0.1.30/udp": "interactive"})
 
 
+class ShownLabelTests(unittest.TestCase):
+    """The detector still decides every 2 s; the label on screen changes once per 5 s block (majority)."""
+    KEY = ("udp", "10.0.1.10", 50000, "198.51.100.10", 9100)
+
+    def step(self, fw, t_end, label, conf):
+        with mock.patch.object(FW.C, "rules_classify", return_value=(label, conf, [])):
+            fw.update([dict(window(), key=self.KEY, window=0)], t_end)
+        return fw.snapshot()[0]
+
+    def test_label_changes_only_at_block_end(self):
+        with tempfile.TemporaryDirectory() as d:
+            fw = FW.FlowWatch("lo", CFG.lan_networks(CFG.load()), d)
+            # block [1000, 1005): steps ending 1002, 1004 (2 s each) and 1006 (1 s of it inside)
+            s = self.step(fw, 1002.0, "bulk", 0.9)
+            self.assertIsNone(s["shown_at"]); self.assertEqual(s["shown_label"], "bulk")   # no block closed yet
+            self.step(fw, 1004.0, "bulk", 0.9)
+            s = self.step(fw, 1006.0, "video_call", 0.5)      # below RT_MIN_CONF: not sticky
+            self.assertEqual(s["label"], "video_call")       # decisions use the 2 s answer...
+            self.assertEqual(s["shown_label"], "bulk")       # ...the screen shows the block majority (4 s vs 1 s)
+            self.assertEqual((s["shown_at"], s["shown_share"]), (1005.0, 0.8))
+            s = self.step(fw, 1008.0, "video_call", 0.5)
+            self.assertEqual(s["shown_label"], "bulk")       # block [1005, 1010) still open: unchanged
+            s = self.step(fw, 1010.0, "bulk", 0.9)
+            self.assertEqual(s["shown_label"], "video_call") # 1 + 2 s video call vs 2 s bulk
+            self.assertEqual(s["shown_at"], 1010.0)
+
+    def test_user_correction_shows_at_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            fw = FW.FlowWatch("lo", CFG.lan_networks(CFG.load()), d)
+            for t in (1002.0, 1004.0, 1006.0):
+                self.step(fw, t, "bulk", 0.9)
+            fw.correct("10.0.1.10/udp", "interactive")
+            self.assertEqual(fw.snapshot()[0]["shown_label"], "interactive")
+
+    def test_majority_rules(self):
+        self.assertIsNone(FW.majority([]))
+        self.assertEqual(FW.majority([("unknown", 3, 0.3, 1), ("bulk", 2, 0.8, 2)])["label"], "bulk")
+        self.assertEqual(FW.majority([("unknown", 5, 0.3, 1)])["label"], "unknown")
+        tie = FW.majority([("bulk", 2, 0.7, 1), ("video_call", 2, 0.9, 2)])
+        self.assertEqual((tie["label"], tie["share"]), ("video_call", 0.5))
+
+    def test_display_s_config(self):
+        for bad in (1, 61, "5", True):
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                json.dump({"detect": {"display_s": bad}}, f)
+            with self.assertRaises(ValueError):
+                CFG.load(f.name)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"detect": {"display_s": 3}}, f)
+        self.assertEqual(CFG.load(f.name)["detect"]["display_s"], 3)
+
+
 class MarkerTests(unittest.TestCase):
     def test_nft_rules_cover_both_directions_and_v6(self):
         calls = []

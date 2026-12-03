@@ -18,7 +18,10 @@ Keys (all optional; missing keys take the lab values below):
               "nft" = nftables rules in the forward path (real routers: sees home addresses before NAT)
   cake_down_opts / cake_up_opts  extra CAKE words, e.g. "nat" on a router that does NAT
   failsafe_down_mbit / failsafe_up_mbit  fixed safe limits the watchdog applies if the controller dies
-  detect      {"enabled": true, "auto_protect": false, "side": "wan", "classifier": "rules", "ml_model": null}
+  detect      {"enabled": true, "auto_protect": false, "side": "wan", "classifier": "rules", "ml_model": null,
+               "display_s": 5}
+              display_s = how often the dashboard's flow labels change (majority of the 2 s detector steps in
+              that block; 2-60 s). Display only: decisions still use every 2 s step.
               classifier = which one decides at start ("rules" or the EXPERIMENTAL "ml"; the dashboard can switch it
               live); ml_model = path of the exported forest (null = veriqos/models/rf_t1.json.gz). auto_protect =
               act on it; side = where it listens: "wan" (up_dev, before our own shaper: recommended, measured
@@ -46,7 +49,8 @@ DEFAULTS = {
     "marker": "tc",
     "cake_down_opts": "diffserv4 dual-dsthost", "cake_up_opts": "diffserv4 dual-srchost",
     "failsafe_down_mbit": None, "failsafe_up_mbit": None,      # None = 18% of the plan (the "CAKE fixed low" setting)
-    "detect": {"enabled": True, "auto_protect": False, "side": "wan", "classifier": "rules", "ml_model": None},
+    "detect": {"enabled": True, "auto_protect": False, "side": "wan", "classifier": "rules", "ml_model": None,
+               "display_s": 5.0},
     "api_port": 8080, "api_bind": "127.0.0.1", "line_api": None, "label": "",
     "state_dir": "/run/veriqos",
     "dataset_dir": None,   # dataset sessions recorded from the dashboard (/dataset); None = ~/veriqos-data of the config's owner
@@ -101,6 +105,9 @@ def validate(cfg):
             raise ValueError("config: the live detector needs the router's packets; set detect.enabled=false in split mode")
     if cfg["detect"].get("classifier", "rules") not in ("rules", "ml"):
         raise ValueError("config: detect.classifier must be 'rules' or 'ml'")
+    ds = cfg["detect"].get("display_s", 5.0)
+    if isinstance(ds, bool) or not isinstance(ds, (int, float)) or not 2 <= ds <= 60:
+        raise ValueError("config: detect.display_s must be a number of seconds from 2 to 60")
     mode = cfg["probe"].get("mode")
     if mode == "veriqos":
         ipaddress.ip_address(cfg["probe"]["reflector"])
