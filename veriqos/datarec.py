@@ -206,7 +206,7 @@ class DatasetRecorder:
             return 400, {"error": "minutes must be a number"}
         if not 0.25 <= minutes <= MAX_MINUTES:
             return 400, {"error": f"minutes must be between 0.25 and {MAX_MINUTES}"}
-        app = slug(body.get("app")) or USE_CASES[uc]["apps"][0]
+        app = slug(body.get("app")) or "unspecified"   # never guess an app: a wrong app tag is worse than none
         shown = " ".join(str(body.get("alias") or (aliases or {}).get(ip) or "").split())[:40] or ip
         alias = slug(shown, 24) or ip.replace(".", "-").replace(":", "-")
         lockbox = bool(body.get("lockbox"))
@@ -251,23 +251,35 @@ class DatasetRecorder:
             return 200, {"status": "closing", "session": s.public(now)}
 
     def mark(self, body):
-        """Mark a session bad (it is kept but labelled skip, so training ignores it) or good again, with a note."""
+        """Mark a session bad (it is kept but labelled skip, so training ignores it) or good again, with a note,
+        and/or correct its app tag ({"id", "app"}). Only the tag changes; the label comes from the use case."""
         body = body if isinstance(body, dict) else {}
         result = body.get("result")
-        if result not in ("ok", "bad"):
+        app = slug(body.get("app")) if body.get("app") is not None else None
+        if result is None and app is None:
+            return 400, {"error": "give result (ok or bad) and/or app"}
+        if result is not None and result not in ("ok", "bad"):
             return 400, {"error": "result must be ok or bad"}
+        if app == "":
+            return 400, {"error": "app must contain letters or digits"}
         note = body.get("note")
         with self.lock:
             s = self.active.get(body.get("id"))
             if s:
-                s.result = result
+                if result is not None:
+                    s.result = result
+                if app is not None:
+                    s.app = app
                 if note is not None:
                     s.note = str(note)[:200]
                 return 200, {"status": "saved", "session": s.public(self.clock())}
             pub = next((p for p in self.recent if p["id"] == body.get("id")), None)
             if not pub:
                 return 404, {"error": "no such session"}
-            pub["result"] = result
+            if result is not None:
+                pub["result"] = result
+            if app is not None:
+                pub["app"] = app
             if note is not None:
                 pub["note"] = str(note)[:200]
             try:
@@ -429,7 +441,7 @@ class DatasetRecorder:
             self._own(path)
 
     def _rewrite_label(self, p):
-        """A saved session was marked bad/good: update its activities.csv and its use-case CSV row."""
+        """A saved session was marked bad/good or its app corrected: update its activities.csv and use-case CSV row."""
         folder = os.path.join(self.dir, p["recording"])
         acts = os.path.join(folder, "activities.csv")
         with open(acts, newline="") as fh:
@@ -437,13 +449,15 @@ class DatasetRecorder:
         for r in rows:
             r["label"] = "skip" if p["result"] == "bad" else p["label"]
             r["notes"] = p["note"]
+            r["app"] = p["app"]
+            r["activity"] = f"{USE_CASES[p['use_case']]['title']} ({p['app']})"
         _write_csv(acts, ACT_COLS, rows)
         path = os.path.join(self.dir, "by_use_case", p["use_case"] + ".csv")
         with open(path, newline="") as fh:
             rows = list(csv.DictReader(fh))
         for r in rows:
             if r["recording"] == p["recording"]:
-                r["result"], r["notes"] = p["result"], p["note"]
+                r["result"], r["notes"], r["app"] = p["result"], p["note"], p["app"]
         _write_csv(path, INDEX_COLS, rows)
 
 

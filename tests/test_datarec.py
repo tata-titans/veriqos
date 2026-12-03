@@ -155,6 +155,24 @@ class DatasetRecorderTests(unittest.TestCase):
         self.assertEqual(self.r.mark({"id": sid, "result": "maybe"})[0], 400)
         self.assertEqual(self.r.mark({"id": "nope", "result": "bad"})[0], 404)
 
+    def test_blank_app_is_unspecified_never_a_guess(self):
+        out = self.start(use_case="music", app="")[1]["session"]
+        self.assertEqual(out["app"], "unspecified")                          # not "spotify"
+
+    def test_app_can_be_corrected_live_and_after_saving(self):
+        sid = self.start(use_case="music", app="")[1]["session"]["id"]
+        self.assertEqual(self.r.mark({"id": sid, "app": "Apple Music"})[0], 200)   # while recording
+        self.finish(sid)
+        folder = os.path.join(self.dir, sid)
+        a = next(csv.DictReader(open(os.path.join(folder, "activities.csv"))))
+        self.assertEqual((a["app"], a["label"], a["activity"]), ("apple-music", "streaming", "Music (apple-music)"))
+        self.assertEqual(self.r.mark({"id": sid, "app": "itunes radio"})[0], 200)  # after saving
+        a = next(csv.DictReader(open(os.path.join(folder, "activities.csv"))))
+        idx = next(csv.DictReader(open(os.path.join(self.dir, "by_use_case", "music.csv"))))
+        self.assertEqual((a["app"], idx["app"], idx["result"]), ("itunes-radio", "itunes-radio", "ok"))
+        self.assertEqual(self.r.mark({"id": sid, "app": "!!"})[0], 400)
+        self.assertEqual(self.r.mark({"id": sid})[0], 400)
+
     def test_delete_moves_the_folder_and_drops_the_index_row(self):
         keep = self.start(device=B)[1]["session"]["id"]
         self.finish(keep)
