@@ -192,6 +192,16 @@ def flow_packets(rows, lan, is_home):
     return flows
 
 
+def rt_min_conf(model, default):
+    """The confidence an ML call/game vote needs to count towards protection: the model file's own gate
+    (meta "rt_min_conf") if it has one and it is stricter, else the detector's default."""
+    try:
+        v = float((model.meta or {}).get("rt_min_conf", default)) if model else default
+    except (TypeError, ValueError):
+        return default
+    return v if default <= v < 1.0 else default
+
+
 def load(path=None):
     """(model, error): never raises, so a missing or broken model file cannot stop the controller."""
     path = path or DEFAULT_MODEL

@@ -134,6 +134,11 @@ python ml/eval_own.py --train features/vnat.parquet features/purdue.parquet feat
 
 A commercial-safe variant (trained on our own data plus CC BY sets only, no Purdue or VNAT) is checked the same way.
 
+## Result (4 Dec 2026)
+See `docs/OWN_MODEL.md`: own-data model `veriqos/models/own_gw.json.gz` (every gateway second + a 0.90 confidence gate),
+lockbox 0 of 18 false alarms, 3 of 3 games, 4 of 5 calls; replace-file rule PASS, ML-default rule NOT YET. Next: the
+impact test in `docs/IMPACT_TEST_PLAN.md`.
+
 ## What this dataset cannot tell us
 - It is one gateway, one mobile network and a few devices. Other homes, ISPs and Wi-Fi will differ.
 - Labels come from the schedule. A background app that slips in can still be mislabelled; the 10% rule and the

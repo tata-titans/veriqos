@@ -125,6 +125,32 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(self.watch(d).mode, "ml")                  # survives a controller restart
             self.assertFalse(fw.set_mode("deep-learning")[0])
 
+    def test_model_file_confidence_gate(self):
+        """A model file's meta "rt_min_conf" makes ITS call/game votes need more confidence; rules are unchanged."""
+        self.assertEqual(ML.rt_min_conf(None, 0.6), 0.6)
+        m = mock.Mock(meta={})
+        self.assertEqual(ML.rt_min_conf(m, 0.6), 0.6)                  # old files: unchanged behaviour
+        for bad in (0.3, 1.0, "x", None):                              # looser, impossible or broken: ignored
+            m.meta = {"rt_min_conf": bad}
+            self.assertEqual(ML.rt_min_conf(m, 0.6), 0.6)
+        m.meta = {"rt_min_conf": 0.9}
+        self.assertEqual(ML.rt_min_conf(m, 0.6), 0.9)
+        with tempfile.TemporaryDirectory() as d:
+            fw = self.watch(d)
+            fw.set_mode("ml")
+            fw.ml_rt_conf = 0.9
+            ans = ("video_call", 0.8, ["test"], {"probs": {}, "windows": 2})
+            with mock.patch.object(FW.ML, "classify", return_value=ans):
+                for k in range(4):
+                    self.step(fw, 100.0 + 2 * k)
+            self.assertEqual(fw.protect_candidates(FW.RT_MIN_CONF, 9), [])       # 0.8 < gate 0.9
+            self.assertIn("below 0.90", fw.skip_reasons()[0]["reason"])
+            fw.ml_rt_conf = FW.RT_MIN_CONF
+            with mock.patch.object(FW.ML, "classify", return_value=ans):
+                for k in range(2):
+                    self.step(fw, 120.0 + 2 * k)
+            self.assertEqual(len(fw.protect_candidates(FW.RT_MIN_CONF, 9)), 1)   # without the gate: protected
+
     def test_ml_without_answer_falls_back_to_rules(self):
         with tempfile.TemporaryDirectory() as d:
             fw = self.watch(d)

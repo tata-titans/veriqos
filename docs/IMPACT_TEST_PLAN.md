@@ -1,0 +1,86 @@
+# Does the classifier's prioritisation actually help? Impact test plan (proposed 4 Dec 2026)
+
+**Two questions, two tests.**
+1. **Does it pick the right flows, live?** (decisions) A shadow check on fresh recordings: free, no risk, and it gives
+   us the honest test set the spent lockbox no longer is.
+2. **Does protecting them make the call and the game better under load, without starving the download?** (QoE) A
+   rotated A/B on the gateway, built on the `intent_ab.py` tools and the rule style of `docs/INTENT_AB_TEST.md`.
+
+Fix the rules below **before** any data, as we did for the intent test, and report the result whatever it is.
+
+## What we expect (so nobody is surprised)
+- A Meet/Teams call over UDP is protected by the rules too (15 of 16 in cross-validation). So **ML vs rules on the call
+  may show NO CLEAR EFFECT**. The call's gain should show in **off vs ML**, and in how fast protection starts (4 s vs 11 s).
+- The game is where ML and rules differ: the rules never protected Clash Royale (0 of 9 in CV, 0 of 3 in the lockbox).
+- False alarms matter as a guardrail: a YouTube or download flow in the priority lane would hurt the call.
+
+## Precondition (once): CTRL-01 passes
+Run `docs/CTRL01_LIVE_TEST.md` run A (idle, 10 min) on today's WAN. Autorate must hold its limit on an idle line, or
+every arm below is measured on a collapsed limit.
+
+## Test 1: shadow check on fresh recordings (30-45 min, any time)
+While the gateway runs (rules deciding, `auto_protect: false`), record **new** sessions from the Dataset page on the
+demo devices, ideally mixed (call during a download, game while YouTube plays):
+- 4 calls (Meet and Teams; Mac, iPhone, Jay), 3 games (Clash Royale), 3 YouTube/music, 2 downloads, 2 browsing.
+
+Then on the training laptop, with these recordings only:
+```sh
+python ml/own_cv.py --steps features/own_steps --out results/fresh_check --final \
+    --rec ~/veriqos-data/<new sessions> --lockbox-device mac iphone jay abhijeetsiphone ayush-vivobook nothing-phone-1 \
+    --reference shipped=veriqos/models/rf_t1.json.gz
+```
+(`--lockbox-device` with every alias makes every new session held out: nothing trains on them. `--final` rebuilds
+exactly the `own_gw` model from the same training sessions, so the "candidate" row is `own_gw`.) Same three numbers
+(A false alarms, B games, C calls) for rules, `rf_t1` and `own_gw`. **This is the number to quote in the deck**, labelled
+"new sessions, same devices".
+
+## Test 2: QoE A/B on the gateway (about 60 min per run)
+
+**Arms** (one round = each arm once, 3 min each, order rotated every round, 6 rounds; first 45 s not scored):
+
+| Arm | Gateway | How |
+|---|---|---|
+| `off` | normal queues, no VeriQoS | `POST /experiment {"mode":"none"}` |
+| `rules` | CAKE at a fixed limit + automatic protection, rules decide | `POST /experiment {"mode":"fixed",...}`, `POST /classifier {"mode":"rules"}` |
+| `ml` | the same, the own model decides | `POST /classifier {"mode":"ml"}` |
+
+Config: `detect.auto_protect: true`, `detect.ml_model` = `veriqos/models/own_gw.json.gz`. No user intent in any arm.
+
+**Make CAKE the bottleneck** (or priority cannot act): `sudo tools/wan_cap.sh on 10` and a fixed limit of 8.5 Mbit/s
+down, about 70% of the measured uplink up (exactly as run A of `INTENT_AB_TEST.md`). Label results "real internet,
+EMULATED line cap". Undo with `sudo tools/wan_cap.sh off`.
+
+**Load, all running the whole time:** Meet call on the Mac (other party on mobile data, off VeriQoS-Lab), Clash Royale
+on Abhi's iPhone, YouTube 4K on Jay, a 4-stream download on a second laptop (`ab_probe.py --role bulk --download`).
+
+**Measured:**
+| What | Tool |
+|---|---|
+| Call RTT and received video bitrate (primary) | `chrome://webrtc-internals` dump on the Mac (mandatory) + `ab_probe.py --role call` |
+| Game: share of the phase its flow was in the priority lane; delay in the priority vs best-effort class | gateway ledger + CAKE per-class `avg_delay_ms` (`qtelemetry.py`, already in `intent_ab.py` samples) |
+| Game feel, call feel, YouTube buffering | blind ratings per phase (`observations.csv`) |
+| Download speed (guardrail) | `ab_probe.py --role bulk` |
+| False alarms | priority ledger: any YouTube/download flow auto-protected in the phase |
+
+**Rule, fixed before data:**
+- *ML helps the call* if, `ml` minus `off` paired by round, the call's RTT median falls >= 10 ms or its video bitrate
+  rises >= 15%, `ml` is better in >= 5 of 6 rounds, sign-flip p <= 0.10, and the other metric is not worse.
+  The same test for `ml` minus `rules` is reported, and may well be NO CLEAR EFFECT (see above).
+- *ML helps the game* if the game flow is in the priority lane in >= 5 of 6 `ml` phases and in fewer `rules` phases,
+  and its class delay is lower in `ml` than `rules` in >= 5 of 6 rounds.
+- *Guardrails:* download keeps >= 75% of its `off` speed (median of per-round ratios); **zero** YouTube/download flows
+  auto-protected in `ml` phases; no rollback storm (self-checker rollbacks <= 1 per run).
+
+## Two tool changes needed before Test 2 (small; I can add them)
+1. **Release auto-protection when the classifier switches.** Today a flow protected under one classifier stays
+   protected until it ends, so the game protected in an `ml` phase would still be protected in the next `rules` phase.
+   Add an opt-in `{"release": true}` to `POST /classifier` that clears the "auto" group, and use it at every switch.
+2. **`intent_ab.py --arms off,rules,ml`**: arm actions for `rules`/`ml` (fixed limit + classifier switch with
+   release), and `preflight` that requires `auto_protect: true` for these arms (today it stops when auto_protect is on).
+   `intent_ab_report.py` then works unchanged on the phases; add the game-lane and false-alarm columns from the ledger.
+
+## Then
+If Test 1 and Test 2 both come out well, the deck can say, with each number labelled: picks the right flows on new
+sessions (Test 1), and protecting them improves the call by X ms / Y% versus no VeriQoS under an emulated 10 Mbit/s line,
+with the download keeping Z% (Test 2). If Test 2 shows no clear effect, that is reported too, with the CAKE-queue
+share that explains why.
