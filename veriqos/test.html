@@ -165,8 +165,10 @@ pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6p
     <div id="res-now"></div>
     <div class="note small" id="up-box" hidden>
       <b>Upload the call's WebRTC dump</b>: it holds the call's own delay and video quality, the main result of the
-      test. On the call laptop, before you hang up, open <code>chrome://webrtc-internals</code> in Chrome, click "Create dump",
-      then "Download the PeerConnection updates and stats data", and choose that file here.
+      test. On the call laptop, open <code>chrome://webrtc-internals</code> in a Chrome tab <i>before</i> joining the call and keep it
+      open. When the test is done, before you hang up, expand "Create a WebRTC-Internals dump" and click
+      "Download the 'webrtc-internals dump'" (older Chrome: "Download the PeerConnection updates and stats data"; not the
+      "rtcstats dump"), then choose that file here. Compressed or not, both work.
       <div class="btns" style="margin-top:8px"><input type="file" id="up-file"><button class="act go" id="up-go">Upload</button></div>
       <div id="umsg" role="status"></div>
     </div>

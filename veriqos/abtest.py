@@ -23,6 +23,7 @@ import threading
 import time
 import types
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(os.path.dirname(HERE), "tools")
@@ -37,6 +38,7 @@ RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
 MAX_PROBE_ROWS = 2000            # per batch
 MAX_UPLOAD = 40 * 2 ** 20        # a long call's webrtc-internals dump is a few MB
+MAX_UNPACKED = 400 * 2 ** 20     # a gzipped dump, unpacked
 PROBE_KINDS = ("http", "hop", "dl")
 # "Also record as dataset": each role's device is recorded once per scored phase, as a dataset session
 REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download"}
@@ -352,6 +354,14 @@ class AbTest:
             return 400, {"error": f"role must be one of {', '.join(ROLES)}"}
         if not data or len(data) > MAX_UPLOAD:
             return 400, {"error": f"empty file, or larger than {MAX_UPLOAD // 2 ** 20} MB"}
+        if data[:2] == b"\x1f\x8b":                 # newer Chrome's "Compress result" (gzip): store it unpacked
+            try:
+                d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                data = d.decompress(data, MAX_UNPACKED)
+                if d.unconsumed_tail:
+                    return 400, {"error": f"the unpacked dump is larger than {MAX_UNPACKED // 2 ** 20} MB"}
+            except zlib.error:
+                return 400, {"error": "the compressed dump is damaged: download it again"}
         try:
             json.loads(data.decode("utf-8", "replace"))
         except ValueError:

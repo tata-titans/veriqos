@@ -19,7 +19,7 @@ Method (fixed before any data, see the runbook):
       quality: the call's received video bitrate (WebRTC);
     with the bulk-download guardrail. Everything printed is MEASURED; no number is estimated or filled in.
 """
-import argparse, csv, glob, itertools, json, math, os, re, statistics
+import argparse, csv, glob, gzip, itertools, json, math, os, re, statistics
 from datetime import datetime
 
 PRIMARY_LAT = ("call.webrtc_rtt_ms", "call.udp_p95_ms", "call.http_p95_ms")   # the call's own RTT; a probe only if no dump
@@ -71,8 +71,11 @@ def sign_flip_p(diffs):
 
 
 def load_json(path):
-    with open(path) as f:
-        return json.load(f)
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] == b"\x1f\x8b":                  # newer Chrome: "Compress result" saves the dump gzipped
+        data = gzip.decompress(data)
+    return json.loads(data)
 
 
 def r(x, n=1):

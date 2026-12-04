@@ -105,6 +105,11 @@ class AbTestRun(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(d, "report.md")))
         self.assertEqual(self.t.upload("call", b"not json")[0], 400)
         self.assertEqual(self.t.upload("call", json.dumps({"PeerConnections": {}}).encode())[0], 200)
+        import gzip as _gz                                                  # "Compress result" ticked in Chrome
+        self.assertEqual(self.t.upload("call", _gz.compress(json.dumps({"PeerConnections": {"1": {}}}).encode()))[0], 200)
+        with open(os.path.join(d, "webrtc-call.txt")) as f:
+            self.assertEqual(json.load(f), {"PeerConnections": {"1": {}}})
+        self.assertEqual(self.t.upload("call", b"\x1f\x8b broken")[0], 400)
         self.assertTrue(os.path.exists(os.path.join(d, "webrtc-call.txt")))
         # results: listed, zipped, readable; only run folders can be asked for
         self.assertEqual(self.t.runs()[0]["name"], run["name"])

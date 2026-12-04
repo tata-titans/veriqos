@@ -95,8 +95,10 @@ commands below, and keeps everything of a run in `~/veriqos-runs/test-<network>-
    automatic protection is off, the ML model did not load, or a role is missing.
 4. **While it runs**, the page shows only "phase 7 of 18 · round 3 · 1:42 left" and whether each device is still
    measuring. The arms stay hidden, so anyone can rate each phase blind (call quality, freezes, game lag, YouTube).
-5. **At the end:** on the call Mac, before hanging up, save `chrome://webrtc-internals` ("Create dump", then
-   "Download the PeerConnection updates and stats data") and upload it on the page. The report rebuilds with it.
+5. **At the end:** the call runs in Chrome (or Edge) and `chrome://webrtc-internals` was opened in its own tab
+   *before* joining. Before hanging up, expand "Create a WebRTC-Internals dump" and click "Download the
+   'webrtc-internals dump'" (older Chrome: "Download the PeerConnection updates and stats data"; not the "rtcstats
+   dump"; compressed or not both work), and upload it on the page. The report rebuilds with it.
    Then "Download results (.zip)" and `sudo tools/wan_cap.sh off`.
 
 **Also record as dataset (on by default).** The gateway records each role's device once per scored phase as an
