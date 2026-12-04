@@ -1550,6 +1550,18 @@ class Controller:
                 "floor": floor, "pending": self.pending["desc"] if self.pending else None,
                 "last_sample_t": self.metrics[-1]["t"] if self.metrics else None}
 
+    def device_names(self):
+        """{ip: the name the dashboard shows}: dataset sessions recorded by the Test page get the same aliases."""
+        if not self.inventory:
+            return {}
+        out = {}
+        for d in self.inventory.snapshot().get("devices", []):
+            name = d.get("alias") or d.get("name")
+            for a in d.get("addrs", []):
+                if name and a.get("ip"):
+                    out[a["ip"]] = name
+        return out
+
     def api_devices(self):
         inv = self.inventory.snapshot() if self.inventory else {"devices": [], "counts": {}, "errors": ["inventory off"]}
         flows = self.watch.snapshot() if self.watch else []
@@ -1686,7 +1698,8 @@ class Controller:
             threading.Thread(target=self.datarec.run, daemon=True).start()
         bind = self.cfg.get("api_bind", "127.0.0.1")
         own_api = f"http://{'127.0.0.1' if bind in ('0.0.0.0', '', '::') else bind}:{int(self.cfg.get('api_port', 8080))}"
-        self.abtest = abtest.AbTest(os.path.join(os.path.dirname(folder), "veriqos-runs"), own_api, uid, gid)
+        self.abtest = abtest.AbTest(os.path.join(os.path.dirname(folder), "veriqos-runs"), own_api, uid, gid,
+                                    datarec=self.datarec, aliases=self.device_names)
         if self.cfg.get("inventory", {}).get("enabled", True) and not RUNNER.remote:
             inv = self.cfg.get("inventory", {})
             self.inventory = Inventory(self.cfg["lan_dev"], self.lan, self.state_dir, RUNNER,

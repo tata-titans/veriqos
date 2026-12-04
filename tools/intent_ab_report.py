@@ -572,11 +572,14 @@ def lane_checks(rows, arms):
     """Classifier impact test: did automatic protection pick the game (ml vs rules), and never YouTube/download?"""
     L = []
     ph = lambda arm: [m for m in rows if m["arm"] == arm]
-    if "game.auto_lane_pct" in {k for m in rows for k in m}:
+    have = {k for m in rows for k in m}
+    for role, nm in (("call", "Call"), ("game", "Game")):     # did it find them live? (shares of scored time)
+        if f"{role}.auto_lane_pct" not in have:
+            continue
         for arm in ("ml", "rules"):
             if arm in arms:
-                v = [m.get("game.auto_lane_pct") for m in ph(arm) if m.get("game.auto_lane_pct") is not None]
-                L.append(f"Game in the priority lane, {arm}: in {sum(x >= 50 for x in v)} of {len(v)} phases for at "
+                v = [m.get(f"{role}.auto_lane_pct") for m in ph(arm) if m.get(f"{role}.auto_lane_pct") is not None]
+                L.append(f"{nm} in the priority lane, {arm}: in {sum(x >= 50 for x in v)} of {len(v)} phases for at "
                          f"least half the scored time (median {statistics.median(v) if v else '-'}%).")
     fa = [(m["phase"], role, m[f"{role}.auto_lane_pct"]) for m in ph("ml") for role in ("stream", "bulk")
           if (m.get(f"{role}.auto_lane_pct") or 0) > 0]

@@ -38,6 +38,10 @@ RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "
 MAX_PROBE_ROWS = 2000            # per batch
 MAX_UPLOAD = 40 * 2 ** 20        # a long call's webrtc-internals dump is a few MB
 PROBE_KINDS = ("http", "hop", "dl")
+# "Also record as dataset": each role's device is recorded once per scored phase, as a dataset session
+REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download"}
+REC_APP = {"call": "meet", "game": "clash-royale", "stream": "youtube-chrome", "bulk": "browser-download"}
+REC_COLS = ["recording", "run", "phase", "round", "role", "device", "use_case", "app", "start", "status", "arm"]
 MIN_PHASE_S = 30                 # tests lower these two
 POLL_S = 2.0
 _SAFE = re.compile(r"[^a-z0-9_-]+")
@@ -48,8 +52,10 @@ def slug(text, n=24):
 
 
 class AbTest:
-    def __init__(self, base_dir, api_url, uid=None, gid=None, error=None, clock=time.time):
+    def __init__(self, base_dir, api_url, uid=None, gid=None, error=None, clock=time.time, datarec=None,
+                 aliases=None):
         self.base, self.api_url, self.uid, self.gid = base_dir, api_url, uid, gid
+        self.datarec, self.aliases = datarec, aliases      # dataset recorder (datarec.py); aliases() -> {ip: name}
         self.error, self.clock = error, clock
         self.lock = threading.Lock()
         self.run = None              # {"dir", "name", "runner", "args", "arms", "roles", "started", "state", ...}
@@ -126,17 +132,21 @@ class AbTest:
             return 503, {"error": f"the gateway's own API did not answer: {e}"}
         if stop:
             return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}
+        record = bool(body.get("record", True)) and self.datarec is not None and not getattr(self.datarec, "error", None)
+        apps = {r: slug(((body.get("apps") or {}).get(r) or REC_APP[r]), 32) for r in devices}
+        names = {r: " ".join(str((body.get("names") or {}).get(r) or "").split())[:40] for r in devices}
         name = f"test-{network}-{time.strftime('%Y%m%d-%H%M%S')}"
         out = os.path.join(self.base, name)
         self._mkdirs(self.base)
         run = {"dir": out, "name": name, "args": a, "arms": arms, "roles": devices, "preset": preset,
                "started": self.clock(), "state": "starting", "warnings": warn, "runner": None, "report": None,
-               "stop": threading.Event(), "n_phases": rounds * len(arms)}
+               "stop": threading.Event(), "n_phases": rounds * len(arms), "record": record, "apps": apps, "names": names,
+               "rec": [], "rec_live": {}}
         with self.lock:
             self.run, self.writers, self.obs, self.log_lines = run, {}, {}, []
         self.thread = threading.Thread(target=self._work, args=(run, api, info, warn, roles), daemon=True)
         self.thread.start()
-        return 200, {"status": "starting", "run": name, "warnings": warn,
+        return 200, {"status": "starting", "run": name, "warnings": warn, "recording": record,
                      "minutes": round((warmup_s + rounds * len(arms) * phase_s) / 60)}
 
     def _work(self, run, api, info, warn, roles):
@@ -146,6 +156,8 @@ class AbTest:
                                   log=self._log)
             runner.log = self._log
             runner.stop = run["stop"]
+            if run["record"]:
+                runner.on_phase = lambda ev, idx, rnd, phase_s: self._record(run, ev, idx, rnd, phase_s)
             with self.lock:
                 run["runner"], run["state"] = runner, "running"
             self._own(run["dir"])
@@ -159,7 +171,57 @@ class AbTest:
             self._log(f"test failed: {e}")
         finally:
             self._close_writers()
+            self._record_stop_all(run, "test ended")
+            self._write_rec(run, with_arms=True)
             self.build_report(run)
+
+    # ---------------------------------------------------------------- dataset recording
+    def _record(self, run, ev, idx, rnd, phase_s):
+        """Runner hook: start one dataset session per role device when a scored phase starts, stop them at its end.
+        The recorder never learns the arm; the arm is added to dataset_sessions.csv only when the run is over."""
+        if ev == "end":
+            return self._record_stop_all(run, f"A/B test {run['name']} phase {idx}")
+        names = (self.aliases() if self.aliases else {}) or {}
+        for role, ip in run["roles"].items():
+            body = {"use_case": REC_USE_CASE[role], "device": ip, "app": run["apps"][role], "condition": "busy",
+                    "minutes": round(phase_s / 60 + 0.25, 2), "skip_gap": True,
+                    "alias": run["names"].get(role) or names.get(ip) or ""}   # the same names as the Dataset page
+            code, rep = self.datarec.start(body)
+            row = {"run": run["name"], "phase": idx, "round": rnd, "role": role, "device": ip,
+                   "use_case": body["use_case"], "app": body["app"], "start": round(self.clock(), 3), "arm": ""}
+            if code == 200:
+                ses = rep["session"]
+                row.update(recording=ses["recording"], status="recorded")
+                run["rec_live"][role] = ses["id"]
+            else:
+                row.update(recording="", status=f"not recorded: {rep.get('error')}")
+                self._log(f"dataset recording, phase {idx} {role}: {rep.get('error')}")
+            run["rec"].append(row)
+        self._write_rec(run)
+
+    def _record_stop_all(self, run, note):
+        if not self.datarec:
+            return
+        for role, sid in list(run.get("rec_live", {}).items()):
+            self.datarec.stop({"id": sid, "note": note})
+            run["rec_live"].pop(role, None)
+
+    def _write_rec(self, run, with_arms=False):
+        """dataset_sessions.csv in the run folder: the 'recording' column is what ml/own_cv.py --lockbox-list reads,
+        so these sessions can be scored once as fresh, held-out data before they ever join training."""
+        if not run.get("rec") or not os.path.isdir(run["dir"]):
+            return
+        if with_arms:
+            r = run.get("runner")
+            arm = {p["phase"]: p["arm"] for p in (r.phases if r else [])}
+            for row in run["rec"]:
+                row["arm"] = arm.get(row["phase"], "")
+        path = os.path.join(run["dir"], "dataset_sessions.csv")
+        with open(path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=REC_COLS)
+            w.writeheader()
+            w.writerows(run["rec"])
+        self._own(path)
 
     def stop(self, body=None):
         with self.lock:
@@ -312,7 +374,7 @@ class AbTest:
             text, verdicts, out, _ = R.write_report([run["dir"]])
             self._own(out)
             self._own(os.path.splitext(out)[0] + "_phases.csv")
-            keep = ("**Primary", "**Guardrail", "Secondary", "Game in the priority lane", "Guardrail, false alarms",
+            keep = ("**Primary", "**Guardrail", "Secondary", "Call in the priority lane", "Game in the priority lane", "Guardrail, false alarms",
                     "- WARNING", "Priority held")
             lines = [ln.strip().replace("**", "") for ln in text.splitlines() if ln.strip().startswith(keep)
                      and "in 0 of 0 " not in ln]
@@ -374,6 +436,8 @@ class AbTest:
             run = self.run
             log = list(self.log_lines[-12:])
             out = {"available": self.error is None, "error": self.error, "now": now, "you": you,
+                   "can_record": self.datarec is not None and not getattr(self.datarec, "error", None),
+                   "rec_apps": REC_APP,
                    "presets": PRESETS, "roles": list(ROLES), "rate_fields": RATE_FIELDS, "log": log}
             if run:
                 r = run["runner"]
@@ -387,7 +451,8 @@ class AbTest:
                       "your_role": next((k for k, v in run["roles"].items() if v == you), None),
                       "probe_seen": {k: {"age_s": round(now - v["t"], 1), "rows": v["rows"]}
                                      for k, v in (run.get("probe_seen") or {}).items()},
-                      "rated": sorted(self.obs)}
+                      "rated": sorted(self.obs), "record": run.get("record", False),
+                      "recorded": sum(1 for x in run.get("rec", []) if x.get("recording"))}
                 if cur:
                     el = now - cur["t_switch"]
                     st["phase"] = {"phase": cur["phase"], "round": cur["round"],

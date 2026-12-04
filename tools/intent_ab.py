@@ -143,6 +143,7 @@ class Runner:
         self.fixed = parse_fixed(a.fixed)
         self.stop = None            # optional threading.Event: the dashboard's Stop button (veriqos/abtest.py)
         self.current = None         # the phase running now: {"phase", "round", "arm", "t_switch", "phase_s", "settle_s"}
+        self.on_phase = None        # optional callback(event "start"/"end", phase, round, phase_s): dataset recording
 
     # -- helpers
     def gw_now(self):
@@ -214,6 +215,14 @@ class Runner:
             json.dump(js, f)
         return js
 
+    def _hook(self, event, idx, rnd, phase_s, label):
+        """Scored phases only (not the idle baseline). Never told the arm, so a recording stays blind."""
+        if self.on_phase and idx > 0 and not label:
+            try:
+                self.on_phase(event, idx, rnd, phase_s)
+            except Exception as e:                   # noqa: BLE001  recording must never break the test
+                self.log(f"dataset recording, phase {idx} {event}: {e}")
+
     def run_phase(self, idx, rnd, arm, phase_s, settle_s, label=None):
         name = label or f"ab-{idx:02d}"
         t_switch = self.gw_now()
@@ -226,6 +235,7 @@ class Runner:
         held = n = 0
         self.current = {"phase": idx, "round": rnd, "arm": arm, "label": name, "t_switch": t_switch,
                         "phase_s": phase_s, "settle_s": settle_s}
+        self._hook("start", idx, rnd, phase_s, label)
         while self.gw_now() < t_switch + phase_s:
             if self.stop is not None and self.stop.is_set():
                 break
@@ -235,6 +245,7 @@ class Runner:
                 held += bool(row.get("intent"))
             self.sleep(self.a.poll_s)
         t_end = self.gw_now()
+        self._hook("end", idx, rnd, phase_s, label)
         tag = f"{idx:02d}_{arm}"
         self.save(f"metrics_{tag}.json", f"/metrics?since={t_switch}")
         self.save(f"queue_{tag}.json", f"/queue-view?since={t_switch}")

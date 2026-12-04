@@ -99,6 +99,23 @@ commands below, and keeps everything of a run in `~/veriqos-runs/test-<network>-
    "Download the PeerConnection updates and stats data") and upload it on the page. The report rebuilds with it.
    Then "Download results (.zip)" and `sudo tools/wan_cap.sh off`.
 
+**Also record as dataset (on by default).** The gateway records each role's device once per scored phase as an
+ordinary dataset session (same format and folder as the Dataset page; label from the role: call, interactive,
+streaming, bulk; condition "busy"; device names as on the dashboard). One 6-round run gives 18 sessions per device.
+The run folder's `dataset_sessions.csv` lists them (the arm is filled in only when the run is over). Use them in this
+order:
+1. **Score them once as fresh, held-out data** (this is Test 1, done during Test 2):
+   ```sh
+   RUN=~/veriqos-runs/<run>; NEW=$(python3 -c "import csv,sys; print(' '.join(sys.argv[2] + '/' + r['recording'] for r in csv.DictReader(open(sys.argv[1])) if r['recording']))" $RUN/dataset_sessions.csv ~/veriqos-data)
+   python ml/own_cv.py --steps features/own_steps --out results/fresh_check --final --rec $NEW \
+       --lockbox-list $RUN/dataset_sessions.csv --reference shipped=veriqos/models/rf_t1.json.gz
+   ```
+   (`features/own_steps` must be the steps built before this run, as for `own_gw`: then `--final` rebuilds exactly
+   `own_gw`, and it stops if a new session is also in the training data.)
+   Label it "new sessions, same devices, recorded under load". The report's "Call/Game in the priority lane" lines
+   are the live view of the same question.
+2. **Only then** add them to training. After that they are no longer a test set.
+
 **What the test never does** (so the model cannot "know" it is being tested): the classifier only ever sees packets
 (size, timing, direction). The roles, phase numbers and device choices on the page are used only for scoring. With
 the classifier preset the gateway receives nothing but "switch to off / rules / ml, and drop every automatic

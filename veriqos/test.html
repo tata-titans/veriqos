@@ -130,7 +130,10 @@ pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6p
       <label class="f">Minutes per phase<input type="number" id="phase-min" value="3" min="0.5" max="15" step="0.5"></label>
       <label class="f">Not scored at phase start, s<input type="number" id="settle" value="45" min="0" max="300"></label>
       <label class="f">Network name<input type="text" id="network" value="capped10" maxlength="24"></label>
+      <label class="f">Call app<select id="call-app"><option value="meet">Google Meet</option><option value="teams">Teams</option><option value="zoom">Zoom</option></select></label>
     </div>
+    <label class="check" id="rec-row" style="margin-bottom:12px"><input type="checkbox" id="record" checked> Also record as dataset: each device, once per phase,
+      labelled by its role (call, game, YouTube, download). Listed in the run's <code>dataset_sessions.csv</code> so they can be scored once as fresh data before training on them.</label>
     <div class="note small">
       <b>Make VeriQoS the bottleneck first</b> (or priority has nothing to act on): on the gateway run
       <code>sudo tools/wan_cap.sh on 10</code>, and <code>sudo tools/wan_cap.sh off</code> when the test is done.
@@ -354,17 +357,20 @@ async function start() {
   document.querySelectorAll('#setup-card select[data-role]').forEach(s => {
     if (s.value) { devicesPicked[s.dataset.role] = s.value; store.set('vq-test-dev-' + s.dataset.role, s.value); }
   });
+  const names = {};
+  for (const [role, ip] of Object.entries(devicesPicked)) { const d = devices.find(x => x.ip === ip); if (d && d.name !== ip) names[role] = d.name; }
   const down = $('fx-down').value.trim(), up = $('fx-up').value.trim();
   const body = {preset: $('preset').value, devices: devicesPicked, rounds: +$('rounds').value,
                 phase_s: Math.round(+$('phase-min').value * 60), settle_s: +$('settle').value,
                 fixed: down && up ? down + ',' + up : '', network: $('network').value.trim() || 'lab',
-                line: $('capped').checked ? 'emulated 10 Mbit/s down cap (wan_cap.sh)' : 'real line, no cap'};
+                line: $('capped').checked ? 'emulated 10 Mbit/s down cap (wan_cap.sh)' : 'real line, no cap',
+                record: $('record').checked, names, apps: {call: $('call-app').value}};
   $('msg').className = 'small'; $('msg').textContent = 'Checking the gateway…';
   $('start').disabled = true;
   try {
     const d = await post('/abtest/start', body);
     $('msg').className = 'small ok';
-    $('msg').textContent = 'Started ' + d.run + ': about ' + d.minutes + ' min.' + ((d.warnings || []).length ? ' Note: ' + d.warnings.join(' · ') : '');
+    $('msg').textContent = 'Started ' + d.run + ': about ' + d.minutes + ' min' + (d.recording ? ', recording as dataset.' : '.') + ((d.warnings || []).length ? ' Note: ' + d.warnings.join(' · ') : '');
     ratePhasePicked = false;
   } catch (e) { $('msg').className = 'small bad'; $('msg').textContent = e.message; }
   $('start').disabled = false;
@@ -469,6 +475,7 @@ function drawStatus() {
   $('s-log').textContent = ((st && st.log) || []).join('\n');
   clock.hidden = bar.hidden = true; sub.innerHTML = '';
   $('start').hidden = running(); $('stop').hidden = !running();
+  if (st && !st.can_record) { $('record').checked = false; $('rec-row').hidden = true; }
   document.querySelectorAll('#setup-card select, #setup-card input').forEach(e => e.disabled = running());
   if (!r) { head.textContent = 'Idle: no test has run since the gateway started'; return; }
   if (r.state === 'starting' || (r.state === 'running' && !r.phase)) {
@@ -489,6 +496,7 @@ function drawStatus() {
     return '<span class="tag ' + (fresh ? 'scored' : 'settle') + '">' + esc(ROLE_NAME[k]) + ': ' + (s ? (fresh ? 'measuring' : 'quiet ' + Math.round(s.age_s) + ' s') : 'no page open') + '</span>';
   }).join(' ');
   if (running()) sub.innerHTML += ' ' + who;
+  if (r.record) sub.innerHTML += ' <span class="tag">dataset: ' + r.recorded + ' sessions</span>';
   if ((r.warnings || []).length) $('s-warn').textContent = r.warnings.join(' · ');
   if (r.error) $('s-warn').textContent = r.error;
 }

@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "veriqos"))
 import abtest                                    # noqa: E402
+import datarec as DR                             # noqa: E402
+import ipaddress                                 # noqa: E402
 from test_intent_ab import FakeGateway           # noqa: E402
 
 CALL, GAME = "10.42.0.23", "10.42.0.31"
@@ -137,6 +139,35 @@ class AbTestRun(unittest.TestCase):
                 src = f.read()
             self.assertNotIn("abtest", src, fn)
             self.assertNotIn("run_ctx", src, fn)
+
+    def test_also_records_each_device_per_phase_as_dataset(self):
+        self.gw.auto_protect = True
+        rec = DR.DatasetRecorder(os.path.join(self.base, "veriqos-data"), [ipaddress.ip_network("10.42.0.0/24")])
+        t = abtest.AbTest(self.base, self.gw.url, datarec=rec, aliases=lambda: {GAME: "Abhi iPhone"})
+        code, r = t.start(self.body(names={"call": "Mac"}, apps={"call": "teams"}))
+        self.assertEqual((code, r["recording"]), (200, True))
+        self.assertTrue(wait(lambda: t.run["state"] in ("done", "stopped", "failed")))
+        self.assertEqual(t.run["state"], "done", t.run.get("error"))
+        with open(os.path.join(t.run["dir"], "dataset_sessions.csv")) as f:
+            got = list(csv.DictReader(f))
+        self.assertEqual(len(got), 6)                                      # 3 phases x 2 devices
+        self.assertTrue(all(x["status"] == "recorded" and x["recording"] for x in got), got)
+        self.assertEqual(sorted({x["arm"] for x in got}), ["ml", "off", "rules"])   # arms only once the run is over
+        self.assertEqual({x["use_case"] for x in got if x["role"] == "call"}, {"video_call"})
+        self.assertEqual({x["app"] for x in got if x["role"] == "call"}, {"teams"})
+        self.assertEqual(t.state()["run"]["recorded"], 6)
+        rec.shutdown()                                                     # saves the sessions still closing
+        for x in got:
+            with open(os.path.join(rec.dir, x["recording"], "activities.csv")) as f:
+                act = next(csv.DictReader(f))
+            self.assertEqual(act["label"], {"call": "call", "game": "interactive"}[x["role"]])
+            self.assertEqual(act["device_alias"], {"call": "mac", "game": "abhi-iphone"}[x["role"]])
+            self.assertEqual(act["condition"], "busy")
+            self.assertNotIn(x["arm"], act["notes"].split())              # the recorder never learns the arm
+        code, r = self.t.start(self.body(record=True))                      # no recorder on this one: runs, no dataset
+        self.assertEqual((code, r["recording"]), (200, False))
+        self.t.stop()
+        self.assertTrue(wait(lambda: self.t.run["state"] in ("done", "stopped", "failed")))
 
     def test_stop_ends_early_and_cleans_up(self):
         self.gw.auto_protect = True
