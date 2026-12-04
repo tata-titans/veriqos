@@ -80,6 +80,7 @@ class TestProbe(unittest.TestCase):
 class FakeGateway:
     def __init__(self):
         self.calls, self.intent, self.mode = [], None, "auto"
+        self.auto_protect, self.classifier, self.auto = False, "rules", []
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -105,7 +106,10 @@ class FakeGateway:
                 if path == "/status":
                     return self.send(200, {"intent": gw.intent, "speed_limits_mbit": {"down": 17.1, "up": 5.7},
                                            "policy": {"experiment": gw.mode}, "checking_change": None,
-                                           "auto_protected": [], "detector": {"auto_protect": False}})
+                                           "auto_protected": gw.auto, "detector": {"auto_protect": gw.auto_protect}})
+                if path == "/flows":
+                    return self.send(200, {"classifier": {"mode": gw.classifier, "ml_available": True,
+                                                          "ml_model": {"file": "own_gw.json.gz", "realtime_min_conf": 0.9}}})
                 if path == "/devices":
                     devs = [{"addrs": [{"ip": ip}], "rate": {"down_mbit": mb, "up_mbit": 0.5}, "active": True,
                              "status": "connected"} for ip, mb in
@@ -135,6 +139,11 @@ class FakeGateway:
                     return self.send(200, {"status": "applied, verifying", "ledger_id": "1"})
                 if self.path == "/run/event":
                     return self.send(200, {})
+                if self.path == "/classifier":
+                    released = list(gw.auto) if b.get("release") else []
+                    gw.classifier = b["mode"]
+                    gw.auto = ["10.42.0.31 tcp:9339"] if b["mode"] == "ml" else []   # the game, only under ML
+                    return self.send(200, {"status": "saved", "released": released})
                 return self.send(404, {})
 
             def do_DELETE(self):
@@ -207,6 +216,40 @@ class TestOrchestrator(unittest.TestCase):
         self.assertEqual(setup["line"], "emulated 10 Mbit/s cap")
         self.assertIn("fixed 8.5/4", setup["arm_names"]["prio"])
 
+    def test_classifier_arms_release_and_cleanup(self):
+        gw = FakeGateway()
+        gw.auto_protect = True
+        out = os.path.join(tempfile.mkdtemp(), "run")
+        argv = ["intent_ab.py", "--network", "capped", "--api", gw.url, "--device", "call=10.42.0.23",
+                "--device", "game=10.42.0.31", "--arms", "off,rules,ml", "--fixed", "8.5,4",
+                "--rounds", "1", "--phase-s", "1", "--settle-s", "0", "--idle-s", "0", "--warmup-s", "0",
+                "--poll-s", "0.2", "--yes", "--out", out]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            O.main()
+        gw.srv.shutdown()
+        cls = [c[2] for c in gw.calls if c[:2] == ("POST", "/classifier")]
+        self.assertEqual([c["mode"] for c in cls], ["rules", "ml", "rules"])        # 2 arms + cleanup
+        self.assertTrue(all(c["release"] is True for c in cls))
+        self.assertEqual(gw.classifier, "rules")
+        self.assertNotIn(("POST", "/intent"), [c[:2] for c in gw.calls])
+        smp = [json.loads(x) for x in open(os.path.join(out, "samples.jsonl"))]
+        ph = {p["phase"]: p["arm"] for p in json.load(open(os.path.join(out, "phases.json")))}
+        self.assertTrue(any(s["auto_protected"] for s in smp if ph.get(s["phase"]) == "ml"))
+        self.assertIn("automatic protection (ML)", json.load(open(os.path.join(out, "setup.json")))["arm_names"]["ml"])
+
+    def test_preflight_for_classifier_arms(self):
+        gw = FakeGateway()
+        api = O.Api(gw.url)
+        _, stop, _ = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["off", "rules", "ml"])
+        self.assertTrue(any("need automatic protection" in x for x in stop))       # auto_protect is off
+        gw.auto_protect = True
+        _, stop, warn = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["off", "rules", "ml"])
+        self.assertEqual(stop, [])
+        self.assertTrue(any("realtime" in w or ">= 0.9" in w for w in warn))
+        _, stop, _ = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["auto", "ml"])
+        self.assertTrue(any("do not mix" in x for x in stop))
+        gw.srv.shutdown()
+
     def test_parse_fixed(self):
         self.assertEqual(O.parse_fixed("8.5,4"), (8.5, 4.0))
         self.assertIsNone(O.parse_fixed(None))
@@ -234,15 +277,18 @@ def iso(t):
     return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def synth_run(prio_ms, auto_ms, off_ms, rounds=6, bulk_prio=13.0, offset_s=1.5, seed=1):
+def synth_run(prio_ms, auto_ms, off_ms, rounds=6, bulk_prio=13.0, offset_s=1.5, seed=1, arms=("off", "auto", "prio"),
+              lane=None):
+    """lane: {arm: {role: [auto_protected entries]}} for the classifier arms (rules/ml)."""
     """A run folder as intent_ab.py + ab_probe.py would leave it. offset_s: gateway clock - device clock."""
     rnd = random.Random(seed)
     d = tempfile.mkdtemp()
-    arms = ["off", "auto", "prio"]
+    arms = list(arms)
     setup = {"network": "synthetic", "args": {"phase_s": PHASE, "settle_s": SETTLE}, "prioritise": ["call"],
-             "prio_hosts": ["10.42.0.23"], "arm_names": O.ARMS, "warnings": []}
+             "prio_hosts": ["10.42.0.23"], "arm_names": O.ARMS, "warnings": [],
+             "roles": {"call": ["10.42.0.23"], "game": ["10.42.0.31"], "stream": ["10.42.0.40"], "bulk": ["10.42.0.12"]}}
     phases, samples, probe = [], [], []
-    base = {"off": off_ms, "auto": auto_ms, "prio": prio_ms}
+    base = {"off": off_ms, "auto": auto_ms, "prio": prio_ms, "rules": auto_ms, "ml": prio_ms}
     idx = 0
     t = T0
     for r in range(1, rounds + 1):
@@ -259,9 +305,10 @@ def synth_run(prio_ms, auto_ms, off_ms, rounds=6, bulk_prio=13.0, offset_s=1.5, 
                 v = "" if lost else round(base[arm] + rnd.uniform(-5, 5) + (40 if rnd.random() < 0.06 else 0), 2)
                 probe.append([round(ts - offset_s, 3), "udp", tgt, v, int(lost), ""])
             for k in range(0, PHASE, 2):
-                bulk = {"off": 15.0, "auto": 14.0, "prio": bulk_prio}[arm]
+                bulk = {"off": 15.0, "auto": 14.0, "prio": bulk_prio, "rules": 14.0, "ml": bulk_prio}[arm]
                 samples.append({"t": t + k, "phase": idx, "roles": {"bulk": {"down_mbit": bulk}, "call": {"down_mbit": 2.0}},
-                                "limits_mbit": {"down": 17.0}, "policy": {"experiment": "none" if arm == "off" else "auto"}})
+                                "limits_mbit": {"down": 17.0}, "policy": {"experiment": "none" if arm == "off" else "auto"},
+                                "auto_protected": [x for v in ((lane or {}).get(arm) or {}).values() for x in v]})
             t += PHASE
     for k in range(0, int(t - T0), 15):
         probe.append([round(T0 + k - offset_s, 3), "clock", "api", offset_s * 1000, 0, 3.0])
@@ -295,6 +342,23 @@ class TestReport(unittest.TestCase):
         self.assertTrue(all(m["call.udp_loss_pct"] < 1.5 for m in prio))
         self.assertIn("Paired by round: prio minus auto", txt)
         self.assertIn("call device · UDP to internet, p95 RTT", txt)
+
+    def test_classifier_run_ml_vs_off_and_lane_checks(self):
+        lane = {"rules": {"call": ["10.42.0.23 udp:50000"]},
+                "ml": {"call": ["10.42.0.23 udp:50000"], "game": ["10.42.0.31 tcp:9339"]}}
+        d, _, _ = synth_run(prio_ms=60, auto_ms=62, off_ms=300, arms=("off", "rules", "ml"), lane=lane)
+        txt, rows, v, g = R.report_run(R.load_run(d))
+        self.assertTrue(v.startswith("HELPS"), v)                       # primary: ml vs off
+        self.assertIn("Primary (the call, ml vs off)", txt)
+        self.assertIn("Secondary (the call, ml vs rules", txt)
+        self.assertIn("Game in the priority lane, ml: in 6 of 6 phases", txt)
+        self.assertIn("Game in the priority lane, rules: in 0 of 6 phases", txt)
+        self.assertIn("false alarms in ml phases: PASS", txt)
+        self.assertIn("Paired by round: ml minus rules", txt)
+        lane["ml"]["stream"] = ["10.42.0.40 udp:443"]
+        d, _, _ = synth_run(prio_ms=60, auto_ms=62, off_ms=300, arms=("off", "rules", "ml"), lane=lane)
+        txt, _, _, _ = R.report_run(R.load_run(d))
+        self.assertIn("false alarms in ml phases: FAIL", txt)
 
     def test_no_effect_and_starved_bulk(self):
         d, _, _ = synth_run(prio_ms=118, auto_ms=120, off_ms=300, bulk_prio=5.0, seed=2)

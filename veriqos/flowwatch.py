@@ -113,13 +113,21 @@ class FlowWatch:
         with self.lock:
             if mode != self.mode:
                 self.mode, self.mode_t, self.agree, self.compared = mode, time.time(), 0, 0
-                for v in self.flows.values():
-                    v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0, votes=[])
+                self._restart_decisions()
         tmp = self.mode_path + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"mode": mode, "t": round(time.time(), 3)}, f)
         os.replace(tmp, self.mode_path)
         return True, ""
+
+    def _restart_decisions(self):
+        """Every flow earns protection again from scratch (caller holds the lock)."""
+        for v in self.flows.values():
+            v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0, votes=[])
+
+    def restart_decisions(self):
+        with self.lock:
+            self._restart_decisions()
 
     def classifier_status(self):
         m = self.ml

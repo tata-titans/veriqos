@@ -328,6 +328,31 @@ def fake_ctl():
     return c
 
 
+class ClassifierReleaseTests(unittest.TestCase):
+    """POST /classifier {"release": true}: the impact test's arms must not inherit the previous arm's protection."""
+    def test_release_clears_auto_keeps_intent_and_restarts_decisions(self):
+        import flowwatch as FW
+        c = fake_ctl()
+        c.watch = FW.FlowWatch("lo", c.lan, tempfile.mkdtemp())
+        c.watch.flows[("tcp", "10.42.0.31", 50000, "1.2.3.4", 9339)] = {"label": "interactive", "streak": 5,
+                                                                       "rt_hits": 5, "sticky": "interactive",
+                                                                       "bulk_run": 0, "votes": []}
+        c.api_intent({"hosts": ["10.42.0.5"], "minutes": 1, "who": "dashboard"})
+        rid = c.ledger.new("auto", "detector", [{"host": "10.42.0.31", "proto": 6, "port": 50000}], "game", 2)
+        c.auto = [{"host": "10.42.0.31", "proto": 6, "port": 50000, "rid": rid}]
+        c.marker.set_group.reset_mock()
+        code, res = c.api_classifier({"mode": "rules", "release": True, "who": "test"})   # same mode: still releases
+        self.assertEqual(code, 200)
+        self.assertEqual(res["released"], ["10.42.0.31 tcp:50000"])
+        self.assertEqual(c.auto, [])
+        c.marker.set_group.assert_called_once_with("auto", [])
+        self.assertIsNotNone(c.intent)                                   # the user's own request is untouched
+        self.assertIsNone(c.watch.flows[("tcp", "10.42.0.31", 50000, "1.2.3.4", 9339)]["sticky"])
+        self.assertEqual(c.ledger.get(rid)["state"], "released")
+        code, res = c.api_classifier({"mode": "rules"})                  # without release: nothing changes
+        self.assertEqual((code, res["released"]), (200, []))
+
+
 class ControllerLedgerTests(unittest.TestCase):
     def test_manual_request_kept_then_expired_with_scope(self):
         c = fake_ctl()

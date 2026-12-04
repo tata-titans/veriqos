@@ -8,6 +8,10 @@ between settings ("arms") on a timer and records what the gateway saw:
   off   VeriQoS off: CAKE removed, the network's normal queues      (POST /experiment {"mode": "none"})
   auto  VeriQoS on, no priority                                      (POST /experiment {"mode": "auto"})
   prio  VeriQoS on + "Prioritise my call" for the chosen device(s)   (auto, then POST /intent)
+  rules VeriQoS on + automatic protection, rules classifier         (POST /classifier {"mode": "rules", "release": true})
+  ml    VeriQoS on + automatic protection, ML classifier            (POST /classifier {"mode": "ml", "release": true})
+The rules/ml arms are the classifier impact test (docs/IMPACT_TEST_PLAN.md): --arms off,rules,ml, with
+detect.auto_protect = true. Each switch releases the previous arm's automatic protections, so nothing carries over.
 
 With --fixed D,U the "auto" and "prio" arms use a FIXED CAKE limit (POST /experiment {"mode": "fixed"}) instead of
 autorate. Set it below the line's real speed so the queue forms in CAKE, where priority can act; with autorate
@@ -28,7 +32,9 @@ gateway metrics, observations.csv to fill in). Everything is MEASURED; nothing i
 import argparse, csv, json, math, os, sys, time, urllib.error, urllib.request
 
 ARMS = {"off": "VeriQoS off (normal queues)", "auto": "VeriQoS on, no priority",
-        "prio": "VeriQoS on + Prioritise my call"}
+        "prio": "VeriQoS on + Prioritise my call",
+        "rules": "VeriQoS on + automatic protection (rules)", "ml": "VeriQoS on + automatic protection (ML)"}
+CLASSIFIER_ARMS = ("rules", "ml")
 OBS_COLS = ["phase", "planned_start", "call_quality_1to5", "call_freeze_or_robot_voice", "youtube_quality",
             "youtube_buffering", "game_lag_1to5", "notes"]
 
@@ -92,7 +98,9 @@ def arm_names(fixed):
         return dict(ARMS)
     lim = f"fixed {fixed[0]:g}/{fixed[1]:g} Mbit/s"
     return {"off": ARMS["off"], "auto": f"VeriQoS {lim}, no priority",
-            "prio": f"VeriQoS {lim} + Prioritise my call"}
+            "prio": f"VeriQoS {lim} + Prioritise my call",
+            "rules": f"VeriQoS {lim} + automatic protection (rules)",
+            "ml": f"VeriQoS {lim} + automatic protection (ML)"}
 
 
 def parse_devices(items):
@@ -166,6 +174,9 @@ class Runner:
             else:
                 body = {"mode": "auto"}
             steps.append((f"POST /experiment {body['mode']}",) + self.api.retry("POST", "/experiment", body))
+            if arm in CLASSIFIER_ARMS:
+                steps.append((f"POST /classifier {arm}",) + self.api.retry(
+                    "POST", "/classifier", {"mode": arm, "release": True, "who": "intent_ab"}))
             if arm == "prio":
                 minutes = min(120, math.ceil(self.a.phase_s / 60) + 1)
                 steps.append(("POST /intent",) + self.api.retry(
@@ -244,7 +255,10 @@ class Runner:
             json.dump(self.phases, f, indent=1)
 
     def cleanup(self):
-        for m, p, b in (("DELETE", "/intent", None), ("POST", "/experiment", {"mode": "auto"})):
+        steps = [("DELETE", "/intent", None), ("POST", "/experiment", {"mode": "auto"})]
+        if any(x in CLASSIFIER_ARMS for x in getattr(self.a, "arms_list", [])):   # back to the default classifier
+            steps.append(("POST", "/classifier", {"mode": "rules", "release": True, "who": "intent_ab"}))
+        for m, p, b in steps:
             try:
                 self.api.retry(m, p, b, tries=10)
             except OSError as e:
@@ -253,13 +267,30 @@ class Runner:
         self.log("gateway back to VeriQoS auto, no priority")
 
 
-def preflight(api, roles, prio_roles, allow_auto_protect=False):
+def preflight(api, roles, prio_roles, allow_auto_protect=False, arms=("off", "auto", "prio")):
     """-> (info dict, list of problems that stop the run, list of warnings)."""
     stop, warn = [], []
     info = api.get("/info")
     st = api.get("/status")
     devs = api.get("/devices").get("devices", [])
-    if st.get("detector") and st["detector"].get("auto_protect") and not allow_auto_protect:
+    auto_on = bool(st.get("detector") and st["detector"].get("auto_protect"))
+    if any(a in CLASSIFIER_ARMS for a in arms):
+        if not auto_on:
+            stop.append("the rules/ml arms need automatic protection: set detect.auto_protect true in the config "
+                        "and restart VeriQoS")
+        if "ml" in arms:
+            try:
+                cl = api.get("/flows").get("classifier") or {}
+            except OSError:
+                cl = {}
+            if not cl.get("ml_available"):
+                stop.append(f"the ml arm needs the ML model loaded: {cl.get('ml_error') or 'no classifier status'}")
+            else:
+                warn.append(f"ML model: {(cl.get('ml_model') or {}).get('file')}, call/game votes need confidence "
+                            f">= {(cl.get('ml_model') or {}).get('realtime_min_conf')}")
+        if any(a in ("auto", "prio") for a in arms):
+            stop.append("do not mix auto/prio arms with rules/ml arms: auto_protect would protect in 'auto' too")
+    elif auto_on and not allow_auto_protect:
         stop.append("auto_protect is ON: the 'auto' arm would also protect the call. Set detect.auto_protect "
                     "false in the config (or pass --allow-auto-protect and say so in the results).")
     if st.get("intent"):
@@ -299,6 +330,7 @@ def main():
     p.add_argument("--out")
     a = p.parse_args()
     arms = [x.strip() for x in a.arms.split(",") if x.strip()]
+    a.arms_list = arms
     if any(x not in ARMS for x in arms) or not arms:
         sys.exit(f"--arms must be from {', '.join(ARMS)}")
     if a.settle_s >= a.phase_s:
@@ -307,7 +339,7 @@ def main():
     roles = parse_devices(a.device)
     prio_roles = [r for r in a.prioritise.split(",") if r]
     try:
-        info, stop, warn = preflight(api, roles, prio_roles if "prio" in arms else [], a.allow_auto_protect)
+        info, stop, warn = preflight(api, roles, prio_roles if "prio" in arms else [], a.allow_auto_protect, arms)
     except OSError as e:
         sys.exit(f"gateway API {a.api} not reachable: {e}\nIs VeriQoS running (router/veriqos-router.sh status)?")
     for w in warn:

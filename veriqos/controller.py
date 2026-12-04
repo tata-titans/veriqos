@@ -1166,7 +1166,10 @@ class Controller:
                      "note": "header fields only (sizes, timing, direction, protocol); no payload is read"}
 
     def api_classifier(self, body):
-        """Switch the live classifier: {"mode": "rules"} or {"mode": "ml"} (EXPERIMENTAL)."""
+        """Switch the live classifier: {"mode": "rules"} or {"mode": "ml"} (EXPERIMENTAL).
+        {"release": true} also takes every AUTOMATIC protection away and restarts every flow's decision, so the
+        classifier now in charge earns protection on its own (the classifier impact test switches arms this way;
+        without it a flow protected under one classifier stays protected until it ends). User intents are kept."""
         if not self.watch:
             return 404, {"error": "detector is off (config: detect.enabled)"}
         mode = str(body.get("mode", ""))
@@ -1178,7 +1181,21 @@ class Controller:
             self.decide("classifier", f"{old} -> {mode}",
                         f"{time.strftime('%H:%M:%S')} classifier switched from {old} to {mode} by "
                         f"{str(body.get('who', 'api'))[:20]}; each flow's decision restarts")
-        return 200, {"status": "saved", "classifier": self.watch.classifier_status()}
+        released = []
+        if body.get("release") is True:
+            released = [self.rule_txt(r) for r in self.auto]
+            if self.auto:
+                ok, err = self.marker.set_group("auto", [])
+                if not ok:
+                    return 500, {"error": f"could not release automatic protection: {err}"}
+                for r in self.auto:
+                    if r.get("rid"):
+                        self.ledger.stage(r["rid"], "released", f"classifier switched to {mode} (release)",
+                                          state="released")
+                self.auto = []
+                self.decide("auto_release", ", ".join(released) + f" released: classifier {mode} starts fresh")
+            self.watch.restart_decisions()
+        return 200, {"status": "saved", "classifier": self.watch.classifier_status(), "released": released}
 
     def api_correct(self, body):
         if not self.watch:

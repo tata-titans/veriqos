@@ -30,7 +30,8 @@ MIN_GAIN_RATIO = 1.15
 QUEUED_OK_PCT = 20.0
 GUARD_RATIO = 0.75
 HELD_OK = 90.0
-PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off")]
+PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off"), ("ml", "off"), ("ml", "rules"), ("rules", "off")]
+ALL_ARMS = ("off", "auto", "prio", "rules", "ml")      # rules / ml: automatic protection, classifier impact test
 ROLE_ORDER = ["call", "game", "stream", "bulk", "others"]
 
 
@@ -315,6 +316,14 @@ def tin_lane(queue_doc, t0, t1, lane_idx):
             out[f"lane_{d}_mbit"] = r(statistics.mean(mb), 3)
         if dr:
             out[f"lane_{d}_drops"] = sum(dr)
+        dl = [p["delay"][lane_idx] for p in w if p.get("delay") and len(p["delay"]) > lane_idx
+              and p["delay"][lane_idx] is not None]
+        other = [max(x for i, x in enumerate(p["delay"]) if i != lane_idx and x is not None) for p in w
+                 if p.get("delay") and any(x is not None for i, x in enumerate(p["delay"]) if i != lane_idx)]
+        if dl:
+            out[f"lane_{d}_delay_ms"] = r(statistics.median(dl), 2)      # CAKE's own per-class average delay
+        if other:
+            out[f"other_{d}_delay_ms"] = r(statistics.median(other), 2)  # worst of the other classes
         bk = [sum(x or 0 for x in p["backlog"]) for p in w if p.get("backlog")]
         if bk:
             # share of 1 s samples where CAKE held a queue: if this is ~0, the bottleneck was elsewhere
@@ -342,6 +351,10 @@ def phase_metrics(run, ph):
             m[f"{role}.gw_down_p10_mbit"] = r(pct(down, 10), 2)
         if up:
             m[f"{role}.gw_up_med_mbit"] = r(statistics.median(up), 2)
+    for role, ips in (run["setup"].get("roles") or {}).items():     # share of samples auto-protected (rules/ml arms)
+        hits = [any(str(x).split(" ")[0] in ips for x in (s.get("auto_protected") or [])) for s in smp]
+        if hits:
+            m[f"{role}.auto_lane_pct"] = r(100.0 * sum(hits) / len(hits), 1)
     lim = [s["limits_mbit"]["down"] for s in smp if (s.get("limits_mbit") or {}).get("down") is not None]
     pol = [s.get("policy") or {} for s in smp]
     if lim and not any(p.get("experiment") == "none" for p in pol):
@@ -379,6 +392,11 @@ def phase_metrics(run, ph):
 
 # ---------------------------------------------------------------- metric labels
 LABELS = {
+    "lane_down_delay_ms": ("priority class delay, download (CAKE)", "ms", "lower"),
+    "lane_up_delay_ms": ("priority class delay, upload (CAKE)", "ms", "lower"),
+    "other_down_delay_ms": ("other classes' worst delay, download (CAKE)", "ms", "lower"),
+    "other_up_delay_ms": ("other classes' worst delay, upload (CAKE)", "ms", "lower"),
+    "auto_lane_pct": ("in the priority lane by automatic protection", "% of samples", None),
     "udp_med_ms": ("UDP to internet, median RTT", "ms", "lower"),
     "udp_p95_ms": ("UDP to internet, p95 RTT", "ms", "lower"),
     "udp_p99_ms": ("UDP to internet, p99 RTT", "ms", "lower"),
@@ -469,16 +487,16 @@ def ratio(rows, key, a, b):
     return (statistics.median(rs), len(rs)) if rs else (None, 0)
 
 
-def judge_latency(rows, n_min):
+def judge_latency(rows, n_min, a="prio", b="auto"):
     """-> (state, text) for the call's round trip; state in helps / hurts / none / few / nodata."""
     key, pr = None, None
     for k in PRIMARY_LAT:                       # the call's own RTT when the dump covers enough rounds
-        pr = paired(rows, k, "prio", "auto", "lower")
+        pr = paired(rows, k, a, b, "lower")
         if pr and pr["n"] >= n_min:
             key = k
             break
     if not key:
-        pr = next((x for x in (paired(rows, k, "prio", "auto", "lower") for k in PRIMARY_LAT) if x), None)
+        pr = next((x for x in (paired(rows, k, a, b, "lower") for k in PRIMARY_LAT) if x), None)
         if not pr:
             return "nodata", "latency: no data"
         return "few", f"latency: too few rounds ({pr['n']} < {n_min})"
@@ -493,15 +511,16 @@ def judge_latency(rows, n_min):
     return "none", txt
 
 
-def judge_video(rows, n_min):
-    pr = paired(rows, PRIMARY_VID, "prio", "auto", "higher")
+def judge_video(rows, n_min, a="prio", b="auto"):
+    pr = paired(rows, PRIMARY_VID, a, b, "higher")
     if not pr:
         return "nodata", "video: no WebRTC dump"
     if pr["n"] < n_min:
         return "few", f"video: too few rounds ({pr['n']} < {n_min})"
-    rt, _ = ratio(rows, PRIMARY_VID, "prio", "auto")
+    rt, _ = ratio(rows, PRIMARY_VID, a, b)
     p, worse = (pr["p"] if pr["p"] is not None else 1.0), pr["n"] - pr["better"]
-    txt = (f"video bitrate: priority/no priority = {rt * 100:.0f}% (median), better in {pr['better']} of "
+    nm = {"prio": "priority", "auto": "no priority"}
+    txt = (f"video bitrate: {nm.get(a, a)}/{nm.get(b, b)} = {rt * 100:.0f}% (median), better in {pr['better']} of "
            f"{pr['n']} rounds, p = {p:.3f}")
     if rt >= MIN_GAIN_RATIO and pr["better"] >= pr["n"] - 1 and p <= 0.10:
         return "helps", txt
@@ -510,13 +529,13 @@ def judge_video(rows, n_min):
     return "none", txt
 
 
-def verdict(rows, n_min=5):
-    """Prio vs auto on the two primary metrics. HELPS if one helps and none hurts."""
-    res = [judge_latency(rows, n_min), judge_video(rows, n_min)]
+def verdict(rows, n_min=5, a="prio", b="auto"):
+    """Arm a vs arm b on the two primary metrics. HELPS if one helps and none hurts."""
+    res = [judge_latency(rows, n_min, a, b), judge_video(rows, n_min, a, b)]
     states = [s for s, _ in res]
     detail = "; ".join(t for _, t in res)
     if all(s == "nodata" for s in states):
-        return "NO DATA: no call measurements in both prio and auto phases", res
+        return f"NO DATA: no call measurements in both {a} and {b} phases", res
     if "hurts" in states:
         head = "HURTS"
     elif "helps" in states:
@@ -528,23 +547,42 @@ def verdict(rows, n_min=5):
     return f"{head} ({detail})", res
 
 
-def guardrail(rows):
+def guardrail(rows, a="prio", b="auto"):
     for key in ("bulk.gw_down_med_mbit", "bulk.dl_med_mbit"):
-        rt, n = ratio(rows, key, "prio", "auto")
+        rt, n = ratio(rows, key, a, b)
         if rt is not None:
             ok = rt >= GUARD_RATIO
-            return (f"{'PASS' if ok else 'FAIL'}: bulk download with priority = {rt * 100:.0f}% of without "
+            return (f"{'PASS' if ok else 'FAIL'}: bulk download in {a} = {rt * 100:.0f}% of {b} "
                     f"(median over {n} rounds; {key}; rule >= {GUARD_RATIO * 100:.0f}%)")
     return "NO DATA: no bulk device rate (give --device bulk=<ip> or run ab_probe --download on it)"
 
 
+def lane_checks(rows, arms):
+    """Classifier impact test: did automatic protection pick the game (ml vs rules), and never YouTube/download?"""
+    L = []
+    ph = lambda arm: [m for m in rows if m["arm"] == arm]
+    if "game.auto_lane_pct" in {k for m in rows for k in m}:
+        for arm in ("ml", "rules"):
+            if arm in arms:
+                v = [m.get("game.auto_lane_pct") for m in ph(arm) if m.get("game.auto_lane_pct") is not None]
+                L.append(f"Game in the priority lane, {arm}: in {sum(x >= 50 for x in v)} of {len(v)} phases for at "
+                         f"least half the scored time (median {statistics.median(v) if v else '-'}%).")
+    fa = [(m["phase"], role, m[f"{role}.auto_lane_pct"]) for m in ph("ml") for role in ("stream", "bulk")
+          if (m.get(f"{role}.auto_lane_pct") or 0) > 0]
+    L.append("Guardrail, false alarms in ml phases: " + ("PASS (no YouTube or download flow was auto-protected)"
+             if not fa else "FAIL: " + ", ".join(f"phase {p} {r} {x}%" for p, r, x in fa)))
+    return L
+
+
 def report_run(run):
     s = run["setup"]
-    scored = [p for p in run["phases"] if p["arm"] in ("off", "auto", "prio") and p.get("round", 0) >= 1]
+    scored = [p for p in run["phases"] if p["arm"] in ALL_ARMS and p.get("round", 0) >= 1]
     idle = [p for p in run["phases"] if p.get("label") == "idle"]
     rows = [phase_metrics(run, p) for p in scored]
     idle_rows = [phase_metrics(run, p) for p in idle]
-    arms = [a for a in ("off", "auto", "prio") if any(m["arm"] == a for m in rows)]
+    arms = [a for a in ALL_ARMS if any(m["arm"] == a for m in rows)]
+    cls = "ml" in arms                     # classifier impact test (docs/IMPACT_TEST_PLAN.md)
+    ta, tb = ("ml", "off") if cls else ("prio", "auto")
     keys = sorted({k for m in rows for k in m if "." in k and not k.endswith("_n")}, key=order_key)
     L = []
     rounds = sorted({m["round"] for m in rows})
@@ -555,11 +593,17 @@ def report_run(run):
           f"(gateway clock), {len(rounds)} rounds, phases of {s['args']['phase_s']} s with the first "
           f"{s['args']['settle_s']} s not scored. Priority for: {', '.join(s['prioritise'])} "
           f"({', '.join(s['prio_hosts'])}). One setup, one session: describe it, do not generalise.", ""]
-    v, pr = verdict(rows)
-    L += [f"**Primary (the call, prio vs auto): {v}**  ", f"**Guardrail: {guardrail(rows)}**", ""]
+    v, pr = verdict(rows, a=ta, b=tb)
+    g = guardrail(rows, ta, tb)
+    L += [f"**Primary (the call, {ta} vs {tb}): {v}**  ", f"**Guardrail: {g}**", ""]
+    if cls:
+        if "rules" in arms:
+            v2, _ = verdict(rows, a="ml", b="rules")
+            L.append(f"Secondary (the call, ml vs rules; NO CLEAR EFFECT is expected when both protect the call): {v2}")
+        L += lane_checks(rows, arms) + [""]
     shaper, line = s.get("shaper", "autorate"), s.get("line", "real")
     L.append(f"Shaper in the auto/prio arms: {shaper}. WAN line: {line}.")
-    q = [m.get("gw.cake_queued_down_pct") for m in rows if m["arm"] in ("auto", "prio")]
+    q = [m.get("gw.cake_queued_down_pct") for m in rows if m["arm"] in ("auto", "prio", "rules", "ml")]
     q = [x for x in q if x is not None]
     if q and statistics.median(q) < QUEUED_OK_PCT:
         L.append(f"- WARNING: CAKE held a download queue in only {statistics.median(q):g}% of seconds (median of the "
@@ -606,7 +650,7 @@ def report_run(run):
                      f"{'–' if pr['better'] is None else str(pr['better']) + ' of ' + str(pr['n'])} | "
                      f"{'–' if pr['p'] is None else format(pr['p'], '.3f')} | "
                      f"{', '.join(format(d, '+.3g') for d in pr['diffs'])} |")
-    return "\n".join(L), rows, v, guardrail(rows)
+    return "\n".join(L), rows, v, g
 
 
 def main():

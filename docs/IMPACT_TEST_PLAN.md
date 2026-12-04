@@ -71,13 +71,39 @@ on Abhi's iPhone, YouTube 4K on Jay, a 4-stream download on a second laptop (`ab
 - *Guardrails:* download keeps >= 75% of its `off` speed (median of per-round ratios); **zero** YouTube/download flows
   auto-protected in `ml` phases; no rollback storm (self-checker rollbacks <= 1 per run).
 
-## Two tool changes needed before Test 2 (small; I can add them)
-1. **Release auto-protection when the classifier switches.** Today a flow protected under one classifier stays
-   protected until it ends, so the game protected in an `ml` phase would still be protected in the next `rules` phase.
-   Add an opt-in `{"release": true}` to `POST /classifier` that clears the "auto" group, and use it at every switch.
-2. **`intent_ab.py --arms off,rules,ml`**: arm actions for `rules`/`ml` (fixed limit + classifier switch with
-   release), and `preflight` that requires `auto_protect: true` for these arms (today it stops when auto_protect is on).
-   `intent_ab_report.py` then works unchanged on the phases; add the game-lane and false-alarm columns from the ledger.
+## Tool support (added 4 Dec 2026)
+- `POST /classifier {"mode": ..., "release": true}` takes away every automatic protection and restarts every flow's
+  decision, so each arm earns protection on its own (user intents are kept). Without `release` nothing changes.
+- `tools/intent_ab.py --arms off,rules,ml` runs the arms; its preflight stops if `auto_protect` is off, if the ML model
+  did not load, or if `auto`/`prio` arms are mixed in. Cleanup puts the gateway back on autorate and the rules.
+- `tools/intent_ab_report.py` then gives: primary = the call, `ml` vs `off`; secondary = `ml` vs `rules`; the share of
+  each phase the game spent in the priority lane per arm; and the false-alarm guardrail (any YouTube/download host
+  auto-protected in an `ml` phase = FAIL). CAKE's own per-class delay is in the per-arm table.
+
+## Commands for Test 2 (gateway, after merging and `git pull`)
+```sh
+cd ~/veriqos
+CFG=configs/laptop-router-capped.json
+cp configs/laptop-router.json $CFG
+python3 - "$CFG" <<'PY'
+import json, os, sys
+p = sys.argv[1]; c = json.load(open(p))
+c["detect"].update(auto_protect=True, classifier="rules",
+                   ml_model=os.path.abspath("veriqos/models/own_gw.json.gz"))
+json.dump(c, open(p, "w"), indent=1)
+PY
+sudo ./router/veriqos-router.sh reset $CFG && sudo ./router/veriqos-router.sh start $CFG
+sudo tools/wan_cap.sh on 10 && sudo tools/wan_cap.sh show        # ifbvq0: netem ... rate 10Mbit limit 500
+# devices on VeriQoS-Lab: start the Meet call (Mac), Clash Royale (iPhone), YouTube 4K (Jay); on the bulk laptop:
+#   python3 tools/ab_probe.py --role bulk --download https://proof.ovh.net/files/10Gb.dat
+# on the Mac: python3 tools/ab_probe.py --role call   (and save chrome://webrtc-internals at the end)
+python3 tools/intent_ab.py --network capped10 --line "emulated 10 Mbit/s down cap (wan_cap.sh)" \
+    --arms off,rules,ml --fixed 8.5,<UP> --phase-s 180 --settle-s 45 --rounds 6 \
+    --device call=<mac ip> --device game=<iphone ip> --device stream=<jay ip> --device bulk=<laptop ip>
+sudo tools/wan_cap.sh off                                       # ALWAYS undo afterwards
+python3 tools/intent_ab_report.py ~/veriqos-runs/intent-ab-capped10-*
+```
+`<UP>` = about 70% of the uplink measured from a client. Fill `observations.csv` blind (phase numbers only).
 
 ## Then
 If Test 1 and Test 2 both come out well, the deck can say, with each number labelled: picks the right flows on new
