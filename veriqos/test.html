@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriQoS Test</title>
+<style>
+:root {
+  --bg: #f6f6f3; --card: #ffffff; --ink: #141413; --ink2: #5c5b57; --line: #e4e3df;
+  --accent: #2a78d6; --good: #138a5e; --warn: #b7791f; --bad: #c93b3b; --chip: #efeee9;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151514; --card: #1e1e1c; --ink: #f2f1ec; --ink2: #a3a29c; --line: #34332f;
+          --accent: #6aa6f0; --good: #3dbb8a; --warn: #e0a640; --bad: #f07070; --chip: #2a2a27; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+header h1 { font-size: 18px; margin: 0; }
+header .site { color: var(--ink2); }
+header nav { margin-left: auto; display: flex; gap: 14px; }
+a { color: var(--accent); }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 8px; }
+.muted { color: var(--ink2); } .small { font-size: 12px; }
+.ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px 14px; margin-bottom: 12px; }
+label.f { display: grid; gap: 4px; font-size: 12px; color: var(--ink2); }
+select, input[type=text], input[type=number] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; min-width: 0; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+.roles button { font: inherit; text-align: left; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; display: grid; gap: 2px; min-height: 64px; }
+.roles button:hover { border-color: var(--accent); }
+.roles button.on { border: 2px solid var(--accent); padding: 11px; }
+.roles button b { font-size: 15px; }
+.roles button span { font-size: 12px; color: var(--ink2); }
+button.act { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+a.act { text-decoration: none; display: inline-block; }
+button.act.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.act.badbtn { color: var(--bad); }
+button.act:disabled { opacity: .45; cursor: not-allowed; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.headline { font-size: 20px; font-weight: 650; }
+.clock { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.bar { height: 8px; background: var(--chip); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+.bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .5s; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; white-space: nowrap; }
+.tag.scored { color: var(--good); } .tag.settle { color: var(--warn); }
+.live { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-top: 12px; }
+.live div { background: var(--chip); border-radius: 8px; padding: 8px 10px; }
+.live b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.note { background: var(--chip); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+code { background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.rate { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px 14px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font: inherit; min-width: 40px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+ul.lines { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+ul.lines li { padding: 8px 10px; background: var(--chip); border-radius: 8px; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--ink2); font-weight: 600; font-size: 12px; }
+pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6px 0 0; max-height: 220px; overflow: auto; }
+#msg, #rmsg, #umsg { min-height: 18px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>VeriQoS</h1>
+  <span class="site">Does prioritisation help? (A/B test)</span>
+  <nav><a href="/">Dashboard</a><a href="/queues">Queues</a><a href="/dataset">Dataset</a></nav>
+</header>
+<main>
+  <!-- 1. status: blind, phase numbers only -->
+  <section class="card" id="status-card">
+    <h2>Test status</h2>
+    <div class="headline" id="s-head">Idle</div>
+    <div class="clock" id="s-clock" hidden></div>
+    <div class="bar" id="s-bar" hidden><i></i></div>
+    <div class="small" id="s-sub"></div>
+    <div class="small warn" id="s-warn"></div>
+    <details><summary class="small muted">Gateway log</summary><pre class="log" id="s-log"></pre></details>
+  </section>
+
+  <!-- 2. this device -->
+  <section class="card" id="me-card">
+    <h2>This device <span class="muted small" id="me-ip"></span></h2>
+    <p class="small muted" style="margin:-4px 0 10px">Open this page on each test device and tap what it is doing. Start the real
+      activity yourself (the Meet call, the match, the YouTube video). Keep this tab open until the test ends.</p>
+    <div class="roles" id="roles">
+      <button data-role="call"><b>Call</b><span>Meet / Teams on this device. Measures delay to the internet.</span></button>
+      <button data-role="game"><b>Game</b><span>Clash Royale on this phone. Light Wi-Fi check.</span></button>
+      <button data-role="stream"><b>YouTube</b><span>4K video playing here. Light Wi-Fi check.</span></button>
+      <button data-role="bulk"><b>Download</b><span>This page runs a 4-stream download.</span></button>
+      <button data-role="watch"><b>Just watching</b><span>No measuring; status and ratings only.</span></button>
+    </div>
+    <div id="me-role-hint" class="small warn" style="margin-top:8px"></div>
+    <div class="btns" id="dl-btns" style="margin-top:12px" hidden>
+      <button class="act go" id="dl-go">Start download</button>
+      <button class="act badbtn" id="dl-stop" hidden>Stop download</button>
+      <label class="f" style="flex:1; min-width:220px">Download from<input type="text" id="dl-url" value="https://speed.cloudflare.com/__down?bytes=250000000"></label>
+    </div>
+    <div class="live" id="live" hidden>
+      <div id="l-main"><span class="small muted">Delay now</span><b>–</b></div>
+      <div id="l-hop"><span class="small muted">Wi-Fi hop to the gateway</span><b>–</b></div>
+      <div id="l-send"><span class="small muted">Sending to gateway</span><b>–</b></div>
+    </div>
+  </section>
+
+  <!-- 3. set up and start (any device; usually the gateway laptop) -->
+  <section class="card" id="setup-card">
+    <h2>Set up and start</h2>
+    <div class="form">
+      <label class="f">Test<select id="preset">
+        <option value="classifier">Classifier: off vs rules vs ML (automatic protection)</option>
+        <option value="intent">"Prioritise my call": off vs on vs priority</option>
+      </select></label>
+      <label class="f">Call device (required)<select id="d-call" data-role="call"></select></label>
+      <label class="f">Game device<select id="d-game" data-role="game"></select></label>
+      <label class="f">YouTube device<select id="d-stream" data-role="stream"></select></label>
+      <label class="f">Download device<select id="d-bulk" data-role="bulk"></select></label>
+    </div>
+    <div class="form">
+      <label class="f">Speed limit down, Mbit/s<input type="number" id="fx-down" value="8.5" min="0.5" step="0.5"></label>
+      <label class="f">Speed limit up, Mbit/s<input type="number" id="fx-up" value="3" min="0.2" step="0.1"></label>
+      <label class="f">Rounds<input type="number" id="rounds" value="6" min="1" max="12"></label>
+      <label class="f">Minutes per phase<input type="number" id="phase-min" value="3" min="0.5" max="15" step="0.5"></label>
+      <label class="f">Not scored at phase start, s<input type="number" id="settle" value="45" min="0" max="300"></label>
+      <label class="f">Network name<input type="text" id="network" value="capped10" maxlength="24"></label>
+      <label class="f">Call app<select id="call-app"><option value="meet">Google Meet</option><option value="teams">Teams</option><option value="zoom">Zoom</option></select></label>
+    </div>
+    <label class="check" id="rec-row" style="margin-bottom:12px"><input type="checkbox" id="record" checked> Also record as dataset: each device, once per phase,
+      labelled by its role (call, game, YouTube, download). Listed in the run's <code>dataset_sessions.csv</code> so they can be scored once as fresh data before training on them.</label>
+    <div class="note small">
+      <b>Make VeriQoS the bottleneck first</b> (or priority has nothing to act on): on the gateway run
+      <code>sudo tools/wan_cap.sh on 10</code>, and <code>sudo tools/wan_cap.sh off</code> when the test is done.
+      Set the "up" limit to about 70% of the upload speed a client measures.
+      <label class="check" style="margin-top:6px"><input type="checkbox" id="capped" checked> The 10 Mbit/s line cap is on (results get labelled "emulated line cap")</label>
+    </div>
+    <div class="btns">
+      <button class="act go" id="start">Start test</button>
+      <button class="act badbtn" id="stop" hidden>Stop test</button>
+      <span class="small muted" id="eta"></span>
+    </div>
+    <div id="msg" role="status" class="small"></div>
+  </section>
+
+  <!-- 4. blind ratings -->
+  <section class="card" id="rate-card" hidden>
+    <h2>Rate a phase <span class="muted small">blind: you only see the phase number</span></h2>
+    <div class="form" style="grid-template-columns: minmax(0, 160px)">
+      <label class="f">Phase<select id="r-phase"></select></label>
+    </div>
+    <div class="rate" id="r-fields"></div>
+    <div class="btns" style="margin-top:10px"><button class="act go" id="r-save">Save rating</button></div>
+    <div id="rmsg" role="status" class="small"></div>
+  </section>
+
+  <!-- 5. results -->
+  <section class="card" id="res-card">
+    <h2>Results</h2>
+    <div id="res-now"></div>
+    <div class="note small" id="up-box" hidden>
+      <b>Upload the call's WebRTC dump</b>: it holds the call's own delay and video quality, the main result of the
+      test. On the call laptop, open <code>chrome://webrtc-internals</code> in a Chrome tab <i>before</i> joining the call and keep it
+      open. When the test is done, before you hang up, expand "Create a WebRTC-Internals dump" and click
+      "Download the 'webrtc-internals dump'" (older Chrome: "Download the PeerConnection updates and stats data"; not the
+      "rtcstats dump"), then choose that file here. Compressed or not, both work.
+      <div class="btns" style="margin-top:8px"><input type="file" id="up-file"><button class="act go" id="up-go">Upload</button></div>
+      <div id="umsg" role="status"></div>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Run</th><th>Main result</th><th></th></tr></thead>
+      <tbody id="runs"><tr><td colspan="3" class="muted">No runs yet</td></tr></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script id="worker-src" type="text/js-worker">
+// Measures in a Worker so a background tab is not throttled; posts its own batches to the gateway.
+let cfg = null, rows = [], timers = [], dl = null, sendOk = null, sending = false;
+const now = () => Date.now() / 1000;
+function every(ms, fn) { fn(); timers.push(setInterval(fn, ms)); }
+async function timed(url, opts, kind, target) {
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 2000), t = now(), p0 = performance.now();
+  try {
+    await fetch(url + (url.includes('?') ? '&' : '?') + 'r=' + Math.random().toString(36).slice(2),
+                Object.assign({cache: 'no-store', signal: ac.signal}, opts));
+    const ms = performance.now() - p0;
+    rows.push([t, kind, target, ms, 0, '']);
+    postMessage({live: kind, ms});
+  } catch (e) {
+    rows.push([t, kind, target, null, 1, '']);
+    postMessage({live: kind, lost: true});
+  } finally { clearTimeout(to); }
+}
+async function send() {
+  if (sending || !cfg) return;
+  sending = true;
+  const batch = rows.splice(0, 2000);
+  try {
+    const r = await fetch(cfg.origin + '/abtest/probe', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({role: cfg.role, rows: batch, sent_t: now()})});
+    sendOk = r.ok;
+    const d = await r.json().catch(() => ({}));
+    postMessage({sent: r.ok, rows: batch.length, why: r.ok ? '' : (d.error || r.status)});
+  } catch (e) {
+    sendOk = false;
+    if (rows.length < 4000) rows = batch.concat(rows);       // the gateway was busy: keep for the next try
+    postMessage({sent: false, why: String(e)});
+  } finally { sending = false; }
+}
+async function stream(i) {
+  while (dl && dl.on) {
+    try {
+      const r = await fetch(dl.url + (dl.url.includes('?') ? '&' : '?') + 's=' + i + '-' + Date.now(), {cache: 'no-store', signal: dl.ac.signal});
+      const rd = r.body.getReader();
+      for (;;) { const {done, value} = await rd.read(); if (done || !dl || !dl.on) break; dl.bytes += value.length; }
+    } catch (e) {
+      if (!dl || !dl.on) return;
+      postMessage({dlerr: String(e)});
+      await new Promise(res => setTimeout(res, 3000));
+    }
+  }
+}
+onmessage = (ev) => {
+  const m = ev.data;
+  if (m.cmd === 'start') {
+    timers.forEach(clearInterval); timers = []; cfg = m;
+    if (m.role === 'call') every(500, () => timed(m.http, {mode: 'no-cors'}, 'http', 'internet'));
+    if (m.role !== 'watch') every(1000, () => timed(m.origin + '/abtest/ping', {}, 'hop', 'gateway'));
+    if (m.role !== 'watch') every(2000, () => { if (m.post) send(); else rows = []; });
+  } else if (m.cmd === 'post') { if (cfg) cfg.post = m.post; }
+  else if (m.cmd === 'dl-start' && !dl) {
+    dl = {on: true, url: m.url, bytes: 0, last: 0, ac: new AbortController()};
+    for (let i = 0; i < 4; i++) stream(i);
+    dl.tick = setInterval(() => {
+      const mbit = (dl.bytes - dl.last) * 8 / 1e6; dl.last = dl.bytes;
+      rows.push([now(), 'dl', 'browser x4', mbit, 0, '']);
+      postMessage({live: 'dl', mbit});
+    }, 1000);
+  } else if (m.cmd === 'dl-stop' && dl) {
+    dl.on = false; dl.ac.abort(); clearInterval(dl.tick); dl = null; postMessage({live: 'dl', stopped: true});
+  }
+};
+</script>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+               set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
+const HTTP_TARGET = 'https://www.google.com/generate_204';
+const ROLE_NAME = {call: 'Call', game: 'Game', stream: 'YouTube', bulk: 'Download', watch: 'Just watching'};
+let st = null, devices = [], myRole = store.get('vq-test-role'), worker = null, wake = null, dlOn = false;
+let rating = {}, ratePhasePicked = false, lastSend = null;
+
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(d.error || r.statusText);
+  return d;
+}
+const mmss = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const running = () => !!(st && st.run && ['starting', 'running'].includes(st.run.state));
+
+// ---------------------------------------------------------------- this device: measuring
+function ensureWorker() {
+  if (worker) return worker;
+  const src = $('worker-src').textContent;
+  worker = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
+  worker.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.live === 'http') setLive('l-main', m.lost ? 'lost' : Math.round(m.ms) + ' ms');
+    if (m.live === 'hop') setLive('l-hop', m.lost ? 'lost' : Math.round(m.ms) + ' ms');
+    if (m.live === 'dl') setLive('l-main', m.stopped ? 'stopped' : m.mbit.toFixed(1) + ' Mbit/s');
+    if ('sent' in m) { lastSend = {ok: m.sent, t: Date.now(), why: m.why}; drawSend(); }
+    if (m.dlerr) $('me-role-hint').textContent = 'Download problem: ' + m.dlerr + ' (retrying; try another URL if it keeps failing)';
+  };
+  return worker;
+}
+function setLive(id, txt) { $(id).querySelector('b').textContent = txt; }
+function drawSend() {
+  if (!running()) return setLive('l-send', 'waiting for a test');
+  if (!lastSend) return setLive('l-send', '…');
+  const ago = Math.round((Date.now() - lastSend.t) / 1000);
+  const el = $('l-send').querySelector('b');
+  el.textContent = lastSend.ok ? '✓ ' + ago + ' s ago' : '✗ ' + (lastSend.why || 'failed');
+  el.className = lastSend.ok && ago < 10 ? 'ok' : 'bad';
+}
+async function keepAwake() {
+  try { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.onrelease = () => { wake = null; }; } } catch (e) {}
+}
+function pickRole(role) {
+  if (dlOn && role !== 'bulk') stopDownload();
+  myRole = role; store.set('vq-test-role', role);
+  document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.role === role));
+  $('dl-btns').hidden = role !== 'bulk';
+  $('live').hidden = role === 'watch';
+  $('l-main').querySelector('span').textContent = role === 'bulk' ? 'Download speed (this browser)' :
+      role === 'call' ? 'Delay to the internet now' : 'Delay to the internet';
+  if (role !== 'call' && role !== 'bulk') setLive('l-main', 'not measured');
+  ensureWorker().postMessage({cmd: 'start', role, origin: location.origin, http: HTTP_TARGET, post: running()});
+  if (role !== 'watch') keepAwake();
+  drawMe();
+}
+function startDownload() {
+  ensureWorker().postMessage({cmd: 'dl-start', url: $('dl-url').value.trim()});
+  dlOn = true; $('dl-go').hidden = true; $('dl-stop').hidden = false; keepAwake();
+}
+function stopDownload() {
+  if (worker) worker.postMessage({cmd: 'dl-stop'});
+  dlOn = false; $('dl-go').hidden = false; $('dl-stop').hidden = true;
+}
+function drawMe() {
+  const you = st && st.you;
+  $('me-ip').textContent = you ? '· ' + you : '· not on VeriQoS-Lab?';
+  const r = st && st.run, hint = $('me-role-hint');
+  hint.textContent = '';
+  if (r && running()) {
+    const want = r.your_role;
+    if (want && myRole && myRole !== want && myRole !== 'watch')
+      hint.textContent = 'This device is set up as "' + ROLE_NAME[want] + '" in the test, but you tapped "' + ROLE_NAME[myRole] + '".';
+    else if (!want && myRole && myRole !== 'watch')
+      hint.textContent = 'This device is not in the test setup: its measurements are saved but not scored.';
+    else if (want && !myRole)
+      hint.textContent = 'This device is the "' + ROLE_NAME[want] + '" device: tap it above.';
+  }
+}
+
+// ---------------------------------------------------------------- setup
+async function loadDevices() {
+  try {
+    const d = await (await fetch('/devices', {cache: 'no-store'})).json();
+    devices = (d.devices || []).filter(x => ['connected', 'observed', 'recent'].includes(x.status) || x.active).map(x => {
+      const a = (x.addrs || []).find(a => a.family === 4 && a.scope !== 'link-local') || (x.addrs || []).find(a => a.family === 4);
+      return a ? {ip: a.ip, name: x.alias || x.name || a.ip} : null;
+    }).filter(Boolean);
+  } catch (e) { devices = []; }
+  for (const sel of document.querySelectorAll('#setup-card select[data-role]')) {
+    const role = sel.dataset.role, keep = sel.value || store.get('vq-test-dev-' + role) || '';
+    const opts = ['<option value="">' + (role === 'call' ? 'choose…' : 'none') + '</option>'].concat(devices.map(x =>
+      '<option value="' + esc(x.ip) + '">' + esc(x.name) + ' · ' + esc(x.ip) + (st && x.ip === st.you ? ' (this device)' : '') + '</option>'));
+    if (keep && !devices.some(x => x.ip === keep)) opts.push('<option value="' + esc(keep) + '">' + esc(keep) + ' (not seen now)</option>');
+    const html = opts.join('');
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    sel.value = keep;
+  }
+}
+function eta() {
+  const arms = 3, rounds = +$('rounds').value || 0, ph = +$('phase-min').value || 0;
+  $('eta').textContent = rounds && ph ? 'about ' + Math.round(0.5 + rounds * arms * ph) + ' min (' + rounds * arms + ' phases + warm-up)' : '';
+}
+async function start() {
+  const devicesPicked = {};
+  document.querySelectorAll('#setup-card select[data-role]').forEach(s => {
+    if (s.value) { devicesPicked[s.dataset.role] = s.value; store.set('vq-test-dev-' + s.dataset.role, s.value); }
+  });
+  const names = {};
+  for (const [role, ip] of Object.entries(devicesPicked)) { const d = devices.find(x => x.ip === ip); if (d && d.name !== ip) names[role] = d.name; }
+  const down = $('fx-down').value.trim(), up = $('fx-up').value.trim();
+  const body = {preset: $('preset').value, devices: devicesPicked, rounds: +$('rounds').value,
+                phase_s: Math.round(+$('phase-min').value * 60), settle_s: +$('settle').value,
+                fixed: down && up ? down + ',' + up : '', network: $('network').value.trim() || 'lab',
+                line: $('capped').checked ? 'emulated 10 Mbit/s down cap (wan_cap.sh)' : 'real line, no cap',
+                record: $('record').checked, names, apps: {call: $('call-app').value}};
+  $('msg').className = 'small'; $('msg').textContent = 'Checking the gateway…';
+  $('start').disabled = true;
+  try {
+    const d = await post('/abtest/start', body);
+    $('msg').className = 'small ok';
+    $('msg').textContent = 'Started ' + d.run + ': about ' + d.minutes + ' min' + (d.recording ? ', recording as dataset.' : '.') + ((d.warnings || []).length ? ' Note: ' + d.warnings.join(' · ') : '');
+    ratePhasePicked = false;
+  } catch (e) { $('msg').className = 'small bad'; $('msg').textContent = e.message; }
+  $('start').disabled = false;
+  poll();
+}
+async function stop() {
+  try { await post('/abtest/stop'); $('msg').className = 'small'; $('msg').textContent = 'Stopping at the end of this sample: the gateway cleans up and writes the report.'; }
+  catch (e) { $('msg').className = 'small bad'; $('msg').textContent = e.message; }
+  poll();
+}
+
+// ---------------------------------------------------------------- ratings
+const RATE_LABEL = {call_quality_1to5: 'Call quality (1 bad - 5 perfect)', call_freeze_or_robot_voice: 'Call froze or robot voice?',
+  game_lag_1to5: 'Game lag (1 none - 5 unplayable)', youtube_quality: 'YouTube picture (1 bad - 5 perfect)',
+  youtube_buffering: 'YouTube buffered?', notes: 'Notes'};
+const RATE_ROLE = {call: ['call_quality_1to5', 'call_freeze_or_robot_voice'], game: ['game_lag_1to5'],
+  stream: ['youtube_quality', 'youtube_buffering']};
+function drawRateFields() {
+  const kinds = (st && st.rate_fields) || {};
+  const order = Object.keys(RATE_LABEL).filter(k => k in kinds);
+  const mine = RATE_ROLE[myRole] || null;
+  const keys = mine ? mine.concat(['notes']) : order;
+  const html = keys.map(k => {
+    const kind = kinds[k], cur = rating[k] || '';
+    if (kind === 'text') return '<label class="f">' + esc(RATE_LABEL[k]) + '<input type="text" data-k="' + k + '" maxlength="200" value="' + esc(cur) + '"></label>';
+    const vals = kind === 'yn' ? ['no', 'yes'] : ['1', '2', '3', '4', '5'];
+    return '<div class="f small muted">' + esc(RATE_LABEL[k]) + '<div class="seg" data-k="' + k + '">' +
+      vals.map(v => '<button type="button" data-v="' + v + '"' + (cur === v ? ' class="on"' : '') + '>' + v + '</button>').join('') + '</div></div>';
+  }).join('');
+  const box = $('r-fields');
+  if (box.dataset.html !== html + myRole) {
+    box.innerHTML = html; box.dataset.html = html + myRole;
+    box.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
+      const k = b.parentNode.dataset.k; rating[k] = rating[k] === b.dataset.v ? '' : b.dataset.v; box.dataset.html = ''; drawRateFields();
+    });
+    box.querySelectorAll('input[data-k]').forEach(i => i.oninput = () => { rating[i.dataset.k] = i.value; });
+  }
+}
+function drawRate() {
+  const r = st && st.run;
+  $('rate-card').hidden = !r || r.state === 'failed';
+  if (!r) return;
+  const cur = r.phase ? r.phase.phase : r.phases_done, sel = $('r-phase');
+  const opts = [];
+  for (let p = 1; p <= Math.max(cur || 0, 0); p++)
+    opts.push('<option value="' + p + '">Phase ' + p + (p === cur && r.phase ? ' (now)' : '') + ((r.rated || []).includes(p) ? ' ✓' : '') + '</option>');
+  const html = opts.join('') || '<option value="">no phase yet</option>';
+  const keep = sel.value;
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  sel.value = ratePhasePicked && keep ? keep : String(cur || '');
+  $('r-save').disabled = !cur;
+  drawRateFields();
+}
+async function saveRating() {
+  const body = Object.assign({phase: +$('r-phase').value}, rating);
+  try {
+    await post('/abtest/rate', body);
+    $('rmsg').className = 'small ok'; $('rmsg').textContent = 'Saved for phase ' + body.phase + '.';
+    rating = {}; $('r-fields').dataset.html = ''; ratePhasePicked = false;
+  } catch (e) { $('rmsg').className = 'small bad'; $('rmsg').textContent = e.message; }
+  poll();
+}
+
+// ---------------------------------------------------------------- results
+async function upload() {
+  const f = $('up-file').files[0];
+  if (!f) { $('umsg').className = 'bad'; $('umsg').textContent = 'Choose the dump file first.'; return; }
+  $('umsg').className = ''; $('umsg').textContent = 'Uploading ' + Math.round(f.size / 1024) + ' KB…';
+  try {
+    const r = await fetch('/abtest/upload?role=call', {method: 'POST', body: f});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(d.error || r.statusText);
+    $('umsg').className = 'ok'; $('umsg').textContent = 'Saved. The report is rebuilt with the call\'s own numbers.';
+  } catch (e) { $('umsg').className = 'bad'; $('umsg').textContent = e.message; }
+  poll();
+}
+function drawResults() {
+  const r = st && st.run, box = $('res-now');
+  let html = '';
+  if (r && !running()) {
+    const rep = r.report;
+    html += '<div><b>' + esc(r.name) + '</b> · ' + esc(r.state) + (r.error ? ' · <span class="bad">' + esc(r.error) + '</span>' : '') + '</div>';
+    if (rep && rep.lines && rep.lines.length) html += '<ul class="lines">' + rep.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>';
+    else if (rep && rep.error) html += '<p class="bad">' + esc(rep.error) + '</p>';
+    else html += '<p class="muted">No report yet.</p>';
+    html += '<div class="btns"><a class="act" href="/abtest/report?run=' + encodeURIComponent(r.name) + '" target="_blank">Full report</a>' +
+            '<a class="act" href="/abtest/zip?run=' + encodeURIComponent(r.name) + '">Download results (.zip)</a></div>';
+  } else if (r) html = '<p class="muted">The result appears here when the test ends. The arms stay hidden until then, so ratings are blind.</p>';
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  $('up-box').hidden = !r || (myRole && myRole !== 'call' && r.your_role !== 'call');
+  const runs = (st && st.runs) || [];
+  const rhtml = runs.length ? runs.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + esc(x.primary || (x.report ? 'report ready' : 'no report')) + '</td><td>' +
+    (x.report ? '<a href="/abtest/report?run=' + encodeURIComponent(x.name) + '" target="_blank">report</a> · ' : '') +
+    '<a href="/abtest/zip?run=' + encodeURIComponent(x.name) + '">zip</a></td></tr>').join('') : '<tr><td colspan="3" class="muted">No runs yet</td></tr>';
+  if ($('runs').dataset.html !== rhtml) { $('runs').innerHTML = rhtml; $('runs').dataset.html = rhtml; }
+}
+
+// ---------------------------------------------------------------- status
+function drawStatus() {
+  const r = st && st.run, head = $('s-head'), clock = $('s-clock'), bar = $('s-bar'), sub = $('s-sub');
+  $('s-warn').textContent = st && !st.available ? (st.error || 'The Test page is not available on this gateway.') : '';
+  $('s-log').textContent = ((st && st.log) || []).join('\n');
+  clock.hidden = bar.hidden = true; sub.innerHTML = '';
+  $('start').hidden = running(); $('stop').hidden = !running();
+  if (st && !st.can_record) { $('record').checked = false; $('rec-row').hidden = true; }
+  document.querySelectorAll('#setup-card select, #setup-card input').forEach(e => e.disabled = running());
+  if (!r) { head.textContent = 'Idle: no test has run since the gateway started'; return; }
+  if (r.state === 'starting' || (r.state === 'running' && !r.phase)) {
+    head.textContent = 'Starting: warm-up (' + r.warmup_s + ' s, not scored)';
+  } else if (r.phase) {
+    const p = r.phase;
+    head.textContent = 'Running · phase ' + p.phase + ' of ' + r.n_phases + ' · round ' + p.round + ' of ' + r.rounds;
+    clock.hidden = false; clock.textContent = mmss(p.left_s) + ' left';
+    bar.hidden = false; bar.querySelector('i').style.width = Math.min(100, 100 * ((p.phase - 1) * p.phase_s + p.elapsed_s) / (r.n_phases * p.phase_s)) + '%';
+    sub.innerHTML = p.scored ? '<span class="tag scored">scored</span>' : '<span class="tag settle">settling, not scored yet</span>';
+  } else {
+    head.textContent = {done: 'Done', stopped: 'Stopped early', failed: 'Failed'}[r.state] || r.state;
+    head.textContent += ': ' + r.phases_done + ' of ' + r.n_phases + ' phases';
+  }
+  const seen = r.probe_seen || {};
+  const who = Object.keys(r.roles || {}).map(k => {
+    const s = seen[k], fresh = s && s.age_s < 10;
+    return '<span class="tag ' + (fresh ? 'scored' : 'settle') + '">' + esc(ROLE_NAME[k]) + ': ' + (s ? (fresh ? 'measuring' : 'quiet ' + Math.round(s.age_s) + ' s') : 'no page open') + '</span>';
+  }).join(' ');
+  if (running()) sub.innerHTML += ' ' + who;
+  if (r.record) sub.innerHTML += ' <span class="tag">dataset: ' + r.recorded + ' sessions</span>';
+  if ((r.warnings || []).length) $('s-warn').textContent = r.warnings.join(' · ');
+  if (r.error) $('s-warn').textContent = r.error;
+}
+
+let busy = false;
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    st = await (await fetch('/abtest-state', {cache: 'no-store'})).json();
+  } catch (e) { st = st || null; }
+  busy = false;
+  if (worker) worker.postMessage({cmd: 'post', post: running()});
+  drawStatus(); drawMe(); drawRate(); drawResults(); drawSend();
+}
+
+document.querySelectorAll('#roles button').forEach(b => b.onclick = () => pickRole(b.dataset.role));
+$('dl-go').onclick = startDownload; $('dl-stop').onclick = stopDownload;
+$('start').onclick = start; $('stop').onclick = stop;
+$('r-save').onclick = saveRating; $('r-phase').onchange = () => { ratePhasePicked = true; };
+$('up-go').onclick = upload;
+['rounds', 'phase-min'].forEach(id => $(id).oninput = eta);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && myRole && myRole !== 'watch') keepAwake(); });
+eta();
+poll().then(() => { loadDevices(); if (myRole && ROLE_NAME[myRole]) pickRole(myRole); });
+setInterval(poll, 1000);
+setInterval(loadDevices, 15000);
+</script>
+</body>
+</html>

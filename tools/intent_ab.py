@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""Real-network A/B test of "Prioritise my call / my device" (runbook: docs/INTENT_AB_TEST.md).
+
+Runs on the gateway laptop (or any device on VeriQoS-Lab); needs only the dashboard API, no sudo.
+While four real apps run at once (video call, YouTube, game, big download), it switches the gateway
+between settings ("arms") on a timer and records what the gateway saw:
+
+  off   VeriQoS off: CAKE removed, the network's normal queues      (POST /experiment {"mode": "none"})
+  auto  VeriQoS on, no priority                                      (POST /experiment {"mode": "auto"})
+  prio  VeriQoS on + "Prioritise my call" for the chosen device(s)   (auto, then POST /intent)
+  rules VeriQoS on + automatic protection, rules classifier         (POST /classifier {"mode": "rules", "release": true})
+  ml    VeriQoS on + automatic protection, ML classifier            (POST /classifier {"mode": "ml", "release": true})
+The rules/ml arms are the classifier impact test (docs/IMPACT_TEST_PLAN.md): --arms off,rules,ml, with
+detect.auto_protect = true. Each switch releases the previous arm's automatic protections, so nothing carries over.
+
+With --fixed D,U the "auto" and "prio" arms use a FIXED CAKE limit (POST /experiment {"mode": "fixed"}) instead of
+autorate. Set it below the line's real speed so the queue forms in CAKE, where priority can act; with autorate
+or a limit above the line, the queue sits upstream (phone, ISP) and priority cannot change anything.
+
+Each round runs every arm once, in a rotated order (so a slow drift of the line hits all arms alike).
+Each phase: switch, wait --settle-s (not scored), score the rest. The client probes (tools/ab_probe.py)
+and the call's own WebRTC stats are recorded on the devices; tools/intent_ab_report.py joins everything.
+
+  python3 tools/intent_ab.py --network hotspot \
+      --device call=10.42.0.23 --device game=10.42.0.31 --device stream=10.42.0.40 --device bulk=10.42.0.12 \
+      --prioritise call
+
+The console does not say which arm is running (observers stay blind); --show-arms prints it.
+Output: ~/veriqos-runs/intent-ab-<network>-<time>/ (setup.json, phases.json, samples.jsonl, per-phase
+gateway metrics, observations.csv to fill in). Everything is MEASURED; nothing is computed here.
+"""
+import argparse, csv, json, math, os, sys, time, urllib.error, urllib.request
+
+ARMS = {"off": "VeriQoS off (normal queues)", "auto": "VeriQoS on, no priority",
+        "prio": "VeriQoS on + Prioritise my call",
+        "rules": "VeriQoS on + automatic protection (rules)", "ml": "VeriQoS on + automatic protection (ML)"}
+CLASSIFIER_ARMS = ("rules", "ml")
+OBS_COLS = ["phase", "planned_start", "call_quality_1to5", "call_freeze_or_robot_voice", "youtube_quality",
+            "youtube_buffering", "game_lag_1to5", "notes"]
+
+
+class Api:
+    def __init__(self, base, timeout=5):
+        self.base, self.timeout = base.rstrip("/"), timeout
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # local gateway: no proxy
+
+    def call(self, method, path, body=None):
+        """-> (status, json). Network errors raise OSError."""
+        req = urllib.request.Request(self.base + path, method=method,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with self.opener.open(req, timeout=self.timeout) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.load(e)
+            except ValueError:
+                return e.code, {"error": str(e)}
+
+    def get(self, path):
+        code, js = self.call("GET", path)
+        if code != 200:
+            raise OSError(f"GET {path}: HTTP {code} {js}")
+        return js
+
+    def retry(self, method, path, body=None, tries=20, wait=1.0):
+        """Retry while the controller is busy checking another change (HTTP 409)."""
+        for i in range(tries):
+            code, js = self.call(method, path, body)
+            if code != 409:
+                return code, js
+            time.sleep(wait)
+        return code, js
+
+
+def rotation(arms, rnd):
+    """Round r runs the arms rotated by r (Latin square): each arm takes every position equally often."""
+    k = rnd % len(arms)
+    return arms[k:] + arms[:k]
+
+
+def parse_fixed(text):
+    """'8.5,4' -> (8.5, 4.0); None/'' -> None."""
+    if not text:
+        return None
+    try:
+        d, u = (float(x) for x in text.split(","))
+    except ValueError:
+        raise SystemExit(f"--fixed wants DOWN,UP in Mbit/s, e.g. 8.5,4 (got {text!r})")
+    if d <= 0 or u <= 0:
+        raise SystemExit("--fixed limits must be > 0")
+    return d, u
+
+
+def arm_names(fixed):
+    if not fixed:
+        return dict(ARMS)
+    lim = f"fixed {fixed[0]:g}/{fixed[1]:g} Mbit/s"
+    return {"off": ARMS["off"], "auto": f"VeriQoS {lim}, no priority",
+            "prio": f"VeriQoS {lim} + Prioritise my call",
+            "rules": f"VeriQoS {lim} + automatic protection (rules)",
+            "ml": f"VeriQoS {lim} + automatic protection (ML)"}
+
+
+def parse_devices(items):
+    roles = {}
+    for it in items:
+        if "=" not in it:
+            raise SystemExit(f"--device wants role=ip, got {it!r}")
+        role, ips = it.split("=", 1)
+        roles[role.strip()] = [x.strip() for x in ips.split(",") if x.strip()]
+    return roles
+
+
+def role_rates(devices, roles):
+    """/devices -> {role: rate dict} plus 'others' (every other device summed): extra load shows up."""
+    out, other = {}, {"down_mbit": 0.0, "up_mbit": 0.0, "n_active": 0}
+    for d in devices:
+        ips = {a["ip"] for a in d.get("addrs", [])}
+        rate = d.get("rate") or {}
+        role = next((r for r, want in roles.items() if ips & set(want)), None)
+        if role:
+            out[role] = {"down_mbit": rate.get("down_mbit"), "up_mbit": rate.get("up_mbit"),
+                         "source": rate.get("source"), "status": d.get("status"), "active": d.get("active"),
+                         "signal_dbm": (d.get("wifi") or {}).get("signal_dbm")}
+        elif d.get("active"):
+            other["down_mbit"] += rate.get("down_mbit") or 0.0
+            other["up_mbit"] += rate.get("up_mbit") or 0.0
+            other["n_active"] += 1
+    out["others"] = {k: round(v, 3) if isinstance(v, float) else v for k, v in other.items()}
+    return out
+
+
+class Runner:
+    def __init__(self, a, api, out, log=print, clock=time.time, sleep=time.sleep):
+        self.a, self.api, self.out, self.log, self.clock, self.sleep = a, api, out, log, clock, sleep
+        self.roles = parse_devices(a.device)
+        self.prio_hosts = [ip for r in a.prioritise.split(",") if r for ip in self.roles.get(r, [])]
+        self.samples = open(os.path.join(out, "samples.jsonl"), "a")
+        self.phases = []
+        self.offset = 0.0           # gateway clock - this clock (s); 0 when this runs on the gateway
+        self.fixed = parse_fixed(a.fixed)
+        self.stop = None            # optional threading.Event: the dashboard's Stop button (veriqos/abtest.py)
+        self.current = None         # the phase running now: {"phase", "round", "arm", "t_switch", "phase_s", "settle_s"}
+        self.on_phase = None        # optional callback(event "start"/"end", phase, round, phase_s): dataset recording
+
+    # -- helpers
+    def gw_now(self):
+        return self.clock() + self.offset
+
+    def measure_offset(self):
+        vals = []
+        for _ in range(5):
+            t1 = self.clock()
+            t = float(self.api.get("/health")["t"])
+            t2 = self.clock()
+            vals.append((t2 - t1, t - (t1 + t2) / 2))
+        vals.sort()
+        self.offset = vals[0][1]                           # the fastest request has the smallest error
+        return round(self.offset * 1000, 1), round(vals[0][0] * 1000, 1)
+
+    def event(self, phase_name, note=""):
+        try:
+            self.api.call("POST", "/run/event", {"kind": "phase", "phase": phase_name, "note": note, "who": "intent_ab"})
+        except OSError:
+            pass
+
+    def set_arm(self, arm):
+        """-> list of API replies (kept in phases.json as proof of what was asked and answered)."""
+        steps = []
+        if arm == "off":
+            steps.append(("POST /experiment none",) + self.api.retry("POST", "/experiment", {"mode": "none"}))
+        else:
+            if self.fixed:
+                body = {"mode": "fixed", "down_mbit": self.fixed[0], "up_mbit": self.fixed[1]}
+            else:
+                body = {"mode": "auto"}
+            steps.append((f"POST /experiment {body['mode']}",) + self.api.retry("POST", "/experiment", body))
+            if arm in CLASSIFIER_ARMS:
+                steps.append((f"POST /classifier {arm}",) + self.api.retry(
+                    "POST", "/classifier", {"mode": arm, "release": True, "who": "intent_ab"}))
+            if arm == "prio":
+                minutes = min(120, math.ceil(self.a.phase_s / 60) + 1)
+                steps.append(("POST /intent",) + self.api.retry(
+                    "POST", "/intent", {"hosts": self.prio_hosts, "minutes": minutes, "who": "intent_ab",
+                                        "device": self.a.prioritise}))
+        return [{"step": s, "code": c, "reply": r} for s, c, r in steps]
+
+    def poll(self, phase_idx):
+        row = {"t": round(self.gw_now(), 2), "phase": phase_idx}
+        try:
+            row["roles"] = role_rates(self.api.get("/devices").get("devices", []), self.roles)
+        except OSError as e:
+            row["devices_error"] = str(e)[:120]
+        try:
+            st = self.api.get("/status")
+            row["intent"] = st.get("intent")
+            row["limits_mbit"] = st.get("speed_limits_mbit")
+            row["checking"] = st.get("checking_change")
+            row["auto_protected"] = st.get("auto_protected")
+            row["policy"] = st.get("policy")
+        except OSError as e:
+            row["status_error"] = str(e)[:120]
+        self.samples.write(json.dumps(row) + "\n")
+        self.samples.flush()
+        return row
+
+    def save(self, name, path):
+        try:
+            js = self.api.get(path)
+        except OSError as e:
+            js = {"error": str(e)}
+        with open(os.path.join(self.out, name), "w") as f:
+            json.dump(js, f)
+        return js
+
+    def _hook(self, event, idx, rnd, phase_s, label):
+        """Scored phases only (not the idle baseline). Never told the arm, so a recording stays blind."""
+        if self.on_phase and idx > 0 and not label:
+            try:
+                self.on_phase(event, idx, rnd, phase_s)
+            except Exception as e:                   # noqa: BLE001  recording must never break the test
+                self.log(f"dataset recording, phase {idx} {event}: {e}")
+
+    def run_phase(self, idx, rnd, arm, phase_s, settle_s, label=None):
+        name = label or f"ab-{idx:02d}"
+        t_switch = self.gw_now()
+        replies = self.set_arm(arm)
+        self.event(name)
+        bad = [r for r in replies if r["code"] != 200]
+        shown = f" arm={arm}" if self.a.show_arms or label else ""
+        self.log(f"{time.strftime('%H:%M:%S')} phase {idx:02d} (round {rnd}){shown} started"
+                 + (f"  WARNING: {bad}" if bad else ""))
+        held = n = 0
+        self.current = {"phase": idx, "round": rnd, "arm": arm, "label": name, "t_switch": t_switch,
+                        "phase_s": phase_s, "settle_s": settle_s}
+        self._hook("start", idx, rnd, phase_s, label)
+        while self.gw_now() < t_switch + phase_s:
+            if self.stop is not None and self.stop.is_set():
+                break
+            row = self.poll(idx)
+            if self.gw_now() >= t_switch + settle_s:
+                n += 1
+                held += bool(row.get("intent"))
+            self.sleep(self.a.poll_s)
+        t_end = self.gw_now()
+        self._hook("end", idx, rnd, phase_s, label)
+        tag = f"{idx:02d}_{arm}"
+        self.save(f"metrics_{tag}.json", f"/metrics?since={t_switch}")
+        self.save(f"queue_{tag}.json", f"/queue-view?since={t_switch}")
+        pri = self.save(f"priority_{tag}.json", "/priority")
+        led = None
+        for r in replies:
+            if r["step"] == "POST /intent":
+                lid = (r["reply"] or {}).get("ledger_id")
+                led = next((e for e in pri.get("entries", []) if e.get("id") == lid), None)
+        ph = {"phase": idx, "round": rnd, "arm": arm, "label": name, "t_switch": round(t_switch, 2),
+              "t_score_from": round(t_switch + settle_s, 2), "t_end": round(t_end, 2), "replies": replies,
+              "intent_held_pct": round(100 * held / n, 1) if (arm == "prio" and n) else None,
+              "intent_ledger": None if not led else {"state": led.get("state"), "receipt": led.get("receipt"),
+                                                     "stages": [s.get("stage") for s in led.get("stages", [])]}}
+        self.phases.append(ph)
+        self.dump()
+        if arm == "prio" and ph["intent_held_pct"] is not None and ph["intent_held_pct"] < 90:
+            self.log(f"   note: priority was active only {ph['intent_held_pct']}% of phase {idx:02d} "
+                     f"({(ph['intent_ledger'] or {}).get('state')}); kept and flagged in the report")
+        return ph
+
+    def dump(self):
+        with open(os.path.join(self.out, "phases.json"), "w") as f:
+            json.dump(self.phases, f, indent=1)
+
+    def cleanup(self):
+        steps = [("DELETE", "/intent", None), ("POST", "/experiment", {"mode": "auto"})]
+        if any(x in CLASSIFIER_ARMS for x in getattr(self.a, "arms_list", [])):   # back to the default classifier
+            steps.append(("POST", "/classifier", {"mode": "rules", "release": True, "who": "intent_ab"}))
+        for m, p, b in steps:
+            try:
+                self.api.retry(m, p, b, tries=10)
+            except OSError as e:
+                self.log(f"cleanup {m} {p} failed: {e}  -> run it by hand")
+        self.event("idle", "intent_ab finished")
+        self.log("gateway back to VeriQoS auto, no priority")
+
+
+def preflight(api, roles, prio_roles, allow_auto_protect=False, arms=("off", "auto", "prio")):
+    """-> (info dict, list of problems that stop the run, list of warnings)."""
+    stop, warn = [], []
+    info = api.get("/info")
+    st = api.get("/status")
+    devs = api.get("/devices").get("devices", [])
+    auto_on = bool(st.get("detector") and st["detector"].get("auto_protect"))
+    if any(a in CLASSIFIER_ARMS for a in arms):
+        if not auto_on:
+            stop.append("the rules/ml arms need automatic protection: set detect.auto_protect true in the config "
+                        "and restart VeriQoS")
+        if "ml" in arms:
+            try:
+                cl = api.get("/flows").get("classifier") or {}
+            except OSError:
+                cl = {}
+            if not cl.get("ml_available"):
+                stop.append(f"the ml arm needs the ML model loaded: {cl.get('ml_error') or 'no classifier status'}")
+            else:
+                warn.append(f"ML model: {(cl.get('ml_model') or {}).get('file')}, call/game votes need confidence "
+                            f">= {(cl.get('ml_model') or {}).get('realtime_min_conf')}")
+        if any(a in ("auto", "prio") for a in arms):
+            stop.append("do not mix auto/prio arms with rules/ml arms: auto_protect would protect in 'auto' too")
+    elif auto_on and not allow_auto_protect:
+        stop.append("auto_protect is ON: the 'auto' arm would also protect the call. Set detect.auto_protect "
+                    "false in the config (or pass --allow-auto-protect and say so in the results).")
+    if st.get("intent"):
+        warn.append(f"an intent is active now ({st['intent']}); it will be cancelled")
+    if st.get("checking_change"):
+        warn.append(f"a change is being checked now ({st['checking_change']})")
+    for r in prio_roles:
+        if r not in roles:
+            stop.append(f"--prioritise {r}: no --device {r}=<ip> given")
+    seen = {a["ip"]: d for d in devs for a in d.get("addrs", [])}
+    for role, ips in roles.items():
+        hit = [ip for ip in ips if ip in seen]
+        if not hit:
+            warn.append(f"{role} ({', '.join(ips)}) not in the gateway's device list yet: is it on VeriQoS-Lab?")
+    return info, stop, warn
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--network", required=True, help="label of the WAN, e.g. hotspot or college")
+    p.add_argument("--api", default="http://10.42.0.1:8080")
+    p.add_argument("--device", action="append", default=[], help="role=ip (repeat): call, game, stream, bulk")
+    p.add_argument("--prioritise", default="call", help="role(s) the intent prioritises, comma separated")
+    p.add_argument("--arms", default="off,auto,prio")
+    p.add_argument("--rounds", type=int, default=6)
+    p.add_argument("--phase-s", type=int, default=120)
+    p.add_argument("--settle-s", type=int, default=30)
+    p.add_argument("--idle-s", type=int, default=60, help="idle baseline before the apps start (0 = skip)")
+    p.add_argument("--warmup-s", type=int, default=30, help="after the apps start, before round 1 (not scored)")
+    p.add_argument("--poll-s", type=float, default=2.0)
+    p.add_argument("--show-arms", action="store_true", help="print which arm runs (observers then are not blind)")
+    p.add_argument("--fixed", help="DOWN,UP Mbit/s: auto/prio arms use this fixed CAKE limit instead of autorate")
+    p.add_argument("--line", default="real", help="what the WAN line was, for the report, e.g. "
+                   "'real iPhone hotspot' or 'emulated 10 Mbit/s cap (tools/wan_cap.sh)'")
+    p.add_argument("--allow-auto-protect", action="store_true")
+    p.add_argument("--yes", action="store_true", help="do not wait for Enter at the prompts")
+    p.add_argument("--out")
+    a = p.parse_args()
+    arms = [x.strip() for x in a.arms.split(",") if x.strip()]
+    a.arms_list = arms
+    if any(x not in ARMS for x in arms) or not arms:
+        sys.exit(f"--arms must be from {', '.join(ARMS)}")
+    if a.settle_s >= a.phase_s:
+        sys.exit("--settle-s must be shorter than --phase-s")
+    api = Api(a.api)
+    roles = parse_devices(a.device)
+    prio_roles = [r for r in a.prioritise.split(",") if r]
+    try:
+        info, stop, warn = preflight(api, roles, prio_roles if "prio" in arms else [], a.allow_auto_protect, arms)
+    except OSError as e:
+        sys.exit(f"gateway API {a.api} not reachable: {e}\nIs VeriQoS running (router/veriqos-router.sh status)?")
+    for w in warn:
+        print("WARNING:", w)
+    if stop:
+        sys.exit("STOP: " + "\n      ".join(stop))
+    out = a.out or os.path.expanduser(f"~/veriqos-runs/intent-ab-{a.network}-{time.strftime('%Y%m%d-%H%M')}")
+    run, setup = prepare(a, api, arms, out, info, warn, prio_roles, roles)
+    ask = (lambda msg: print(msg)) if a.yes else (lambda msg: input(msg + "  [Enter] "))
+    execute(run, a, arms, ask)
+    print(f"DONE. Stop the apps and the probes. Copy each device's probe CSV (and webrtc dump) into\n  {out}\n"
+          f"then: python3 tools/intent_ab_report.py {out}")
+
+
+def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
+    """Run folder, Runner, setup.json. -> (runner, setup). Shared with the dashboard's Test page (abtest.py)."""
+    os.makedirs(out, exist_ok=False)
+    run = Runner(a, api, out, log=log)
+    off_ms, rtt_ms = run.measure_offset()
+    n_phases = a.rounds * len(arms)
+    total = a.idle_s + a.warmup_s + n_phases * a.phase_s
+    setup = {"tool": "intent_ab/1", "network": a.network, "args": {k: v for k, v in vars(a).items()
+                                                                   if isinstance(v, (str, int, float, bool, list, type(None)))},
+             "roles": roles, "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms,
+             "arm_names": arm_names(run.fixed),
+             "shaper": (f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
+             "gateway_info": info, "clock_offset_ms": off_ms, "clock_rtt_ms": rtt_ms,
+             "started_gateway_t": round(run.gw_now(), 2), "started_local": time.strftime("%Y-%m-%d %H:%M:%S %z"),
+             "n_phases": n_phases, "warnings": warn}
+    with open(os.path.join(out, "setup.json"), "w") as f:
+        json.dump(setup, f, indent=1)
+    log(f"Run folder: {out}\n{a.rounds} rounds x {len(arms)} arms x {a.phase_s} s (+ idle {a.idle_s} s, "
+        f"warm-up {a.warmup_s} s) = about {total / 60:.0f} min. Priority for: {', '.join(prio_roles)} "
+        f"= {', '.join(run.prio_hosts) or '-'}")
+    return run, setup
+
+
+def execute(run, a, arms, ask):
+    """Idle baseline, warm-up, then every round's phases in rotated order; always cleans up."""
+    n_phases = a.rounds * len(arms)
+    stopped = lambda: run.stop is not None and run.stop.is_set()
+    try:
+        idx = 0
+        if a.idle_s:
+            ask("IDLE BASELINE: probes running, but NO call, video, game or download on any test device.")
+            run.run_phase(0, 0, "rules" if any(x in CLASSIFIER_ARMS for x in arms) else "auto",
+                          a.idle_s, min(10, a.idle_s // 3), label="idle")
+        ask("START NOW on the test devices: the video call, the YouTube video, the game and the download.\n"
+            "Keep all four running until this script says DONE.")
+        run.set_arm("rules" if any(x in CLASSIFIER_ARMS for x in arms) else "auto")
+        run.event("warmup")
+        t_w = time.time()
+        while time.time() < t_w + a.warmup_s and not stopped():
+            run.sleep(min(1.0, a.warmup_s))
+        t0 = time.time()
+        with open(os.path.join(run.out, "observations.csv"), "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(OBS_COLS)
+            for i in range(n_phases):
+                w.writerow([i + 1, time.strftime("%H:%M:%S", time.localtime(t0 + i * a.phase_s))] +
+                           [""] * (len(OBS_COLS) - 2))
+        run.log("Observer schedule (phase -> planned start; arms are hidden): "
+                + ", ".join(f"{i + 1:02d} {time.strftime('%H:%M', time.localtime(t0 + i * a.phase_s))}"
+                            for i in range(n_phases)))
+        for rnd in range(1, a.rounds + 1):
+            for arm in rotation(arms, rnd - 1):
+                if stopped():
+                    raise KeyboardInterrupt
+                idx += 1
+                run.run_phase(idx, rnd, arm, a.phase_s, a.settle_s)
+    except KeyboardInterrupt:
+        run.log("stopped early: the phases finished so far are kept")
+    finally:
+        run.current = None
+        run.cleanup()
+        run.dump()
+        run.samples.close()
+
+
+if __name__ == "__main__":
+    main()

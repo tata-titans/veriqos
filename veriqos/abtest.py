@@ -1,0 +1,475 @@
+"""The dashboard's Test page (/test): run the A/B test from a browser, with no terminal on any client device.
+
+The gateway runs the same orchestrator as tools/intent_ab.py (Runner, prepare, execute) in a thread, talking to
+its own API, and builds the same report (tools/intent_ab_report.py) when the run ends. Client devices open /test in
+a browser and pick a role; the page measures there and posts here:
+  /abtest/probe    raw measurements, written as probe-<role>-web.csv (the same columns as tools/ab_probe.py;
+                   "http" = small HTTPS requests to the internet, "hop" = requests to the gateway, "dl" = Mbit/s of
+                   the in-browser download). Each batch also gives a clock reading (gateway clock - device clock).
+  /abtest/rate     blind ratings per phase -> observations.csv
+  /abtest/upload   the call's chrome://webrtc-internals dump -> webrtc-<role>.txt (the report is rebuilt)
+Everything of one run stays in one folder (~/veriqos-runs/test-<network>-<time>/ of the config file's owner), and
+/abtest/zip hands it out as one file. The arms stay hidden on the page while the run is going (blind ratings).
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import sys
+import threading
+import time
+import types
+import zipfile
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.join(os.path.dirname(HERE), "tools")
+if TOOLS not in sys.path:
+    sys.path.insert(0, TOOLS)
+import intent_ab as O              # noqa: E402
+import intent_ab_report as R       # noqa: E402
+
+ROLES = ("call", "game", "stream", "bulk")
+PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"]}
+RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
+               "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
+MAX_PROBE_ROWS = 2000            # per batch
+MAX_UPLOAD = 40 * 2 ** 20        # a long call's webrtc-internals dump is a few MB
+MAX_UNPACKED = 400 * 2 ** 20     # a gzipped dump, unpacked
+PROBE_KINDS = ("http", "hop", "dl")
+# "Also record as dataset": each role's device is recorded once per scored phase, as a dataset session
+REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download"}
+REC_APP = {"call": "meet", "game": "clash-royale", "stream": "youtube-chrome", "bulk": "browser-download"}
+REC_COLS = ["recording", "run", "phase", "round", "role", "device", "use_case", "app", "start", "status", "arm"]
+MIN_PHASE_S = 30                 # tests lower these two
+POLL_S = 2.0
+_SAFE = re.compile(r"[^a-z0-9_-]+")
+
+
+def slug(text, n=24):
+    return _SAFE.sub("-", str(text or "").lower()).strip("-")[:n] or "x"
+
+
+class AbTest:
+    def __init__(self, base_dir, api_url, uid=None, gid=None, error=None, clock=time.time, datarec=None,
+                 aliases=None):
+        self.base, self.api_url, self.uid, self.gid = base_dir, api_url, uid, gid
+        self.datarec, self.aliases = datarec, aliases      # dataset recorder (datarec.py); aliases() -> {ip: name}
+        self.error, self.clock = error, clock
+        self.lock = threading.Lock()
+        self.run = None              # {"dir", "name", "runner", "args", "arms", "roles", "started", "state", ...}
+        self.thread = None
+        self.writers = {}            # role -> csv file handle (probe-<role>-web.csv)
+        self.obs = {}                # phase -> {field: value}
+        self.log_lines = []
+
+    # ---------------------------------------------------------------- files
+    def _own(self, path):
+        if self.uid is not None:
+            try:
+                os.chown(path, self.uid, self.gid if self.gid is not None else -1)
+            except OSError:
+                pass
+
+    def _mkdirs(self, path):
+        os.makedirs(path, exist_ok=True)
+        p = path
+        while p.startswith(self.base) and p != os.path.dirname(p):
+            self._own(p)
+            if p == self.base:
+                break
+            p = os.path.dirname(p)
+
+    def _log(self, msg):
+        line = f"{time.strftime('%H:%M:%S')} {msg}"
+        with self.lock:
+            self.log_lines = (self.log_lines + [line])[-40:]
+
+    # ---------------------------------------------------------------- start / stop
+    def start(self, body):
+        """body: {"preset": classifier|intent, "devices": {role: ip}, "fixed": "8.5,3" or "", "rounds", "phase_s",
+        "settle_s", "warmup_s", "network", "line"} -> (code, reply)."""
+        if self.error:
+            return 503, {"error": self.error}
+        with self.lock:
+            if self.run and self.run["state"] in ("starting", "running"):
+                return 409, {"error": "a test is already running: stop it first"}
+        preset = body.get("preset", "classifier")
+        if preset not in PRESETS:
+            return 400, {"error": f"preset must be one of {', '.join(PRESETS)}"}
+        arms = list(PRESETS[preset])
+        devices = {r: str(ip).strip() for r, ip in (body.get("devices") or {}).items() if r in ROLES and str(ip).strip()}
+        if "call" not in devices:
+            return 400, {"error": "pick the call device"}
+        if len(set(devices.values())) != len(devices):
+            return 400, {"error": "each role needs its own device"}
+        try:
+            rounds = int(body.get("rounds", 6))
+            phase_s = int(body.get("phase_s", 180))
+            settle_s = int(body.get("settle_s", 45))
+            warmup_s = int(body.get("warmup_s", 30))
+        except (TypeError, ValueError):
+            return 400, {"error": "rounds, phase and settle must be whole numbers"}
+        if not (1 <= rounds <= 12 and MIN_PHASE_S <= phase_s <= 900 and 0 <= settle_s < phase_s and 0 <= warmup_s <= 600):
+            return 400, {"error": f"rounds 1-12, phase {MIN_PHASE_S}-900 s, settle shorter than the phase, warm-up <= 600 s"}
+        fixed = str(body.get("fixed") or "").strip() or None
+        try:
+            O.parse_fixed(fixed)
+        except SystemExit as e:
+            return 400, {"error": str(e)}
+        network = slug(body.get("network") or "lab")
+        a = types.SimpleNamespace(
+            network=network, api=self.api_url, device=[f"{r}={ip}" for r, ip in devices.items()],
+            prioritise="call", arms=",".join(arms), arms_list=arms, rounds=rounds, phase_s=phase_s,
+            settle_s=settle_s, idle_s=0, warmup_s=warmup_s, poll_s=POLL_S, show_arms=False, fixed=fixed,
+            line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None)
+        api = O.Api(self.api_url, timeout=10)
+        roles = O.parse_devices(a.device)
+        try:
+            info, stop, warn = O.preflight(api, roles, ["call"] if "prio" in arms else [], False, arms)
+        except OSError as e:
+            return 503, {"error": f"the gateway's own API did not answer: {e}"}
+        if stop:
+            return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}
+        record = bool(body.get("record", True)) and self.datarec is not None and not getattr(self.datarec, "error", None)
+        apps = {r: slug(((body.get("apps") or {}).get(r) or REC_APP[r]), 32) for r in devices}
+        names = {r: " ".join(str((body.get("names") or {}).get(r) or "").split())[:40] for r in devices}
+        name = f"test-{network}-{time.strftime('%Y%m%d-%H%M%S')}"
+        out = os.path.join(self.base, name)
+        self._mkdirs(self.base)
+        run = {"dir": out, "name": name, "args": a, "arms": arms, "roles": devices, "preset": preset,
+               "started": self.clock(), "state": "starting", "warnings": warn, "runner": None, "report": None,
+               "stop": threading.Event(), "n_phases": rounds * len(arms), "record": record, "apps": apps, "names": names,
+               "rec": [], "rec_live": {}}
+        with self.lock:
+            self.run, self.writers, self.obs, self.log_lines = run, {}, {}, []
+        self.thread = threading.Thread(target=self._work, args=(run, api, info, warn, roles), daemon=True)
+        self.thread.start()
+        return 200, {"status": "starting", "run": name, "warnings": warn, "recording": record,
+                     "minutes": round((warmup_s + rounds * len(arms) * phase_s) / 60)}
+
+    def _work(self, run, api, info, warn, roles):
+        a = run["args"]
+        try:
+            runner, _ = O.prepare(a, api, run["arms"], run["dir"], info, warn, a.prioritise.split(","), roles,
+                                  log=self._log)
+            runner.log = self._log
+            runner.stop = run["stop"]
+            if run["record"]:
+                runner.on_phase = lambda ev, idx, rnd, phase_s: self._record(run, ev, idx, rnd, phase_s)
+            with self.lock:
+                run["runner"], run["state"] = runner, "running"
+            self._own(run["dir"])
+            O.execute(runner, a, run["arms"], ask=lambda msg: self._log(msg.split("\n")[0]))
+            self._flush_obs(run)
+            with self.lock:
+                run["state"] = "stopped" if run["stop"].is_set() else "done"
+        except Exception as e:                          # noqa: BLE001  the page must show why, not hang
+            with self.lock:
+                run["state"], run["error"] = "failed", f"{type(e).__name__}: {e}"
+            self._log(f"test failed: {e}")
+        finally:
+            self._close_writers()
+            self._record_stop_all(run, "test ended")
+            self._write_rec(run, with_arms=True)
+            self.build_report(run)
+
+    # ---------------------------------------------------------------- dataset recording
+    def _record(self, run, ev, idx, rnd, phase_s):
+        """Runner hook: start one dataset session per role device when a scored phase starts, stop them at its end.
+        The recorder never learns the arm; the arm is added to dataset_sessions.csv only when the run is over."""
+        if ev == "end":
+            return self._record_stop_all(run, f"A/B test {run['name']} phase {idx}")
+        names = (self.aliases() if self.aliases else {}) or {}
+        for role, ip in run["roles"].items():
+            body = {"use_case": REC_USE_CASE[role], "device": ip, "app": run["apps"][role], "condition": "busy",
+                    "minutes": round(phase_s / 60 + 0.25, 2), "skip_gap": True,
+                    "alias": run["names"].get(role) or names.get(ip) or ""}   # the same names as the Dataset page
+            code, rep = self.datarec.start(body)
+            row = {"run": run["name"], "phase": idx, "round": rnd, "role": role, "device": ip,
+                   "use_case": body["use_case"], "app": body["app"], "start": round(self.clock(), 3), "arm": ""}
+            if code == 200:
+                ses = rep["session"]
+                row.update(recording=ses["recording"], status="recorded")
+                run["rec_live"][role] = ses["id"]
+            else:
+                row.update(recording="", status=f"not recorded: {rep.get('error')}")
+                self._log(f"dataset recording, phase {idx} {role}: {rep.get('error')}")
+            run["rec"].append(row)
+        self._write_rec(run)
+
+    def _record_stop_all(self, run, note):
+        if not self.datarec:
+            return
+        for role, sid in list(run.get("rec_live", {}).items()):
+            self.datarec.stop({"id": sid, "note": note})
+            run["rec_live"].pop(role, None)
+
+    def _write_rec(self, run, with_arms=False):
+        """dataset_sessions.csv in the run folder: the 'recording' column is what ml/own_cv.py --lockbox-list reads,
+        so these sessions can be scored once as fresh, held-out data before they ever join training."""
+        if not run.get("rec") or not os.path.isdir(run["dir"]):
+            return
+        if with_arms:
+            r = run.get("runner")
+            arm = {p["phase"]: p["arm"] for p in (r.phases if r else [])}
+            for row in run["rec"]:
+                row["arm"] = arm.get(row["phase"], "")
+        path = os.path.join(run["dir"], "dataset_sessions.csv")
+        with open(path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=REC_COLS)
+            w.writeheader()
+            w.writerows(run["rec"])
+        self._own(path)
+
+    def stop(self, body=None):
+        with self.lock:
+            run = self.run
+            if not run or run["state"] not in ("starting", "running"):
+                return 409, {"error": "no test is running"}
+            run["stop"].set()
+        self._log("stop pressed: finishing the current phase's files and cleaning up")
+        return 200, {"status": "stopping"}
+
+    # ---------------------------------------------------------------- client reports
+    def _run_for_writes(self):
+        """The run that may still receive client files: the running one, or the last one (late dumps/ratings)."""
+        with self.lock:
+            return self.run
+
+    def probe(self, ip, body):
+        """body: {"role", "rows": [[t, kind, target, value, lost, extra], ...], "sent_t": device clock}."""
+        run = self._run_for_writes()
+        if not run or run["state"] not in ("starting", "running"):
+            return 409, {"error": "no test is running"}
+        role = body.get("role")
+        if role not in ROLES:
+            return 400, {"error": f"role must be one of {', '.join(ROLES)}"}
+        rows = body.get("rows") or []
+        if not isinstance(rows, list) or len(rows) > MAX_PROBE_ROWS:
+            return 400, {"error": f"at most {MAX_PROBE_ROWS} rows per report"}
+        now = self.clock()
+        clean = []
+        for x in rows:
+            try:
+                t, kind, target, value, lost = float(x[0]), str(x[1]), str(x[2])[:40], x[3], int(bool(x[4]))
+            except (TypeError, ValueError, IndexError):
+                continue
+            if kind not in PROBE_KINDS:
+                continue
+            value = None if (value is None or lost) else round(float(value), 3)
+            clean.append([round(t, 3), kind, target, "" if value is None else value, lost, ""])
+        try:
+            sent = float(body.get("sent_t"))
+            clean.append([round(sent, 3), "clock", "gateway", round((now - sent) * 1000, 1), 0, ""])
+        except (TypeError, ValueError):
+            pass
+        with self.lock:
+            w = self.writers.get(role)
+            if w is None:
+                path = os.path.join(run["dir"], f"probe-{role}-web.csv")
+                os.makedirs(run["dir"], exist_ok=True)
+                f = open(path, "a", newline="")
+                if f.tell() == 0:
+                    f.write("# " + json.dumps({"role": role, "source": "browser (dashboard /test)", "ip": ip}) + "\n")
+                    csv.writer(f).writerow(["t", "kind", "target", "value", "lost", "extra"])
+                w = self.writers[role] = f
+                self._own(path)
+            csv.writer(w).writerows(clean)
+            w.flush()
+            run.setdefault("probe_seen", {})[role] = {"t": now, "ip": ip, "rows": len(clean)}
+        return 200, {"status": "saved", "rows": len(clean)}
+
+    def _close_writers(self):
+        with self.lock:
+            for f in self.writers.values():
+                try:
+                    f.close()
+                except OSError:
+                    pass
+            self.writers = {}
+
+    def rate(self, body):
+        """body: {"phase": n, <field>: value}. Ratings are blind: the page shows phase numbers only."""
+        run = self._run_for_writes()
+        if not run:
+            return 409, {"error": "no test yet"}
+        try:
+            ph = int(body.get("phase"))
+        except (TypeError, ValueError):
+            return 400, {"error": "phase must be a number"}
+        if not 1 <= ph <= run["n_phases"]:
+            return 400, {"error": f"phase must be 1-{run['n_phases']}"}
+        got = {}
+        for k, kind in RATE_FIELDS.items():
+            if k not in body:
+                continue
+            v = str(body[k]).strip()[:200]
+            if kind == "1-5" and v not in ("", "1", "2", "3", "4", "5"):
+                return 400, {"error": f"{k} must be 1-5"}
+            if kind == "yn" and v not in ("", "yes", "no"):
+                return 400, {"error": f"{k} must be yes or no"}
+            got[k] = v
+        with self.lock:
+            self.obs.setdefault(ph, {}).update(got)
+        self._flush_obs(run)
+        if run["state"] in ("done", "stopped"):
+            self.build_report(run)
+        return 200, {"status": "saved", "phase": ph, "rating": self.obs.get(ph)}
+
+    def _flush_obs(self, run):
+        path = os.path.join(run["dir"], "observations.csv")
+        if not os.path.isdir(run["dir"]):
+            return
+        old = {}
+        if os.path.exists(path):
+            with open(path, newline="") as f:
+                for row in csv.DictReader(f):
+                    try:
+                        old[int(row["phase"])] = row
+                    except (KeyError, ValueError):
+                        pass
+        with self.lock:
+            obs = {k: dict(v) for k, v in self.obs.items()}
+        with open(path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=O.OBS_COLS)
+            w.writeheader()
+            for ph in range(1, run["n_phases"] + 1):
+                row = {k: "" for k in O.OBS_COLS}
+                row.update({k: v for k, v in (old.get(ph) or {}).items() if k in O.OBS_COLS})
+                row.update(obs.get(ph, {}))
+                row["phase"] = ph
+                w.writerow(row)
+        self._own(path)
+
+    def upload(self, role, data):
+        """The call's chrome://webrtc-internals dump (raw bytes)."""
+        run = self._run_for_writes()
+        if not run:
+            return 409, {"error": "no test yet"}
+        if role not in ROLES:
+            return 400, {"error": f"role must be one of {', '.join(ROLES)}"}
+        if not data or len(data) > MAX_UPLOAD:
+            return 400, {"error": f"empty file, or larger than {MAX_UPLOAD // 2 ** 20} MB"}
+        if data[:2] == b"\x1f\x8b":                 # newer Chrome's "Compress result" (gzip): store it unpacked
+            try:
+                d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                data = d.decompress(data, MAX_UNPACKED)
+                if d.unconsumed_tail:
+                    return 400, {"error": f"the unpacked dump is larger than {MAX_UNPACKED // 2 ** 20} MB"}
+            except zlib.error:
+                return 400, {"error": "the compressed dump is damaged: download it again"}
+        try:
+            json.loads(data.decode("utf-8", "replace"))
+        except ValueError:
+            return 400, {"error": "not a webrtc-internals dump (expected the JSON file from 'Create dump')"}
+        path = os.path.join(run["dir"], f"webrtc-{role}.txt")
+        os.makedirs(run["dir"], exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        self._own(path)
+        self._log(f"WebRTC dump saved for {role} ({len(data) // 1024} KB)")
+        if run["state"] in ("done", "stopped"):
+            self.build_report(run)
+        return 200, {"status": "saved", "bytes": len(data)}
+
+    # ---------------------------------------------------------------- results
+    def build_report(self, run):
+        try:
+            if not os.path.exists(os.path.join(run["dir"], "phases.json")):
+                return
+            text, verdicts, out, _ = R.write_report([run["dir"]])
+            self._own(out)
+            self._own(os.path.splitext(out)[0] + "_phases.csv")
+            keep = ("**Primary", "**Guardrail", "Secondary", "Call in the priority lane", "Game in the priority lane", "Guardrail, false alarms",
+                    "- WARNING", "Priority held")
+            lines = [ln.strip().replace("**", "") for ln in text.splitlines() if ln.strip().startswith(keep)
+                     and "in 0 of 0 " not in ln]
+            with self.lock:
+                run["report"] = {"t": self.clock(), "lines": lines[:14]}
+        except Exception as e:                           # noqa: BLE001
+            with self.lock:
+                run["report"] = {"t": self.clock(), "error": f"report failed: {type(e).__name__}: {e}"}
+
+    def runs(self):
+        out = []
+        try:
+            names = sorted((n for n in os.listdir(self.base) if n.startswith(("test-", "intent-ab-"))), reverse=True)
+        except OSError:
+            names = []
+        for n in names[:20]:
+            d = os.path.join(self.base, n)
+            rep = os.path.join(d, "report.md")
+            head = None
+            if os.path.exists(rep):
+                with open(rep) as f:
+                    for ln in f:
+                        if ln.startswith("**Primary"):
+                            head = ln.strip().replace("**", "")
+                            break
+            out.append({"name": n, "report": os.path.exists(rep), "primary": head})
+        return out
+
+    def zip_bytes(self, name):
+        if not name or "/" in name or name.startswith(".") or not name.startswith(("test-", "intent-ab-")):
+            return None
+        d = os.path.join(self.base, name)
+        if not os.path.isdir(d):
+            return None
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for root, _, files in os.walk(d):
+                for fn in sorted(files):
+                    p = os.path.join(root, fn)
+                    if os.path.islink(p):
+                        continue
+                    z.write(p, os.path.join(name, os.path.relpath(p, d)))
+        return buf.getvalue()
+
+    def report_text(self, name):
+        if not name or "/" in name or not name.startswith(("test-", "intent-ab-")):
+            return None
+        p = os.path.join(self.base, name, "report.md")
+        try:
+            with open(p) as f:
+                return f.read()
+        except OSError:
+            return None
+
+    # ---------------------------------------------------------------- state for the page
+    def state(self, you=None):
+        now = self.clock()
+        with self.lock:
+            run = self.run
+            log = list(self.log_lines[-12:])
+            out = {"available": self.error is None, "error": self.error, "now": now, "you": you,
+                   "can_record": self.datarec is not None and not getattr(self.datarec, "error", None),
+                   "rec_apps": REC_APP,
+                   "presets": PRESETS, "roles": list(ROLES), "rate_fields": RATE_FIELDS, "log": log}
+            if run:
+                r = run["runner"]
+                cur = dict(r.current) if (r and r.current) else None
+                a = run["args"]
+                st = {"name": run["name"], "state": run["state"], "preset": run["preset"], "roles": run["roles"],
+                      "n_phases": run["n_phases"], "rounds": a.rounds, "phase_s": a.phase_s, "settle_s": a.settle_s,
+                      "warmup_s": a.warmup_s, "fixed": a.fixed, "line": a.line, "network": a.network,
+                      "started": run["started"], "warnings": run["warnings"], "error": run.get("error"),
+                      "report": run["report"], "phases_done": len(r.phases) if r else 0,
+                      "your_role": next((k for k, v in run["roles"].items() if v == you), None),
+                      "probe_seen": {k: {"age_s": round(now - v["t"], 1), "rows": v["rows"]}
+                                     for k, v in (run.get("probe_seen") or {}).items()},
+                      "rated": sorted(self.obs), "record": run.get("record", False),
+                      "recorded": sum(1 for x in run.get("rec", []) if x.get("recording"))}
+                if cur:
+                    el = now - cur["t_switch"]
+                    st["phase"] = {"phase": cur["phase"], "round": cur["round"],
+                                   "left_s": max(0, round(cur["phase_s"] - el)), "elapsed_s": round(el),
+                                   "phase_s": cur["phase_s"], "scored": el >= cur["settle_s"]}
+                    if run["state"] in ("done", "stopped", "failed"):
+                        st.pop("phase")
+                out["run"] = st
+        out["runs"] = self.runs()
+        return out

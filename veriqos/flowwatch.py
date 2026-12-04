@@ -89,6 +89,9 @@ class FlowWatch:
             self.overrides = {}
         # classifier switch: the config gives the start value; a dashboard switch is saved in state_dir
         self.ml, self.ml_error = ML.load(ml_model)
+        # confidence gate: a model file may ask for a stricter confidence before ITS call/game votes count
+        # (meta "rt_min_conf", chosen by ml/own_cv.py). Files without it behave exactly as before.
+        self.ml_rt_conf = ML.rt_min_conf(self.ml, RT_MIN_CONF)
         self.mode_path = os.path.join(state_dir, "classifier.json")
         self.mode, self.mode_t, self.agree, self.compared = "rules", time.time(), 0, 0
         try:
@@ -110,13 +113,21 @@ class FlowWatch:
         with self.lock:
             if mode != self.mode:
                 self.mode, self.mode_t, self.agree, self.compared = mode, time.time(), 0, 0
-                for v in self.flows.values():
-                    v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0, votes=[])
+                self._restart_decisions()
         tmp = self.mode_path + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"mode": mode, "t": round(time.time(), 3)}, f)
         os.replace(tmp, self.mode_path)
         return True, ""
+
+    def _restart_decisions(self):
+        """Every flow earns protection again from scratch (caller holds the lock)."""
+        for v in self.flows.values():
+            v.update(streak=0, rt_hits=0, sticky=None, bulk_run=0, votes=[])
+
+    def restart_decisions(self):
+        with self.lock:
+            self._restart_decisions()
 
     def classifier_status(self):
         m = self.ml
@@ -125,6 +136,7 @@ class FlowWatch:
                 "ml_model": None if not m else {"file": os.path.basename(m.path), "trees": len(m.trees),
                                                 "features": len(m.features), "window_s": ML.SUB_WINDOW_S,
                                                 "unknown_below": ML.UNKNOWN_BELOW,
+                                                "realtime_min_conf": self.ml_rt_conf,
                                                 "trained_on": m.meta.get("trained_on"),
                                                 "validation": m.meta.get("validation"),
                                                 "warning": m.meta.get("warning")},
@@ -288,8 +300,9 @@ class FlowWatch:
                         reasons = ["ML had no answer (too few packets per 1 s); rules used"] + list(reasons)
                 old = self.flows.get(key)
                 streak = old["streak"] + 1 if old and old["label"] == label else 1
+                need = self.ml_rt_conf if by == "ml" else RT_MIN_CONF
                 rt_hits = (old["rt_hits"] + 1 if old else 1) if (label in ("interactive", "video_call")
-                                                                   and conf >= RT_MIN_CONF) else 0
+                                                                   and conf >= need) else 0
                 sticky = old["sticky"] if old else None
                 bulk_run = (old["bulk_run"] + 1 if old else 1) if (label == "bulk" and conf >= 0.75) else 0
                 if sticky is None and rt_hits >= STREAK_NEEDED:
@@ -373,7 +386,8 @@ class FlowWatch:
                             "kept_as_realtime": bool(v["sticky"]) and not corrected,
                             "stable_windows": v["streak"], "why": v["reasons"],
                             "features": v.get("features", {}), "realtime_windows": v.get("rt_hits", 0),
-                            "windows_needed": STREAK_NEEDED, "min_confidence": RT_MIN_CONF,
+                            "windows_needed": STREAK_NEEDED,
+                            "min_confidence": self.ml_rt_conf if v.get("by") == "ml" else RT_MIN_CONF,
                             "age_s": round(time.time() - v["last"], 1),   # since the flow was last seen
                             "decided_by": v.get("by", "rules"), "rules": v.get("rules"), "ml": v.get("ml"),
                             "agree": (None if not v.get("ml") or not v.get("rules")
@@ -397,8 +411,9 @@ class FlowWatch:
             if corrected or v["sticky"] or v["label"] not in ("interactive", "video_call"):
                 continue
             flow = f"{key[1]} {key[0]}:{key[2]} <-> {key[3]}:{key[4]}"
-            if v["conf"] < RT_MIN_CONF:
-                why = f"confidence {v['conf']:.2f} below {RT_MIN_CONF:.2f}"
+            need = self.ml_rt_conf if v.get("by") == "ml" else RT_MIN_CONF
+            if v["conf"] < need:
+                why = f"confidence {v['conf']:.2f} below {need:.2f}"
             else:
                 why = f"stable in {v['rt_hits']} of {STREAK_NEEDED} required detector windows"
             out.append({"key": flow, "host": key[1], "label": v["label"], "reason": why})
