@@ -228,7 +228,7 @@ class TestOrchestrator(unittest.TestCase):
             O.main()
         gw.srv.shutdown()
         cls = [c[2] for c in gw.calls if c[:2] == ("POST", "/classifier")]
-        self.assertEqual([c["mode"] for c in cls], ["rules", "ml", "rules"])        # 2 arms + cleanup
+        self.assertEqual([c["mode"] for c in cls], ["rules", "rules", "ml", "rules"])   # warm-up, 2 arms, cleanup
         self.assertTrue(all(c["release"] is True for c in cls))
         self.assertEqual(gw.classifier, "rules")
         self.assertNotIn(("POST", "/intent"), [c[:2] for c in gw.calls])
@@ -326,6 +326,18 @@ def synth_run(prio_ms, auto_ms, off_ms, rounds=6, bulk_prio=13.0, offset_s=1.5, 
     return d, phases, offset_s
 
 
+def write_rtt_dump(d, phases, off, rtt_by_arm):
+    """A webrtc-internals dump whose call RTT (s) follows the arm of each phase (device clock = gateway - off)."""
+    t_a, t_b = phases[0]["t_switch"], phases[-1]["t_end"]
+    n = int(t_b - t_a) + 1
+    arm_at = lambda t: next((p["arm"] for p in phases if p["t_switch"] <= t < p["t_end"]), phases[-1]["arm"])
+    rtt = [rtt_by_arm[arm_at(t_a + i)] for i in range(n)]
+    stats = {"CP1-currentRoundTripTime": {"startTime": iso(t_a - off), "endTime": iso(t_a - off + n - 1),
+                                          "statsType": "candidate-pair", "values": json.dumps(rtt)}}
+    with open(os.path.join(d, "webrtc-call.txt"), "w") as f:
+        json.dump({"PeerConnections": {"1-1": {"stats": stats}}}, f)
+
+
 class TestReport(unittest.TestCase):
     def test_sign_flip(self):
         self.assertAlmostEqual(R.sign_flip_p([-5] * 6), 2 / 64)
@@ -346,9 +358,14 @@ class TestReport(unittest.TestCase):
     def test_classifier_run_ml_vs_off_and_lane_checks(self):
         lane = {"rules": {"call": ["10.42.0.23 udp:50000"]},
                 "ml": {"call": ["10.42.0.23 udp:50000"], "game": ["10.42.0.31 tcp:9339"]}}
-        d, _, _ = synth_run(prio_ms=60, auto_ms=62, off_ms=300, arms=("off", "rules", "ml"), lane=lane)
+        d, phases, off = synth_run(prio_ms=60, auto_ms=62, off_ms=300, arms=("off", "rules", "ml"), lane=lane)
+        # the probe is not the call's flow, so with classifier arms it never decides: no dump, no verdict
+        _, _, v, _ = R.report_run(R.load_run(d))
+        self.assertTrue(v.startswith("NO DATA"), v)
+        write_rtt_dump(d, phases, off, {"off": 0.300, "rules": 0.062, "ml": 0.060})
         txt, rows, v, g = R.report_run(R.load_run(d))
         self.assertTrue(v.startswith("HELPS"), v)                       # primary: ml vs off
+        self.assertIn("call RTT (WebRTC)", txt)
         self.assertIn("Primary (the call, ml vs off)", txt)
         self.assertIn("Secondary (the call, ml vs rules", txt)
         self.assertIn("Game in the priority lane, ml: in 6 of 6 phases", txt)

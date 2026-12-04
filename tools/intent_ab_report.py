@@ -22,7 +22,8 @@ Method (fixed before any data, see the runbook):
 import argparse, csv, glob, itertools, json, math, os, re, statistics
 from datetime import datetime
 
-PRIMARY_LAT = ("call.webrtc_rtt_ms", "call.udp_p95_ms")   # the call's own RTT; the probe only if no dump
+PRIMARY_LAT = ("call.webrtc_rtt_ms", "call.udp_p95_ms", "call.http_p95_ms")   # the call's own RTT; a probe only if no dump
+# (http = the browser probe of the dashboard's Test page: small HTTPS requests, TCP, so NOT in the UDP priority lane)
 PRIMARY_VID = "call.webrtc_video_kbps"
 PRIMARIES = set(PRIMARY_LAT) | {PRIMARY_VID}
 MIN_GAIN_MS = 10.0
@@ -213,7 +214,7 @@ def load_run(d):
 def probe_metrics(rows, t0, t1):
     out = {}
     win = [x for x in rows if t0 <= x["t"] < t1]
-    for kind in ("udp", "icmp", "hop"):
+    for kind in ("udp", "icmp", "hop", "http"):
         k = [x for x in win if x["kind"] == kind]
         if not k:
             continue
@@ -407,6 +408,9 @@ LABELS = {
     "icmp_p95_ms": ("ping to internet, p95 (NOT in the lane)", "ms", "lower"),
     "icmp_loss_pct": ("ping loss (NOT in the lane)", "%", "lower"),
     "hop_med_ms": ("Wi-Fi hop to gateway, median", "ms", "lower"),
+    "http_med_ms": ("HTTPS request to internet, median (browser probe)", "ms", "lower"),
+    "http_p95_ms": ("HTTPS request to internet, p95 (browser probe)", "ms", "lower"),
+    "http_loss_pct": ("HTTPS requests failed (browser probe)", "%", "lower"),
     "hop_p95_ms": ("Wi-Fi hop to gateway, p95", "ms", "lower"),
     "dl_med_mbit": ("download on the device, median", "Mbit/s", "higher"),
     "dl_p10_mbit": ("download on the device, p10 (slow seconds)", "Mbit/s", "higher"),
@@ -490,17 +494,22 @@ def ratio(rows, key, a, b):
 def judge_latency(rows, n_min, a="prio", b="auto"):
     """-> (state, text) for the call's round trip; state in helps / hurts / none / few / nodata."""
     key, pr = None, None
-    for k in PRIMARY_LAT:                       # the call's own RTT when the dump covers enough rounds
+    # The classifier protects the call's own flow (host, proto, port), never a probe's, so a probe would only
+    # measure the best-effort lane: with a rules/ml arm the call's own RTT (WebRTC dump) is the only primary.
+    keys = PRIMARY_LAT[:1] if {a, b} & {"rules", "ml"} else PRIMARY_LAT
+    for k in keys:                              # the call's own RTT when the dump covers enough rounds
         pr = paired(rows, k, a, b, "lower")
         if pr and pr["n"] >= n_min:
             key = k
             break
     if not key:
-        pr = next((x for x in (paired(rows, k, a, b, "lower") for k in PRIMARY_LAT) if x), None)
+        pr = next((x for x in (paired(rows, k, a, b, "lower") for k in keys) if x), None)
         if not pr:
-            return "nodata", "latency: no data"
+            return "nodata", ("latency: no data (upload the call's webrtc-internals dump: with automatic protection "
+                              "only the call's own flow is protected, so a probe cannot show it)"
+                              if keys is not PRIMARY_LAT else "latency: no data")
         return "few", f"latency: too few rounds ({pr['n']} < {n_min})"
-    name = "call RTT (WebRTC)" if key == PRIMARY_LAT[0] else "UDP probe p95"
+    name = {PRIMARY_LAT[0]: "call RTT (WebRTC)", PRIMARY_LAT[1]: "UDP probe p95"}.get(key, "browser HTTPS probe p95")
     gain, p, worse = -pr["median_diff"], (pr["p"] if pr["p"] is not None else 1.0), pr["n"] - pr["better"]
     txt = (f"latency, {name}: median change {pr['median_diff']:+.0f} ms, better in {pr['better']} of {pr['n']} "
            f"rounds, p = {p:.3f}")
@@ -535,7 +544,9 @@ def verdict(rows, n_min=5, a="prio", b="auto"):
     states = [s for s, _ in res]
     detail = "; ".join(t for _, t in res)
     if all(s == "nodata" for s in states):
-        return f"NO DATA: no call measurements in both {a} and {b} phases", res
+        hint = (" (upload the call's webrtc-internals dump: automatic protection protects the call's own flow, "
+                "so only the call's own stats can show it)") if {a, b} & {"rules", "ml"} else ""
+        return f"NO DATA: no call measurements in both {a} and {b} phases{hint}", res
     if "hurts" in states:
         head = "HURTS"
     elif "helps" in states:
@@ -653,17 +664,16 @@ def report_run(run):
     return "\n".join(L), rows, v, g
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("runs", nargs="+")
-    p.add_argument("--out", help="write the markdown report here (default: <first run>/report.md)")
-    a = p.parse_args()
-    parts, summary, all_rows = [], [], []
-    for d in a.runs:
+def write_report(runs, out=None):
+    """Report for one or more run folders -> (markdown text, [(network, verdict, guardrail)]). Writes <out> (default
+    <first run>/report.md) and <out stem>_phases.csv. Used by main() and by the dashboard's Test page (abtest.py)."""
+    parts, summary, all_rows, verdicts = [], [], [], []
+    for d in runs:
         run = load_run(d)
         txt, rows, v, g = report_run(run)
         parts.append(txt)
         summary.append(f"| {run['setup']['network']} | {v} | {g} |")
+        verdicts.append((run["setup"]["network"], v, g))
         for m in rows:
             all_rows.append(dict(m, network=run["setup"]["network"], run=os.path.basename(os.path.normpath(d))))
     head = ["# Prioritise my call: real-network A/B results", "",
@@ -675,7 +685,7 @@ def main():
             "results), better in all rounds but at most one, sign-flip p <= 0.10, and the other metric does not get "
             f"worse by the mirror rule. Guardrail: the bulk download keeps >= {GUARD_RATIO * 100:.0f}% of its speed.", "",
             "| Network | Primary verdict | Bulk guardrail |", "|---|---|---|"] + summary + [""]
-    out = a.out or os.path.join(a.runs[0], "report.md")
+    out = out or os.path.join(runs[0], "report.md")
     with open(out, "w") as f:
         f.write("\n".join(head + parts) + "\n")
     keys = sorted({k for m in all_rows for k in m}, key=lambda k: (k not in ("network", "run", "phase", "round", "arm"), k))
@@ -684,7 +694,16 @@ def main():
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(all_rows)
-    print("\n".join(head + parts))
+    return "\n".join(head + parts), verdicts, out, csv_path
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("runs", nargs="+")
+    p.add_argument("--out", help="write the markdown report here (default: <first run>/report.md)")
+    a = p.parse_args()
+    text, _, out, csv_path = write_report(a.runs, a.out)
+    print(text)
     print(f"\nwrote {out} and {csv_path}")
 
 

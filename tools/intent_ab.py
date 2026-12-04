@@ -141,6 +141,8 @@ class Runner:
         self.phases = []
         self.offset = 0.0           # gateway clock - this clock (s); 0 when this runs on the gateway
         self.fixed = parse_fixed(a.fixed)
+        self.stop = None            # optional threading.Event: the dashboard's Stop button (veriqos/abtest.py)
+        self.current = None         # the phase running now: {"phase", "round", "arm", "t_switch", "phase_s", "settle_s"}
 
     # -- helpers
     def gw_now(self):
@@ -222,7 +224,11 @@ class Runner:
         self.log(f"{time.strftime('%H:%M:%S')} phase {idx:02d} (round {rnd}){shown} started"
                  + (f"  WARNING: {bad}" if bad else ""))
         held = n = 0
+        self.current = {"phase": idx, "round": rnd, "arm": arm, "label": name, "t_switch": t_switch,
+                        "phase_s": phase_s, "settle_s": settle_s}
         while self.gw_now() < t_switch + phase_s:
+            if self.stop is not None and self.stop.is_set():
+                break
             row = self.poll(idx)
             if self.gw_now() >= t_switch + settle_s:
                 n += 1
@@ -347,55 +353,76 @@ def main():
     if stop:
         sys.exit("STOP: " + "\n      ".join(stop))
     out = a.out or os.path.expanduser(f"~/veriqos-runs/intent-ab-{a.network}-{time.strftime('%Y%m%d-%H%M')}")
+    run, setup = prepare(a, api, arms, out, info, warn, prio_roles, roles)
+    ask = (lambda msg: print(msg)) if a.yes else (lambda msg: input(msg + "  [Enter] "))
+    execute(run, a, arms, ask)
+    print(f"DONE. Stop the apps and the probes. Copy each device's probe CSV (and webrtc dump) into\n  {out}\n"
+          f"then: python3 tools/intent_ab_report.py {out}")
+
+
+def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
+    """Run folder, Runner, setup.json. -> (runner, setup). Shared with the dashboard's Test page (abtest.py)."""
     os.makedirs(out, exist_ok=False)
-    run = Runner(a, api, out)
+    run = Runner(a, api, out, log=log)
     off_ms, rtt_ms = run.measure_offset()
     n_phases = a.rounds * len(arms)
     total = a.idle_s + a.warmup_s + n_phases * a.phase_s
-    setup = {"tool": "intent_ab/1", "network": a.network, "args": vars(a), "roles": roles,
-             "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms, "arm_names": arm_names(run.fixed),
+    setup = {"tool": "intent_ab/1", "network": a.network, "args": {k: v for k, v in vars(a).items()
+                                                                   if isinstance(v, (str, int, float, bool, list, type(None)))},
+             "roles": roles, "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms,
+             "arm_names": arm_names(run.fixed),
              "shaper": (f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
              "gateway_info": info, "clock_offset_ms": off_ms, "clock_rtt_ms": rtt_ms,
              "started_gateway_t": round(run.gw_now(), 2), "started_local": time.strftime("%Y-%m-%d %H:%M:%S %z"),
-             "warnings": warn}
+             "n_phases": n_phases, "warnings": warn}
     with open(os.path.join(out, "setup.json"), "w") as f:
         json.dump(setup, f, indent=1)
-    print(f"Run folder: {out}\n{a.rounds} rounds x {len(arms)} arms x {a.phase_s} s (+ idle {a.idle_s} s, "
-          f"warm-up {a.warmup_s} s) = about {total / 60:.0f} min. Priority for: {', '.join(prio_roles)} "
-          f"= {', '.join(run.prio_hosts) or '-'}")
-    ask = (lambda msg: print(msg)) if a.yes else (lambda msg: input(msg + "  [Enter] "))
+    log(f"Run folder: {out}\n{a.rounds} rounds x {len(arms)} arms x {a.phase_s} s (+ idle {a.idle_s} s, "
+        f"warm-up {a.warmup_s} s) = about {total / 60:.0f} min. Priority for: {', '.join(prio_roles)} "
+        f"= {', '.join(run.prio_hosts) or '-'}")
+    return run, setup
+
+
+def execute(run, a, arms, ask):
+    """Idle baseline, warm-up, then every round's phases in rotated order; always cleans up."""
+    n_phases = a.rounds * len(arms)
+    stopped = lambda: run.stop is not None and run.stop.is_set()
     try:
         idx = 0
         if a.idle_s:
             ask("IDLE BASELINE: probes running, but NO call, video, game or download on any test device.")
-            run.run_phase(0, 0, "auto", a.idle_s, min(10, a.idle_s // 3), label="idle")
+            run.run_phase(0, 0, "rules" if any(x in CLASSIFIER_ARMS for x in arms) else "auto",
+                          a.idle_s, min(10, a.idle_s // 3), label="idle")
         ask("START NOW on the test devices: the video call, the YouTube video, the game and the download.\n"
             "Keep all four running until this script says DONE.")
-        run.set_arm("auto")
+        run.set_arm("rules" if any(x in CLASSIFIER_ARMS for x in arms) else "auto")
         run.event("warmup")
-        run.sleep(a.warmup_s)
+        t_w = time.time()
+        while time.time() < t_w + a.warmup_s and not stopped():
+            run.sleep(min(1.0, a.warmup_s))
         t0 = time.time()
-        with open(os.path.join(out, "observations.csv"), "w", newline="") as f:
+        with open(os.path.join(run.out, "observations.csv"), "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(OBS_COLS)
             for i in range(n_phases):
                 w.writerow([i + 1, time.strftime("%H:%M:%S", time.localtime(t0 + i * a.phase_s))] +
                            [""] * (len(OBS_COLS) - 2))
-        print("Observer schedule (phase -> planned start; arms are hidden): "
-              + ", ".join(f"{i + 1:02d} {time.strftime('%H:%M', time.localtime(t0 + i * a.phase_s))}"
-                          for i in range(n_phases)))
+        run.log("Observer schedule (phase -> planned start; arms are hidden): "
+                + ", ".join(f"{i + 1:02d} {time.strftime('%H:%M', time.localtime(t0 + i * a.phase_s))}"
+                            for i in range(n_phases)))
         for rnd in range(1, a.rounds + 1):
             for arm in rotation(arms, rnd - 1):
+                if stopped():
+                    raise KeyboardInterrupt
                 idx += 1
                 run.run_phase(idx, rnd, arm, a.phase_s, a.settle_s)
     except KeyboardInterrupt:
-        print("\nstopped early: the phases finished so far are kept")
+        run.log("stopped early: the phases finished so far are kept")
     finally:
+        run.current = None
         run.cleanup()
         run.dump()
         run.samples.close()
-    print(f"DONE. Stop the apps and the probes. Copy each device's probe CSV (and webrtc dump) into\n  {out}\n"
-          f"then: python3 tools/intent_ab_report.py {out}")
 
 
 if __name__ == "__main__":

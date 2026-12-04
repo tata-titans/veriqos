@@ -42,6 +42,7 @@ import runner as RUN
 import queueview
 import recordingview
 import datarec
+import abtest
 import clientprobe
 import qtelemetry
 import runctx
@@ -273,6 +274,7 @@ class Controller:
         self.floor = None                    # bulk-floor guard state
         self.watch = None                    # live detector (FlowWatch) if enabled
         self.datarec = None                  # dataset recording from the dashboard (datarec.py), taps the detector
+        self.abtest = None                   # the A/B test run from the dashboard's Test page (abtest.py)
         self.state_dir = a.state_dir
         os.makedirs(self.state_dir, exist_ok=True)
         self.policy = {"autorate": True}
@@ -1682,6 +1684,9 @@ class Controller:
         if self.watch:
             self.watch.tap = self.datarec.feed
             threading.Thread(target=self.datarec.run, daemon=True).start()
+        bind = self.cfg.get("api_bind", "127.0.0.1")
+        own_api = f"http://{'127.0.0.1' if bind in ('0.0.0.0', '', '::') else bind}:{int(self.cfg.get('api_port', 8080))}"
+        self.abtest = abtest.AbTest(os.path.join(os.path.dirname(folder), "veriqos-runs"), own_api, uid, gid)
         if self.cfg.get("inventory", {}).get("enabled", True) and not RUNNER.remote:
             inv = self.cfg.get("inventory", {})
             self.inventory = Inventory(self.cfg["lan_dev"], self.lan, self.state_dir, RUNNER,
@@ -1774,12 +1779,67 @@ def make_handler(ctl):
             except ValueError:
                 return None
 
+        def client_ip(self):
+            ip = self.client_address[0]
+            return ip[7:] if ip.startswith("::ffff:") else ip       # IPv4 seen through an IPv6 socket
+
+        def send_bytes(self, data, ctype, filename=None):
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.end_headers()
+            self.wfile.write(data)
+
+        def abtest_get(self, u):
+            t = getattr(ctl, "abtest", None)
+            if u.path == "/abtest/ping":                 # the browser probe's "hop" target: answer at once
+                return self.reply(200, {"t": time.time()})
+            if not t:
+                return self.reply(503, {"error": "the controller is starting"})
+            name = urllib.parse.parse_qs(u.query).get("run", [""])[0]
+            if u.path == "/abtest-state":
+                you = self.client_ip()
+                return self.reply(200, t.state(you if datarec.C.is_home(you, getattr(ctl, "lan", None) or []) else None))
+            if u.path == "/abtest/zip":
+                data = t.zip_bytes(name)
+                return self.send_bytes(data, "application/zip", f"{name}.zip") if data else \
+                    self.reply(404, {"error": "no such run"})
+            if u.path == "/abtest/report":
+                text = t.report_text(name)
+                return self.send_bytes(text.encode(), "text/plain; charset=utf-8") if text else \
+                    self.reply(404, {"error": "no report for this run yet"})
+            return self.reply(404, {"error": "not found"})
+
+        def abtest_post(self):
+            t = getattr(ctl, "abtest", None)
+            if not t:
+                return self.reply(503, {"error": "the controller is starting"})
+            u = urllib.parse.urlsplit(self.path)
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            if u.path == "/abtest/upload":               # raw file: the webrtc-internals dump
+                if n <= 0 or n > abtest.MAX_UPLOAD:
+                    return self.reply(400, {"error": f"file must be 1 byte to {abtest.MAX_UPLOAD // 2 ** 20} MB"})
+                role = urllib.parse.parse_qs(u.query).get("role", ["call"])[0]
+                return self.reply(*t.upload(role, self.rfile.read(n)))
+            if n > 512 * 1024:
+                return self.reply(413, {"error": "report too large"})
+            try:
+                b = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self.reply(400, {"error": "bad JSON"})
+            fn = {"/abtest/start": t.start, "/abtest/stop": t.stop, "/abtest/rate": t.rate,
+                  "/abtest/probe": lambda body: t.probe(self.client_ip(), body)}.get(u.path)
+            return self.reply(*fn(b)) if fn else self.reply(404, {"error": "not found"})
+
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
-            if u.path in ("/", "/dashboard", "/queues", "/dataset"):  # the dashboard pages (job 7): static files
+            if u.path in ("/", "/dashboard", "/queues", "/dataset", "/test"):  # the dashboard pages (job 7): static files
                 try:
                     page_path = os.path.join(os.path.dirname(DASHBOARD), {"/queues": "queues.html",
-                                             "/dataset": "dataset.html"}.get(u.path, "dashboard.html"))
+                                             "/dataset": "dataset.html", "/test": "test.html"}.get(u.path, "dashboard.html"))
                     with open(page_path, "rb") as page_file:
                         page = page_file.read()
                 except OSError:
@@ -1810,6 +1870,8 @@ def make_handler(ctl):
                 you = you[7:] if you.startswith("::ffff:") else you   # IPv4 seen through an IPv6 socket
                 you = you if datarec.C.is_home(you, getattr(ctl, "lan", None) or []) else None  # only a home device can record itself
                 return self.reply(code, dict(terminal, dashboard=dash, you=you))   # the page picks "this device"
+            if u.path.startswith("/abtest"):             # the Test page (abtest.py): own lock, outside ctl.lock
+                return self.abtest_get(u)
             if u.path == "/queue-state":
                 host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
                 return self.reply(*queueview.inspect(ctl, RUNNER, host))
@@ -1891,6 +1953,8 @@ def make_handler(ctl):
                     self.reply(404, {"error": "not found"})
 
         def do_POST(self):
+            if self.path.startswith("/abtest/"):          # own body limits (probe batches, file upload), own lock
+                return self.abtest_post()
             b = self.body()
             if b is None:
                 return self.reply(400, {"error": "bad JSON"})

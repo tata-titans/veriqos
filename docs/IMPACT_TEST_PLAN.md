@@ -80,7 +80,40 @@ on Abhi's iPhone, YouTube 4K on Jay, a 4-stream download on a second laptop (`ab
   each phase the game spent in the priority lane per arm; and the false-alarm guardrail (any YouTube/download host
   auto-protected in an `ml` phase = FAIL). CAKE's own per-class delay is in the per-arm table.
 
-## Commands for Test 2 (gateway, after merging and `git pull`)
+## Easiest: run Test 2 from the dashboard's Test page (`http://10.42.0.1:8080/test`)
+No terminal on any client and no files to pass around. The gateway runs the same orchestrator and report as the
+commands below, and keeps everything of a run in `~/veriqos-runs/test-<network>-<time>/`.
+
+1. **Gateway, once:** start VeriQoS with the capped config below (auto_protect on, `own_gw` loaded) and
+   `sudo tools/wan_cap.sh on 10`.
+2. **Each test device** opens `/test` and taps what it does. **Call** (Mac): measures delay to the internet and the
+   Wi-Fi hop. **Game** (iPhone) / **YouTube** (Jay): a light Wi-Fi hop check. **Download** (second laptop): the page
+   itself runs a 4-stream download, so press "Start download". Then start the real activities yourself (the Meet call
+   with the other party on mobile data, a Clash Royale match, a 4K video). Keep the tabs open.
+3. **Any device:** in "Set up and start", choose the four devices (the dropdowns list what the gateway sees), keep
+   8.5 / about 70% of the uplink, 6 rounds of 3 min, then press **Start test**. The preflight refuses to start if
+   automatic protection is off, the ML model did not load, or a role is missing.
+4. **While it runs**, the page shows only "phase 7 of 18 · round 3 · 1:42 left" and whether each device is still
+   measuring. The arms stay hidden, so anyone can rate each phase blind (call quality, freezes, game lag, YouTube).
+5. **At the end:** on the call Mac, before hanging up, save `chrome://webrtc-internals` ("Create dump", then
+   "Download the PeerConnection updates and stats data") and upload it on the page. The report rebuilds with it.
+   Then "Download results (.zip)" and `sudo tools/wan_cap.sh off`.
+
+**What the test never does** (so the model cannot "know" it is being tested): the classifier only ever sees packets
+(size, timing, direction). The roles, phase numbers and device choices on the page are used only for scoring. With
+the classifier preset the gateway receives nothing but "switch to off / rules / ml, and drop every automatic
+protection so each flow is decided afresh" (`POST /experiment`, `POST /classifier {"release": true}`). No device
+address reaches the decision logic, and no `/intent` is sent (`tests/test_abtest.py` checks this). The page's own
+probes and download are ordinary traffic: if the model put the download or YouTube in the priority lane, that is
+reported as a false alarm and fails the guardrail.
+
+**Why the WebRTC dump is required for this preset:** automatic protection covers the call's own flow (host, protocol,
+port), not the page's probe, so the probe measures the best-effort lane next to the call. The call primary for
+`rules`/`ml` arms therefore uses the call's own WebRTC RTT and received video bitrate only (rule set 4 Dec 2026, before
+any data). Without the dump the primary is reported as NO DATA. For the `"Prioritise my call"` preset (off / auto /
+prio) the whole device is prioritised, so the probe can still stand in, as before.
+
+## Commands for Test 2 (the same from a terminal; gateway, after merging and `git pull`)
 ```sh
 cd ~/veriqos
 CFG=configs/laptop-router-capped.json
