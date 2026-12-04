@@ -40,6 +40,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config as CFG
 import runner as RUN
 import queueview
+import recordingview
+import datarec
 import clientprobe
 import qtelemetry
 import runctx
@@ -270,6 +272,7 @@ class Controller:
         self.auto_pause_until = 0.0
         self.floor = None                    # bulk-floor guard state
         self.watch = None                    # live detector (FlowWatch) if enabled
+        self.datarec = None                  # dataset recording from the dashboard (datarec.py), taps the detector
         self.state_dir = a.state_dir
         os.makedirs(self.state_dir, exist_ok=True)
         self.policy = {"autorate": True}
@@ -1655,6 +1658,13 @@ class Controller:
                 print(self.watch.ml_error)
             self.watch.start()
             self.flow_log = open(os.path.join(self.a.logdir, "flows.jsonl"), "w")
+        folder, uid, gid = datarec.resolve_dir(self.cfg.get("dataset_dir"), getattr(self.a, "config", None))
+        self.datarec = datarec.DatasetRecorder(
+            folder, self.lan, uid, gid,
+            error=None if self.watch else "dataset recording needs the live detector (detect.enabled: true)")
+        if self.watch:
+            self.watch.tap = self.datarec.feed
+            threading.Thread(target=self.datarec.run, daemon=True).start()
         if self.cfg.get("inventory", {}).get("enabled", True) and not RUNNER.remote:
             inv = self.cfg.get("inventory", {})
             self.inventory = Inventory(self.cfg["lan_dev"], self.lan, self.state_dir, RUNNER,
@@ -1707,6 +1717,8 @@ class Controller:
             self.marker.clear_all()
             if self.watch:
                 self.watch.running = False
+            if self.datarec:
+                self.datarec.shutdown()          # sessions still running are saved, noted as cut short
             self.decide("stop", "controller stopped; priorities removed, CAKE left on at last limits (safe state)")
             try:
                 os.remove(os.path.join(self.state_dir, "heartbeat.json"))   # clean stop: watchdog stands down
@@ -1747,9 +1759,10 @@ def make_handler(ctl):
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
-            if u.path in ("/", "/dashboard", "/queues"):            # the dashboard page (job 7): one static file
+            if u.path in ("/", "/dashboard", "/queues", "/dataset"):  # the dashboard pages (job 7): static files
                 try:
-                    page_path = os.path.join(os.path.dirname(DASHBOARD), "queues.html") if u.path == "/queues" else DASHBOARD
+                    page_path = os.path.join(os.path.dirname(DASHBOARD), {"/queues": "queues.html",
+                                             "/dataset": "dataset.html"}.get(u.path, "dashboard.html"))
                     with open(page_path, "rb") as page_file:
                         page = page_file.read()
                 except OSError:
@@ -1772,6 +1785,14 @@ def make_handler(ctl):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return self.wfile.write(js)
+            if u.path == "/dataset-state":               # outside the lock: datarec has its own; file read only
+                code, terminal = recordingview.read(ctl.state_dir)
+                dash = ctl.datarec.state() if getattr(ctl, "datarec", None) else \
+                    {"available": False, "error": "the controller is starting"}
+                you = self.client_address[0]
+                you = you[7:] if you.startswith("::ffff:") else you   # IPv4 seen through an IPv6 socket
+                you = you if datarec.C.is_home(you, getattr(ctl, "lan", None) or []) else None  # only a home device can record itself
+                return self.reply(code, dict(terminal, dashboard=dash, you=you))   # the page picks "this device"
             if u.path == "/queue-state":
                 host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
                 return self.reply(*queueview.inspect(ctl, RUNNER, host))
@@ -1858,6 +1879,12 @@ def make_handler(ctl):
                 return self.reply(400, {"error": "bad JSON"})
             if self.path == "/line":
                 return self.reply(*ctl.line_proxy("POST", b))
+            if self.path in ("/dataset/start", "/dataset/stop", "/dataset/mark", "/dataset/delete"):   # own lock
+                if not getattr(ctl, "datarec", None):
+                    return self.reply(503, {"error": "the controller is starting"})
+                fn = {"/dataset/start": ctl.datarec.start, "/dataset/stop": ctl.datarec.stop,
+                      "/dataset/mark": ctl.datarec.mark, "/dataset/delete": ctl.datarec.delete}[self.path]
+                return self.reply(*fn(b))
             if self.path == "/client-probe":             # outside the controller lock: own lock
                 return self.reply(*ctl.api_client_probe(self.client_address[0], b))
             if self.path == "/device-alias":

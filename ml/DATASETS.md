@@ -9,6 +9,7 @@ registration. Everything below was read off the official pages on that date.
 | 1 | ISCX VPN-nonVPN 2016 (UNB CIC) | https://unb.ca/cic/datasets/vpn.html | No formal licence. "Publicly available for researchers" and you must cite the paper. | Main training set (non-VPN PCAPs) |
 | 2 | VNAT (MIT Lincoln Laboratory) | https://www.ll.mit.edu/r-d/datasets/vpnnonvpn-network-application-traffic-dataset-vnat | No licence stated on the page. Download is free with no registration. | Second, independent set; cross-dataset test |
 | 3 | CESNET-QUIC22 (optional) | https://zenodo.org/records/10728760 | **CC BY 4.0** (attribution required) | Optional QUIC streaming test |
+| 0 | Own gateway recordings (`docs/OWN_DATASET.md`) | recorded by the team on the VeriQoS gateway | **Ours.** Team devices only, with consent; header fields only, remote addresses hashed; raw files never in Git | Training + the lockbox test |
 | 4 | Purdue VCA (PAM 2026) | https://www.cs.purdue.edu/homes/fahmy/datasets/VCAPurdue/ | **No licence or terms of use stated** on the page or its parent folder (checked 27 Nov 2026). Free download, no registration. Used for research and testing only, with the paper cited; questions go to the contact author named on the page. | Video calls (Zoom, Meet, Teams, Webex) for the `call` class |
 
 Dropped:

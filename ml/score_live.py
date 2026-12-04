@@ -8,13 +8,14 @@ activities.csv (written by hand during the session, local clock of the gateway, 
     14:02:00,14:07:30,10.42.0.23,meet call camera on,call
     14:10:00,14:16:00,10.42.0.23,youtube chrome,streaming
     ...
-label is one of call, streaming, bulk, interactive (game), or skip.
+label is one of call, streaming, bulk, interactive (game), web (browsing), or skip.
+ml/record_session.py writes this file for you (extra columns are ignored here).
 
 Each flows.jsonl line is one 2-second detector step with every flow's rules answer and ML answer, whichever
 classifier was switched on. For each flow and each classifier this script replays the gateway's protection rule
 (veriqos/flowwatch.py: interactive or video_call at confidence >= 0.60 in 2 steps in a row, then sticky; 5
 confident bulk steps in a row release it) and reports, per activity label:
-    A  streaming / bulk flows ever protected        (lower is better)
+    A  streaming / bulk / web flows ever protected  (lower is better)
     B  call / interactive flows ever protected      (higher is better)
     C  call flows protected in >= 50% of their steps
 A flow gets the label of the activity whose time window and device contain most of its steps.
@@ -118,7 +119,8 @@ def main():
         return sum(r[key] for r in rows if sel(r)), sum(1 for r in rows if sel(r))
 
     lines = ["| check | rules | ML |", "|---|---|---|"]
-    for name, sel, key in (("A: streaming+bulk flows ever protected", lambda r: r["label"] in ("streaming", "bulk"), "ever"),
+    for name, sel, key in (("A: streaming+bulk+web flows ever protected",
+                            lambda r: r["label"] in ("streaming", "bulk", "web"), "ever"),
                            ("B: call+interactive flows ever protected", lambda r: r["label"] in ("call", "interactive"), "ever")):
         (rp, n), (mp, _) = count(sel, f"rules_{key}"), count(sel, f"ml_{key}")
         lines.append(f"| {name} | {rp} of {n} | {mp} of {n} |")

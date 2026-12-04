@@ -42,7 +42,9 @@ STUN_COOKIE = 0x2112A442
 
 # Columns that are NOT model features (metadata / port-baseline only)
 META_COLS = ["dataset", "session_id", "file", "flow_id", "window", "label",
-             "app", "sport", "dport", "n_flow_pkts", "segment", "vpn"]
+             "app", "sport", "dport", "n_flow_pkts", "segment", "vpn",
+             # own recordings (prepare_own.py): text columns for splits by day / device, never features
+             "day", "device", "condition", "activity", "recording", "split"]
 SEG_STEP = 30.0     # s; long flows are also sampled at later starting points ...
 MAX_SEGS = 20       # ... at most this many per flow, spread evenly over the flow
 # Feature groups so experiments can switch them on/off

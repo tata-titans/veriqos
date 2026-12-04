@@ -1,0 +1,20 @@
+block,device,app,activity,label,minutes,condition
+1,laptop-b,zoom,"Zoom call, camera on",call,4,quiet
+2,laptop-b,teams,"Teams call, camera on",call,4,quiet
+3,phone-b,whatsapp,"WhatsApp voice call",call,4,quiet
+4,laptop-a,youtube-chrome,"YouTube in Chrome, 4K if possible",streaming,4,quiet
+5,phone-b,hotstar,"JioHotstar",streaming,4,quiet
+6,laptop-a,prime,"Prime Video in the browser",streaming,4,quiet
+7,phone-a,codm,"Call of Duty Mobile match",interactive,5,quiet
+8,laptop-b,pc-game,"Online PC game (Valorant / CS2 / any real-time multiplayer)",interactive,5,quiet
+9,laptop-a,steam,"Steam / Epic game download",bulk,3,quiet
+10,phone-b,photo-backup,"Google Photos / iCloud photo backup",bulk,3,quiet
+11,laptop-b,web-mail,"Gmail + Google Docs browsing",web,3,quiet
+12,phone-a,web-shopping,"Amazon / Flipkart in the browser",web,3,quiet
+13,laptop-b,zoom,"Zoom call while YouTube plays",call,5,busy
+13,laptop-a,youtube-chrome,"YouTube in Chrome during a call",streaming,5,busy
+14,phone-a,codm,"COD Mobile match while a download runs",interactive,5,busy
+14,laptop-a,steam,"Steam download during a game",bulk,5,busy
+15,phone-b,meet,"Google Meet call (phone app) while a download runs",call,5,busy
+15,laptop-b,ubuntu-iso,"Ubuntu ISO download during a call",bulk,5,busy
+16,laptop-a,discord,"Discord voice + video call",call,4,quiet
