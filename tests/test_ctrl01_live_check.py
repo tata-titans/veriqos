@@ -91,6 +91,29 @@ class LiveCheckTests(unittest.TestCase):
         code, out = run(d, "--mode", "idle")
         self.assertEqual(code, 0, out)
 
+    def test_window_after_a_collapse_is_judged_against_the_real_start(self):
+        """5 Dec run A: crash at 1:10, the 10-minute window (--last-s 600) began after it. Measured from the already-low
+        limit, I1/I2 passed. They must be judged against the limit the controller started with."""
+        rows, t = [], 0.0
+        for i in range(int(750 / 0.2)):
+            t += 0.2
+            down, up = (19.0, 8.55) if t < 70 else (4.0, 0.9) if t < 360 else (19.8, 7.1)
+            rows.append(row(round(t, 1), "down", down, 0.2))
+            rows.append(row(round(t, 1), "up", up, 0.1))
+        code, out = run(write_log(rows, 2.0, 0.9), "--mode", "idle", "--last-s", "600")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"FAIL\s+I1\b")
+        self.assertRegex(out, r"FAIL\s+I2\b")
+
+    def test_effective_minimum_is_used_for_i3(self):
+        rows = [row(i * 0.2, d, r, 0.1) for i in range(300) for d, r in (("down", 19.0), ("up", 1.71))]
+        d = write_log(rows, 2.0, 0.9)
+        cfg = json.load(open(os.path.join(d, "config_used.json")))
+        cfg.update(effective_min_down_mbit=3.8, effective_min_up_mbit=1.71)
+        json.dump(cfg, open(os.path.join(d, "config_used.json"), "w"))
+        code, out = run(d, "--mode", "idle")
+        self.assertRegex(out, r"FAIL\s+I3\b.*1\.71")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,14 @@
 
 **The fix** (`veriqos/controller.py`, `SLOWER_NEEDS_BUSY`, `SLOWER_MAX_CUT`): a "line got slower" cut only happens when the recent peak really filled ≥ 75% of our limit, and one such cut never goes below half the old limit. Offline, `tests/test_ctrl01.py` replays the real 26 Nov trace and passes. This runbook checks the same thing on the real laptop.
 
+**CTRL-02 (5 Dec 2026):** run A on main 15a2bea still collapsed after a short burst (upload 8.3 → 0.9 in under 2 s). The
+controller now pauses 1 s after a big cut, needs the line busy for ≥ 0.6 s before a "line slower" cut, lets only the
+busier direction cut while the speed checker is on ping fallback, climbs back by itself on an idle line (10% per
+second toward the start limit), and never goes below 20% of the start limit. See `CHANGES.md` and `tests/test_ctrl02.py`.
+What to look for in `decisions.jsonl`: `line idle and clear: climb back …` (recovery), `probe_fallback` /
+`probe_timestamps` (which delay mode the speed checker is in). The checks below are unchanged; I3 now uses the
+floor the controller really used (`effective_min_*_mbit`), and I1/I2 compare with the limit at start even with `--last-s`.
+
 **Setup this assumes:** Vansh's Ubuntu laptop is the router. WAN = iPhone hotspot joined on `wlo1`. LAN = the `VeriQoS-Lab` access point on the virtual interface `ap0` (NetworkManager shared mode, `10.42.0.1/24`). If the names differ, replace `wlo1` / `ap0` below.
 
 Everything below runs on the Ubuntu laptop, in the gateway's deployment checkout, during an agreed maintenance window. Two runs of 10 minutes each, about 35 minutes in total.
@@ -14,7 +22,7 @@ Everything below runs on the Ubuntu laptop, in the gateway's deployment checkout
 cd ~/veriqos                     # the gateway's deployment checkout
 git switch main && git pull --ff-only
 git log -1 --oneline             # note this commit in the results
-python3 -m unittest tests.test_ctrl01 tests.test_ctrl01_live_check -v
+python3 -m unittest tests.test_ctrl01 tests.test_ctrl02 tests.test_ctrl01_live_check -v
 ```
 **Pass:** both test files report `OK`. If not, stop here and share the output.
 
@@ -63,7 +71,7 @@ Optional, while it runs (second terminal): `tail -f /run/veriqos/logs/decisions.
 | --- | --- |
 | I1 | ≥ 95% of ticks keep the limit ≥ 80% of the starting limit (17.1 / 5.7 Mbit/s with the 18/6 config) |
 | I2 | the limit never goes below 60% of the start |
-| I3 | 0 seconds at the minimum (1.8 / 0.6 Mbit/s) |
+| I3 | 0 seconds at the minimum (since CTRL-02: 20% of the start limit, or the configured minimum if higher) |
 | I4 | mean traffic ≤ 30% of the start limit, which proves the run really was idle. Above that the result is `INCONCLUSIVE`: repeat with less traffic |
 | C1 | no single 0.2 s step cuts the limit below half |
 | C2 | every "line slower" cut happened while the line was really busy (2 s peak ≥ 75% of the limit) |

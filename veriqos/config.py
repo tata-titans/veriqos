@@ -8,6 +8,7 @@ The same controller code runs in three places; only this file changes:
 Keys (all optional; missing keys take the lab values below):
   plan_down_mbit / plan_up_mbit  the speed on the bill
   min_down_mbit / min_up_mbit    VeriQoS never shapes below this
+  floor_of_start                 optional (default 0.20): autorate also never goes below this share of the start limit
   down_dev    interface whose EGRESS carries the download to the home (LAN side: lan0, br-lan, wlan0)
   up_dev      interface whose EGRESS carries the upload to the internet (WAN side: wan0, eth0, wan)
   lan_dev     interface the traffic detector listens on (normally = down_dev)
@@ -90,6 +91,9 @@ def validate(cfg):
             raise ValueError(f"config: {k} must be > 0")
     if cfg["min_down_mbit"] >= cfg["plan_down_mbit"] or cfg["min_up_mbit"] >= cfg["plan_up_mbit"]:
         raise ValueError("config: minimum speed must be below the plan speed")
+    fs = cfg.get("floor_of_start")
+    if fs is not None and not (isinstance(fs, (int, float)) and 0 <= fs < 1):
+        raise ValueError("config: floor_of_start must be a number from 0 to below 1 (share of the start limit)")
     for p in cfg["lan_prefixes"]:
         ipaddress.ip_network(p)
     if cfg["marker"] not in ("tc", "nft"):

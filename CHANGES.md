@@ -1,5 +1,36 @@
 # Changes
 
+## CTRL-02: no stacked cuts, idle recovery, higher floor (5 Dec 2026; offline-tested only)
+
+Why: CTRL-01 run A on the gateway (main 15a2bea, 5 Dec) collapsed at ~1:10 after a few seconds of traffic from one
+Wi-Fi client: upload 8.3 -> 4.1 -> 2.1 -> 1.0 -> 0.9 (the minimum) in under 2 s, download 19 -> ~4. It stayed at the
+minimum for ~4 minutes and only came back when a large download proved the line was fast.
+
+1. **Pause after a cut** (`SLOWER_HOLD_S` = 1 s): no "line slower" cut within 1 s of any big cut, so the delay can
+   show whether the last cut worked. Before, cuts 0.2 s apart stacked.
+2. **Busy for a while, not one spike** (`SLOWER_BUSY_TICKS` = 3): the first "line slower" cut needs >= 0.6 s of the
+   last 2 s at >= 75% of the limit (was: one 0.2 s tick). A **follow-up** cut within 5 s needs the queue still there
+   (delay >= 80% of what it was) with traffic flowing steadily (every tick >= 70% of the best one, all > 1 Mbit/s):
+   a slower line carries a steady rate and keeps a queue; a fading burst does neither.
+3. **Ping fallback can't cut the wrong direction**: when most speed-checker replies are pings (one round-trip delay
+   for both directions), only the busier direction (traffic / limit over the last 1 s) may cut. Echo and timestamp
+   baselines are kept apart per reflector, and an echo-only reflector is asked for timestamps again every 60 s.
+   Both switches are logged (`probe_fallback`, `probe_timestamps`); `controller_ticks.jsonl` marks `"shared": true`.
+4. **Idle recovery**: after 2 s quiet (traffic < 75% of the limit, delay rise < 15 ms) and >= 5 s after the last
+   cut, the limit climbs 10% per second back to the start limit (never above it), skipping any second where the
+   delay rise is >= 6 ms (an idle mobile line jitters by a few ms; that is not our queue). From the old 0.9 floor
+   to 8.55 Mbit/s: ~20 s. Same idea as cake-autorate's decay toward the base rate on low load (1%/s there).
+5. **Floor**: the limit never goes below 20% of the start limit, or `min_*_mbit` if that is higher (config key
+   `floor_of_start`). Plan 20/9: 3.8 / 1.71 Mbit/s instead of 2.0 / 0.9. Fixed experiments (`/experiment fixed`)
+   may still go down to `min_*_mbit`. The controller writes `effective_min_*_mbit` into `config_used.json`.
+6. **Live checker**: I1/I2 are judged against the limit at controller start even with `--last-s` (on 5 Dec the
+   window began after the crash and I1/I2 wrongly passed); I3 uses `effective_min_*_mbit` when present.
+7. Tests: `tests/test_ctrl02.py` replays a reconstruction of the 5 Dec burst (the raw ticks were not available) and
+   the stuck-at-minimum state; `tests/test_ctrl01*.py` unchanged and passing.
+
+Trade-off: if the line really got slower and then goes quiet, the limit still climbs back to the start limit, so
+the next burst of traffic sees a short queue (about one cut cycle, ~1-2 s) before it is cut again.
+
 ## Tools and plan for our own labelled dataset (28 Nov 2026; nothing recorded yet)
 
 1. **`docs/OWN_DATASET.md`**: what to record (calls, games, QUIC video, downloads, browsing, mixed), how much (sessions,

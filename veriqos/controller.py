@@ -88,6 +88,28 @@ SLOWER_NEEDS_BUSY = 0.75  # CTRL-01: "line got slower" only if the recent peak r
                           # router (noisy mobile line: 17 -> 1.8 Mbit/s on an idle line, P1 26 Nov) -> no line-slower cut
 SLOWER_MAX_CUT = 0.50     # CTRL-01: one line-slower cut never goes below half the old limit (a real drop still settles
                           # in 2 cuts, ~0.4 s apart; a wrong reading can no longer jump straight to the minimum)
+SLOWER_BUSY_TICKS = 3     # CTRL-02: ...and the line must have been busy for a while: >= 3 ticks (0.6 s) of the last 2 s at
+                          # >= 75% of the limit, not one 0.2 s spike (a short burst from one Wi-Fi client, 5 Dec gateway run)
+SLOWER_HOLD_S = 1.0       # CTRL-02: after any big cut, no "line slower" cut for 1 s. The delay reading needs time to show
+                          # whether the cut worked (queue drain + a few round trips). Without this pause, cuts 0.2 s apart
+                          # stacked on 5 Dec: upload 8.3 -> 4.1 -> 2.1 -> 1.0 -> 0.9 in under 2 s. Same idea as
+                          # cake-autorate's bufferbloat_refractory_period (300 ms there; our tick is 200 ms).
+SLOWER_FOLLOWUP_S = 5.0   # CTRL-02: within 5 s of a "line slower" cut, a further one needs proof the line is still slower:
+SLOWER_STILL_QUEUED = 0.8 # the delay stayed >= 80% of what it was at the last cut while traffic kept flowing steadily
+SLOWER_STEADY = 0.7       # (every tick since the cut >= 70% of the best one: a slower line carries a steady rate, a
+                          # fading burst does not; a queue from a burst drains, a queue from a slower line does not)
+RECENT_LOAD_S = 1.0       # CTRL-02: "how busy is this direction" = mean traffic of the last 1 s / limit
+MIN_OF_START = 0.20       # CTRL-02: the limit never goes below 20% of the start limit (or min_*_mbit, if that is higher).
+                          # Config key floor_of_start overrides it. Below the floor CAKE stops holding the queue (the
+                          # ISP box does), which is no worse than no VeriQoS; a floor far too low strangles everyone.
+RECOVER_CALM_S = 2.0      # CTRL-02 idle recovery: after 2 s with the line quiet (traffic < 75% of the limit, no big queue:
+RECOVER_AFTER_CUT_S = 5.0 # delay rise < 15 ms), at least 5 s after the last cut, and while the delay rise is < 6 ms,
+RECOVER_STEP = 0.10       # raise the limit 10% per second back toward the start limit (never above it).
+RECOVER_EVERY_S = 1.0     # On an idle line there is no traffic to prove the line is fast, so without this the limit
+                          # stayed at the minimum for good (5 Dec). cake-autorate does the same ("decay toward base
+                          # rate" on low load), at 1% per second; ours is faster because the start limit is already
+                          # 95% of the plan speed and the delay checks catch a line that really got slower.
+TS_RETRY_S = 60.0         # ICMP mode: a reflector that gave no timestamp reply is retried every 60 s (ping until then)
 PEAK_WINDOW_S = 2.0
 KNEE_MEMORY_S = 10.0      # forget the "queue started here" speed after 10 s (then probing past it is allowed again;
                           # a real speed-up is caught at once by the burst check, which clears this memory)
@@ -202,6 +224,11 @@ def mos_estimate(rtt_ms, jitter, loss_pct):
     return 1 + 0.035 * r + 7e-6 * r * (r - 60) * (100 - r)
 
 
+def effective_min_kbit(start_kbit, cfg_min_kbit, share=MIN_OF_START):
+    """CTRL-02 floor: the higher of the configured minimum and `share` of the start limit (never above the start)."""
+    return int(min(start_kbit, max(cfg_min_kbit, share * start_kbit)))
+
+
 class Direction:
     """One direction of the internet line (download or upload)."""
 
@@ -226,6 +253,12 @@ class Direction:
         self.no_cut_until = 0.0
         self.jump_t = -1e9                   # when the burst check last jumped the limit up
         self.slow_check = None               # {"t", "before", "tid"}: a "line slower" cut waiting for its check
+        self.base_kbit = start_kbit          # CTRL-02: the "normal" limit an idle line climbs back to
+        self.cfg_min_kbit = min_kbit         # configured minimum (fixed experiments may go down to it)
+        self.slower_t, self.slower_delta = -1e9, 0.0   # last "line slower" cut and the delay rise then
+        self.t_down = -1e9                   # last time autorate lowered the limit
+        self.calm_since = None               # since when the line has been quiet and clear (idle recovery)
+        self.next_recover = 0.0
 
     def tx_bytes(self):
         if RUNNER.remote:                    # split mode: the counter lives on the router
@@ -264,6 +297,10 @@ class Controller:
             "up": Direction("up", a.cfg["up_dev"], a.plan_up * 1000 * START_FRACTION,
                             a.plan_up * 1000 * CEILING_FRACTION, a.min_up * 1000),
         }
+        share = float(a.cfg.get("floor_of_start", MIN_OF_START))
+        for d in self.dirs.values():          # CTRL-02: floor = the higher of min_*_mbit and a share of the start limit
+            d.min_kbit = effective_min_kbit(d.base_kbit, d.cfg_min_kbit, share)
+        self.delay_shared = False            # CTRL-02: True while the speed checker runs on ping (one delay for both ways)
         global RUNNER
         if a.cfg.get("exec"):
             RUNNER = RUN.from_config(a.cfg["exec"])
@@ -398,8 +435,10 @@ class Controller:
         enable_kernel_ts(s)
         ident = os.getpid() & 0xFFFF
         sent = {}                             # seq -> (reflector, t_send, kind)
-        base = {r: deque() for r in refl}     # reflector -> monotonic deque of (t, up, down) minima
+        base = {}                             # (reflector, kind) -> monotonic deque of (t, up, down) minima. Kept apart
+                                              # per kind: timestamp delays carry the reflector's clock offset, ping ones not
         ts_ok = {r: None for r in refl}       # None = unknown, True = answers timestamps, False = echo only
+        ts_retry = {r: 0.0 for r in refl}     # CTRL-02: when an echo-only reflector was last asked for a timestamp again
         self.icmp_reflectors = ts_ok
 
         def csum(b):
@@ -425,8 +464,14 @@ class Controller:
                 seq = (seq + 1) & 0xFFFF
                 if ts_ok[r] is None and time.time() - t_start > 3.0:
                     ts_ok[r] = False          # no timestamp reply within 3 s: use normal ping
+                    ts_retry[r] = time.time()
+                    self.decide("probe_fallback", r, f"{time.strftime('%H:%M:%S')} speed checker: {r} gives no "
+                                f"timestamp replies -> ping (one delay for both directions); retry every {TS_RETRY_S:.0f} s")
                 t = time.time()
-                if ts_ok[r] is False:
+                retry = ts_ok[r] is False and t - ts_retry[r] >= TS_RETRY_S
+                if retry:
+                    ts_retry[r] = t           # CTRL-02: one timestamp request; a reply switches the reflector back
+                if ts_ok[r] is False and not retry:
                     hdr = struct.pack("!BBHHHd", 8, 0, 0, ident, seq, t)
                     pkt = struct.pack("!BBHHHd", 8, 0, csum(hdr), ident, seq, t)
                     kind = "echo"
@@ -446,7 +491,7 @@ class Controller:
                 nxt += ICMP_EVERY_S
 
         def push_min(r, t, up, down):
-            dq = base[r]
+            dq = base.setdefault(r, deque())
             while dq and dq[-1][1] + dq[-1][2] >= up + down:
                 dq.pop()
             dq.append((t, up, down))
@@ -474,6 +519,9 @@ class Controller:
                     orig, recv, xmit = struct.unpack_from("!III", icmp, 8)
                     if (recv | xmit) & 0x80000000:
                         continue              # reflector says its clock is not standard: skip
+                    if ts_ok[r] is False:
+                        self.decide("probe_timestamps", r, f"{time.strftime('%H:%M:%S')} speed checker: {r} answers "
+                                    f"timestamps again -> upload and download delay measured separately")
                     ts_ok[r] = True
                     up = ((recv - orig + 43200000) % 86400000 - 43200000) / 1000
                     down = ((ms_of_day(t) - xmit + 43200000) % 86400000 - 43200000) / 1000
@@ -481,10 +529,11 @@ class Controller:
                     up = down = (t - t_send) / 2
                 else:
                     continue
-                b_up, b_down = push_min(r, t, up, down)
+                b_up, b_down = push_min((r, typ), t, up, down)
                 with self.lock:
-                    # (upload delay, download delay) above this reflector's normal, same shape as the lab probe
-                    self.samples.append((up - b_up, down - b_down))
+                    # (upload delay, download delay) above this reflector's normal, same shape as the lab probe,
+                    # + True when it came from a ping (round trip split in half: the direction is unknown)
+                    self.samples.append((up - b_up, down - b_down, typ == 0))
                     self.last_reply = t
                     self.p_got.add(rseq)
                     self.rtt_acc.append((r, t - t_send))
@@ -526,7 +575,7 @@ class Controller:
             "achieved_mbit": round(achieved / 1000, 2), "rate_mbit": round(d.rate_kbit / 1000, 2),
             "train_mbit": (round(self.line_estimate(now)[0] / 1000, 1) if d.name == "down" and self.line_estimate(now)[0]
                            else None),
-            "action": action}) + "\n")
+            "shared": self.delay_shared or None, "action": action}) + "\n")
         if action:
             self.decide("autorate", f"{d.name}: {action}")
             d.last_action = (now, action)
@@ -578,7 +627,54 @@ class Controller:
         return med, (min(v[-2:]) if len(v) >= 2 else None), len(v) == n and (max(v) - min(v)) <= 0.10 * med
 
     def autorate(self, d, now, achieved, load):
-        """Decide the speed limit for one direction. Returns a short note if it changed."""
+        """Decide the speed limit for one direction. Returns a short note if it changed.
+        CTRL-02: remembers when the limit went down, and if nothing else happened, lets an idle line climb back."""
+        old = d.rate_kbit
+        note = self._autorate(d, now, achieved, load)
+        if d.rate_kbit < old:
+            d.t_down, d.calm_since = now, None
+        elif note is None and d.rate_kbit == old:
+            note = self.recover_idle(d, now, load)
+        return note
+
+    def recent_load(self, d, now):
+        """Mean traffic of the last RECENT_LOAD_S / current limit (0 if nothing recorded)."""
+        v = [a for t, a in d.ach_hist if t > now - RECENT_LOAD_S - 1e-9]
+        return (sum(v) / len(v)) / d.rate_kbit if v else 0.0
+
+    def owns_queue(self, d, now):
+        """CTRL-02: on ping fallback the delay rise is the same number for both directions, so it cannot say which
+        queue grew. Then only the direction that is busier (relative to its limit) may cut; the other holds.
+        With timestamp replies (or the lab probe) each direction has its own delay and always decides for itself."""
+        if not self.delay_shared:
+            return True
+        other = self.dirs["up" if d.name == "down" else "down"]
+        return self.recent_load(d, now) >= self.recent_load(other, now)
+
+    def recover_idle(self, d, now, load):
+        """CTRL-02: idle-line recovery toward the start limit (cake-autorate's 'decay to base rate' on low load)."""
+        if d.rate_kbit >= d.base_kbit * (1 - MIN_CHANGE):
+            d.calm_since = None
+            return None
+        # Quiet = we are not filling our limit and there is no big queue. On an idle mobile line the delay jitters by
+        # several ms (P1 replay: only ~40% of seconds within 4 ms of normal), and that is not our queue; so a small
+        # rise does not restart the wait, it only skips this step.
+        if load >= BUSY_LOAD or d.delta_ms >= BLOAT_MS or d.probe or d.slow_check:
+            d.calm_since = None
+            return None
+        if d.calm_since is None:
+            d.calm_since = now
+        if (now - d.calm_since < RECOVER_CALM_S or now - d.t_down < RECOVER_AFTER_CUT_S or now < d.next_recover
+                or d.delta_ms >= MILD_MS):
+            return None
+        old = d.rate_kbit
+        if d.set_rate(min(d.base_kbit, old * (1 + RECOVER_STEP))):
+            d.next_recover = now + RECOVER_EVERY_S
+            return (f"line idle and clear: climb back {old/1000:.1f} -> {d.rate_kbit/1000:.1f} Mbit/s "
+                    f"(normal {d.base_kbit/1000:.1f})")
+        return None
+
+    def _autorate(self, d, now, achieved, load):
         old = d.rate_kbit
         # (S) Check the last "line slower" cut against a fresh burst measurement (download only).
         if d.slow_check:
@@ -632,14 +728,29 @@ class Controller:
                 if d.knee_kbit and d.rate_kbit > d.knee_kbit:
                     d.knee_kbit, d.cooldown = None, 0.0   # line is faster than we thought:
                     d.step = max(d.step, PROBE_PAST_KNEE)  # climb fast
+        # CTRL-02: on ping fallback, a queue that is probably the other direction's is not ours to cut.
+        if d.delta_ms > MILD_MS and not self.owns_queue(d, now):
+            return None
         # (b) Big queue: the line got slower (or we are far too fast).
         if d.delta_ms > BLOAT_MS:
             # "Line got slower" = delay is up AND throughput really fell (not just low demand).
             line_slower = (achieved > MIN_FLOW_KBIT and load < 0.95 and achieved < DROP_FROM_PEAK * peak
                            and STEP_DOWN * achieved < 0.97 * old and peak >= SLOWER_NEEDS_BUSY * old)
+            if now - d.slower_t < SLOWER_FOLLOWUP_S:
+                # CTRL-02 follow-up cut: the last "line slower" cut did not drain the queue although traffic kept
+                # flowing -> the line really is slower than our new limit
+                since = [a for t, a in d.ach_hist if t > d.slower_t]
+                flowing = bool(since) and min(since) > max(MIN_FLOW_KBIT, SLOWER_STEADY * max(since))
+                line_slower = line_slower and flowing and d.delta_ms >= SLOWER_STILL_QUEUED * d.slower_delta
+            else:
+                # CTRL-02 first cut: the line was busy for a while (>= 0.6 s of the last 2 s), not one spike
+                busy = sum(1 for _, a in d.ach_hist if a >= SLOWER_NEEDS_BUSY * old)
+                line_slower = line_slower and busy >= SLOWER_BUSY_TICKS
             # A jump that the line cannot carry: delay high and far less gets through than the new limit.
             line_slower = line_slower or (now - d.jump_t < JUMP_VERIFY_S and
                                           MIN_FLOW_KBIT < achieved < JUMP_WRONG_FILL * old)
+            # CTRL-02: pause after any big cut so its effect can show in the delay (no stacking 0.2 s apart)
+            line_slower = line_slower and (not d.last_cut or now - d.last_cut[0] >= SLOWER_HOLD_S)
             recent_cut = d.last_cut and now < d.last_cut[0] + DRAIN_WAIT_MAX_S
             if line_slower:
                 # the line carries less than our limit: it got slower. Act at once
@@ -649,6 +760,7 @@ class Controller:
                     why = "line slower: cut by half (step limit; 80% of real throughput would be lower)"
                 if d.name == "down":
                     self.train_est.clear()    # burst readings from before the drop are no longer valid
+                d.slower_t, d.slower_delta = now, d.delta_ms
             elif recent_cut and load >= PROBE_OK_FILL:
                 # Just after a cut we are the bottleneck (traffic fills our limit), so the
                 # queue left upstream should be draining. Check once, 0.4 s later: if the
@@ -1087,12 +1199,14 @@ class Controller:
                         return 400, {"error": f"fixed needs {k}_mbit"}
                 else:
                     want = d.max_kbit / CEILING_FRACTION * START_FRACTION
-                d.rate_kbit = int(max(d.min_kbit, want if mode == "fixed" else min(d.max_kbit, want)))
+                d.rate_kbit = int(max(d.cfg_min_kbit if mode == "fixed" else d.min_kbit,
+                                      want if mode == "fixed" else min(d.max_kbit, want)))
                 ok, err = tc("qdisc", "replace", "dev", d.dev, "root", "handle", "1:", "cake", "bandwidth",
                              f"{d.rate_kbit}kbit", *opts[k].split())
                 if not ok:
                     errs.append(f"{d.dev}: {err}")
                 d.probe, d.knee_kbit, d.no_cut_until, d.cuts, d.slow_check = None, None, 0.0, deque(), None
+                d.slower_t, d.t_down, d.calm_since, d.last_cut = -1e9, -1e9, None, None
             self.policy = {"autorate": mode == "auto", "experiment": mode}
             if self.cfg["marker"] == "tc":
                 self.intent_filters([], add=False)
@@ -1489,7 +1603,8 @@ class Controller:
         names = ["TICK_S", "VERIFY_S", "ROLLBACK_MARGIN_MS", "FAST_ABORT_MS", "LOSS_LIMIT_PCT", "GUARD_SOFT_PCT",
                  "GUARD_HARD_PCT", "MAX_INTENT_MIN", "SAFE_MODE_ROLLBACKS", "AUTO_MIN_CONF", "AUTO_MAX_FLOWS",
                  "AUTO_PAUSE_S", "FLOOR_SHARE", "FLOOR_BAD_S", "BLOAT_MS", "MILD_MS", "CLEAR_MS", "INTENT_LANE",
-                 "START_FRACTION", "CEILING_FRACTION", "VERIFY_BUSY_LOAD"]
+                 "START_FRACTION", "CEILING_FRACTION", "VERIFY_BUSY_LOAD", "SLOWER_BUSY_TICKS", "SLOWER_HOLD_S",
+                 "MIN_OF_START", "RECOVER_STEP", "RECOVER_AFTER_CUT_S"]
         fw = {}
         if self.watch:
             import flowwatch
@@ -1505,6 +1620,7 @@ class Controller:
                              "safe_mode": time.time() < self.safe_until},
                 "plan_mbit": {"down": self.a.plan_down, "up": self.a.plan_up},
                 "min_mbit": {"down": self.a.min_down, "up": self.a.min_up},
+                "floor_mbit": {k: round(getattr(d, "min_kbit", 0) / 1000, 2) for k, d in self.dirs.items()},
                 "source": "live constants read from the running controller"}
 
     def api_health(self):
@@ -1709,7 +1825,8 @@ class Controller:
             self.inventory.start()
         threading.Thread(target=self.aux_loop, daemon=True).start()
         self.decide("start", f"plan {self.a.plan_down}/{self.a.plan_up} Mbit/s; "
-                             f"start limits {self.dirs['down'].rate_kbit/1000:.1f}/{self.dirs['up'].rate_kbit/1000:.1f}")
+                             f"start limits {self.dirs['down'].rate_kbit/1000:.1f}/{self.dirs['up'].rate_kbit/1000:.1f}; "
+                             f"floor {self.dirs['down'].min_kbit/1000:.1f}/{self.dirs['up'].min_kbit/1000:.1f}")
         nxt, warned = time.time(), False
         while self.running:
             now = time.time()
@@ -1718,6 +1835,8 @@ class Controller:
             now = time.time()
             with self.lock:
                 samples, self.samples = self.samples, []
+                if samples:                   # CTRL-02: mostly ping replies this tick = one delay for both directions
+                    self.delay_shared = 2 * sum(1 for s in samples if len(s) > 2 and s[2]) > len(samples)
                 self.process_trains(now)
                 silent = now - self.last_reply > 2.0
                 if silent and not warned:
@@ -2037,6 +2156,10 @@ def main():
     a.cfg = cfg
     a.plan_down, a.plan_up = float(cfg["plan_down_mbit"]), float(cfg["plan_up_mbit"])
     a.min_down, a.min_up = float(cfg["min_down_mbit"]), float(cfg["min_up_mbit"])
+    share = float(cfg.get("floor_of_start", MIN_OF_START))
+    for k, plan, m in (("down", a.plan_down, a.min_down), ("up", a.plan_up, a.min_up)):
+        # CTRL-02: the floor really used, for tools/ctrl01_live_check.py (I3)
+        cfg[f"effective_min_{k}_mbit"] = round(effective_min_kbit(plan * 1000 * START_FRACTION, m * 1000, share) / 1000, 2)
     a.reflector = cfg["probe"].get("reflector")
     a.probe_src = cfg["probe"].get("src")
     a.port = int(cfg["api_port"])
