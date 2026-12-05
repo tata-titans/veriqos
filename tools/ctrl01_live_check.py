@@ -10,9 +10,10 @@ both written by veriqos/controller.py into its --logdir (on the laptop router: <
 The controller truncates these files on every start, so copy the folder before restarting it.
 
 Idle mode (the question NEXT.md asks: does the limit stay put on a quiet but noisy mobile line?)
-  I1  >= 95% of ticks keep the limit at >= 80% of the starting limit           (same gate as the offline replay)
+  I1  >= 95% of ticks keep the limit at >= 80% of the starting limit           (same gate as the offline replay;
+      "starting" = the limit at controller start, also when --last-s scores only the end of the log)
   I2  the limit never falls below 60% of the starting limit
-  I3  the limit never sits at the configured minimum (min_down_mbit / min_up_mbit)
+  I3  the limit never sits at the minimum (effective_min_*_mbit in config_used.json, else min_*_mbit)
   I4  the run really was idle: mean traffic <= 30% of the starting limit (otherwise INCONCLUSIVE, not PASS)
 Both modes (invariants of the fix, true on any traffic):
   C1  no single tick lowers the limit below 50% of the previous tick's limit
@@ -40,27 +41,34 @@ def load_ticks(logdir, last_s=None):
                 rows.append(json.loads(line))
             except ValueError:
                 continue          # a half-written last line while the controller is still running
+    starts = {}
+    for r in rows:                      # the limit the controller STARTED with, even when only a window is scored
+        starts.setdefault(r["dir"], r["rate_mbit"])
     if rows and last_s:
         t_end = rows[-1]["t"]
         rows = [r for r in rows if r["t"] >= t_end - last_s]
     by_dir = {}
     for r in rows:
         by_dir.setdefault(r["dir"], []).append(r)
-    return by_dir
+    return by_dir, starts
 
 
 def load_minimums(logdir):
     try:
         cfg = json.load(open(os.path.join(logdir, "config_used.json")))
-        return {"down": float(cfg["min_down_mbit"]), "up": float(cfg["min_up_mbit"])}
+        # CTRL-02: the controller writes the floor it really uses (a share of the start limit, or the configured
+        # minimum if higher); older logs only have the configured minimum
+        return {k: float(cfg.get(f"effective_min_{k}_mbit") or cfg[f"min_{k}_mbit"]) for k in ("down", "up")}
     except (OSError, ValueError, KeyError):
         return {}
 
 
-def check_dir(rows, minimum, mode):
-    """Pure: one direction's ticks -> list of (id, status, text) plus summary numbers."""
+def check_dir(rows, minimum, mode, start=None):
+    """Pure: one direction's ticks -> list of (id, status, text) plus summary numbers. `start` = the limit at controller
+    start (CTRL-02: with --last-s the window may begin AFTER a collapse; measuring from the already-low limit there made
+    I1/I2 pass on 5 Dec). Defaults to the first scored tick."""
     out = []
-    start = rows[0]["rate_mbit"]
+    start = start if start is not None else rows[0]["rate_mbit"]
     lims = [r["rate_mbit"] for r in rows]
     ach = [r["achieved_mbit"] for r in rows]
     secs = (rows[-1]["t"] - rows[0]["t"]) if len(rows) > 1 else 0.0
@@ -124,7 +132,7 @@ def main(argv=None):
     p.add_argument("--json", help="also write the result to this file")
     a = p.parse_args(argv)
 
-    by_dir = load_ticks(a.logdir, a.last_s)
+    by_dir, starts = load_ticks(a.logdir, a.last_s)
     mins = load_minimums(a.logdir)
     report, statuses = {"mode": a.mode, "logdir": os.path.abspath(a.logdir), "directions": {}}, []
     print(f"CTRL-01 live check ({a.mode}) on {a.logdir}")
@@ -135,7 +143,7 @@ def main(argv=None):
             statuses.append("NO DATA")
             report["directions"][name] = {"status": "NO DATA"}
             continue
-        checks, summary = check_dir(rows, mins.get(name), a.mode)
+        checks, summary = check_dir(rows, mins.get(name), a.mode, start=starts.get(name))
         print(f"\n[{name}] {summary['seconds']:.0f} s, start {summary['start_mbit']:.2f}, lowest {summary['lowest_mbit']:.2f}, "
               f"end {summary['end_mbit']:.2f} Mbit/s, mean traffic {summary['mean_traffic_mbit']:.2f} Mbit/s, "
               f"{summary['cuts']} cuts, {summary['seconds_at_minimum']} s at minimum")
