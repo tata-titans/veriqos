@@ -553,7 +553,7 @@ function dotChart(canvas, groups, unit) {
   ymax = ymax > 0 ? ymax : 1;
   const step = niceMax(ymax * 1.15 / 4); ymax = Math.ceil(ymax * 1.15 / step) * step;
   const Y = v => T + (1 - v / ymax) * (h - T - B), cw = (w - L - R) / groups.length;
-  g.font = "11px " + chartFont(); g.strokeStyle = css("--line"); g.fillStyle = css("--ink2"); g.lineWidth = 1;
+  g.font = "12px " + chartFont(); g.strokeStyle = css("--line"); g.fillStyle = css("--ink2"); g.lineWidth = 1;
   for (let v = 0; v <= ymax + 1e-9; v += step) {
     const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
     g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(String(+v.toFixed(2)), L - 6, y);
@@ -567,8 +567,8 @@ function dotChart(canvas, groups, unit) {
     g.globalAlpha = .22; g.fillStyle = col; g.fillRect(cx - bw / 2, Y(m), bw, Y(0) - Y(m)); g.globalAlpha = 1;
     g.fillRect(cx - bw / 2, Math.round(Y(m)) - 1, bw, 2.5);
     gr.vals.forEach((v, j) => { g.beginPath(); g.arc(cx + (gr.vals.length > 1 ? (j / (gr.vals.length - 1) - .5) * bw * .7 : 0), Y(v), 3, 0, 7); g.fill(); });
-    g.fillStyle = css("--ink"); g.font = "600 11.5px " + chartFont();
-    g.fillText(Math.abs(m) < 1 ? String(+m.toFixed(2)) : Math.abs(m) < 10 ? m.toFixed(1) : m.toFixed(0), cx, Math.max(11, Y(m) - 6)); g.font = "11px " + chartFont();
+    g.fillStyle = css("--ink"); g.font = "600 12.5px " + chartFont();
+    g.fillText(Math.abs(m) < 1 ? String(+m.toFixed(2)) : Math.abs(m) < 10 ? m.toFixed(1) : m.toFixed(0), cx, Math.max(11, Y(m) - 6)); g.font = "12px " + chartFont();
   });
 }
 const C = {runs: [], name: null, data: null, err: null, loaded: 0};

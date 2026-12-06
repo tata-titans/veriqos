@@ -88,6 +88,28 @@ th, td { border-bottom-color: rgba(86, 87, 122, .35); }
 #qd .card { background: #08090c; }
 #toast { background: #fff; color: #15234f; }
 
+/* ---- type: everything about 1 px larger than the pages' own sizes ---- */
+body { font-size: 15px; }
+header .site, .chip, .ctx, footer { font-size: 13.5px; }
+.appnav a { font-size: 14.5px; }
+.banner { font-size: 15.5px; }
+.tile .k, .tile .s { font-size: 13px; }
+.tile .v { font-size: 24px; } .tile .v small { font-size: 14px; }
+.card h2 { font-size: 17px; }
+.card .sub, .legend, .readout, .note, .small, .muted.small { font-size: 13px; }
+th { font-size: 11.5px; }
+button, select, input[type=number], input[type=text] { font-size: 14px; }
+.feed { font-size: 13.5px; }
+.hgrid h3, h3.sec, .cgrid h3, .stat { font-size: 14px; }
+.tag, .kind { font-size: 12px; }
+.kv .k { font-size: 12.5px; } .kv .v { font-size: 18px; } .kv .v small, .kv .s { font-size: 12.5px; }
+.stages { font-size: 12.5px; }
+.tabs button { font-size: 15px; }
+#toast { font-size: 14px; }
+label.f, .uc button span, .roles button span, pre.log { font-size: 13px; }
+label.check, #term .phase { font-size: 14px; }
+.uc button b, .roles button b { font-size: 16px; }
+
 /* ---- phones and narrow windows: the sidebar becomes a top bar ---- */
 @media (max-width: 900px) {
   body.has-side { padding-left: 0; }
