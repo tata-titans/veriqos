@@ -442,7 +442,7 @@ function chart(canvas, series, opts) {
     }
     if (s.fill) {                                          // soft area under the main line (decoration only)
       const fg = g.createLinearGradient(0, T, 0, h - B);
-      fg.addColorStop(0, rgba(css(s.color), .14)); fg.addColorStop(1, rgba(css(s.color), 0));
+      fg.addColorStop(0, rgba(css(s.color), .32)); fg.addColorStop(1, rgba(css(s.color), 0));
       g.fillStyle = fg;
       for (const sg of segs) {
         if (sg.length < 2) continue;
