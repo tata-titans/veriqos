@@ -1984,14 +1984,15 @@ def make_handler(ctl):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return self.wfile.write(page)
-            if u.path == "/dashboard-v2.js":
+            if u.path in ("/dashboard-v2.js", "/theme.css"):     # the shared script and the pages' shared theme
+                name = u.path[1:]
                 try:
-                    with open(os.path.join(os.path.dirname(DASHBOARD), "dashboard-v2.js"), "rb") as f:
+                    with open(os.path.join(os.path.dirname(DASHBOARD), name), "rb") as f:
                         js = f.read()
                 except OSError:
-                    return self.reply(404, {"error": "dashboard-v2.js missing"})
+                    return self.reply(404, {"error": f"{name} missing"})
                 self.send_response(200)
-                self.send_header("Content-Type", "text/javascript; charset=utf-8")
+                self.send_header("Content-Type", "text/css; charset=utf-8" if name.endswith(".css") else "text/javascript; charset=utf-8")
                 self.send_header("Content-Length", str(len(js)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()

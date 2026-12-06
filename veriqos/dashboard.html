@@ -127,11 +127,14 @@ details.more[open] > summary { margin-bottom: 4px; }
 canvas.cmp { height: 160px; }
 @media (max-width: 600px) { .hide-sm { display: none; } .show-sm { display: block; } #dev-card th, #dev-card td { padding: 6px 3px; } #dev-card button { padding: 6px 8px; } #dev-rows td.small { max-width: 78px; } #dev-rows td:first-child { max-width: 112px; overflow-wrap: anywhere; } header { padding: 12px 16px; } }
 </style>
+<link rel="stylesheet" href="/theme.css">
 </head>
-<body>
-<header>
+<body class="has-side">
+<aside class="side">
   <h1>VeriQoS</h1>
-  <nav class="appnav" aria-label="Pages"><a href="/" aria-current="page">Dashboard</a><a href="/dataset">Dataset recording</a><a href="/test">A/B test</a></nav>
+  <nav class="appnav" aria-label="Pages"><a href="/" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a></nav>
+</aside>
+<header>
   <div class="chips" id="chips"></div>
   <span class="site" id="site">connecting…</span>
 </header>
@@ -139,14 +142,14 @@ canvas.cmp { height: 160px; }
 <main>
   <div class="banner" id="banner" role="status" hidden><span id="banner-t"></span></div>
   <section class="tiles" aria-label="Live numbers">
-    <div class="tile" title="Time for a packet to reach public servers and come back. The small text says how much of it the router's own queue adds; VeriQoS keeps that part small."><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
-    <div class="tile" title="How much the delay changes from one packet to the next. Calls and games want it low (under about 30 ms)."><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
-    <div class="tile" title="Share of test packets that never came back. Above about 1%, calls start to break up."><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
-    <div class="tile" title="Traffic coming in through the router right now. The limit is the speed VeriQoS sets just under the line's real speed, so the queue stays in the router where it can be managed."><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
-    <div class="tile" title="Traffic going out through the router right now, and VeriQoS's upload limit."><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
-    <div class="tile" title="How long packets wait in the router's queue (queue depth as time). VeriQoS keeps this low so calls and games stay responsive."><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
-    <div class="tile" title="How evenly downloads share the line: 1.00 = perfectly even. Needs 2 or more devices downloading at once."><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
-    <div class="tile" title="Estimated voice-call quality from latency, jitter and loss (simplified ITU-T E-model). 4 or more is good."><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
+    <div class="tile" data-ic="lat" title="Time for a packet to reach public servers and come back. The small text says how much of it the router's own queue adds; VeriQoS keeps that part small."><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
+    <div class="tile" data-ic="jit" title="How much the delay changes from one packet to the next. Calls and games want it low (under about 30 ms)."><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
+    <div class="tile" data-ic="loss" title="Share of test packets that never came back. Above about 1%, calls start to break up."><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
+    <div class="tile" data-ic="down" title="Traffic coming in through the router right now. The limit is the speed VeriQoS sets just under the line's real speed, so the queue stays in the router where it can be managed."><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
+    <div class="tile" data-ic="up" title="Traffic going out through the router right now, and VeriQoS's upload limit."><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
+    <div class="tile" data-ic="q" title="How long packets wait in the router's queue (queue depth as time). VeriQoS keeps this low so calls and games stay responsive."><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
+    <div class="tile" data-ic="fair" title="How evenly downloads share the line: 1.00 = perfectly even. Needs 2 or more devices downloading at once."><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
+    <div class="tile" data-ic="call" title="Estimated voice-call quality from latency, jitter and loss (simplified ITU-T E-model). 4 or more is good."><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
   </section>
 
   <nav class="tabs" role="tablist" aria-label="Dashboard sections">
@@ -427,23 +430,40 @@ function chart(canvas, series, opts) {
   }
   if (opts.unit) { g.fillStyle = css("--ink2"); g.textAlign = "left"; g.fillText(opts.unit, 2, 11); g.textAlign = "center"; }
   for (const s of series) {
-    g.strokeStyle = css(s.color); g.lineWidth = s.width || 2; g.setLineDash(s.dash || []);
-    g.beginPath(); let pen = false;
-    let lastT = null;
+    const segs = []; let seg = null, lastT = null;          // runs of points without a gap
     for (const [t, v] of s.pts) {
-      if (t < t0 || v === null || v === undefined) { pen = false; continue; }
-      if (opts.gap && lastT !== null && t - lastT > opts.gap) pen = false;
+      if (t < t0 || v === null || v === undefined) { seg = null; continue; }
+      if (opts.gap && lastT !== null && t - lastT > opts.gap) seg = null;
       lastT = t;
       const x = X(t), y = Y(Math.min(v, ymax));
-      if (s.step && pen) g.lineTo(x, g._lastY);
-      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; g._lastY = y;
+      if (!seg) segs.push(seg = []);
+      else if (s.step) seg.push([x, seg[seg.length - 1][1]]);
+      seg.push([x, y]);
     }
+    if (s.fill) {                                          // soft area under the main line (decoration only)
+      const fg = g.createLinearGradient(0, T, 0, h - B);
+      fg.addColorStop(0, rgba(css(s.color), .32)); fg.addColorStop(1, rgba(css(s.color), 0));
+      g.fillStyle = fg;
+      for (const sg of segs) {
+        if (sg.length < 2) continue;
+        g.beginPath(); g.moveTo(sg[0][0], h - B);
+        for (const [x, y] of sg) g.lineTo(x, y);
+        g.lineTo(sg[sg.length - 1][0], h - B); g.closePath(); g.fill();
+      }
+    }
+    g.strokeStyle = css(s.color); g.lineWidth = s.width || 2; g.setLineDash(s.dash || []); g.lineJoin = "round";
+    g.beginPath();
+    for (const sg of segs) sg.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
     g.stroke(); g.setLineDash([]);
     if (s.dots) {                                  // isolated values (e.g. one speed test per 15 min) as dots
       g.fillStyle = css(s.color);
       for (const [t, v] of s.pts) if (t >= t0 && v !== null && v !== undefined) { g.beginPath(); g.arc(X(t), Y(Math.min(v, ymax)), 3.5, 0, 7); g.fill(); }
     }
   }
+}
+function rgba(c, a) {                          // "#3b8bff" -> "rgba(59,139,255,a)"; anything else is returned unchanged
+  const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return c;
+  const n = parseInt(m[1], 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
 }
 function niceStep(s) { for (const m of [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200]) if (s <= m) return m; return 86400; }
 function niceMax(v) { const e = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * e) return m * e; return 10 * e; }
@@ -501,10 +521,10 @@ function draw() {
   const lag = k => points.map(p => [p.t, p.added_ms ? Math.max(0, p.added_ms[k]) : null]);
   chart($("c-lag"), [
     {pts: points.map(p => [p.t, 15]), color: "--bad", width: 1, dash: [4, 4]},
-    {pts: lag("up"), color: "--up"}, {pts: lag("down"), color: "--down"}], {ymin: 30, unit: "ms", gap: 3, events: window.liveMarks ? liveMarks() : []});
+    {pts: lag("up"), color: "--up"}, {pts: lag("down"), color: "--down", fill: true}], {ymin: 30, unit: "ms", gap: 3, events: window.liveMarks ? liveMarks() : []});
   const sp = [
     {pts: points.map(p => [p.t, p.limit_mbit ? p.limit_mbit.down : null]), color: "--limit", width: 1.2, step: true},
-    {pts: points.map(p => [p.t, p.mbit && p.mbit.down !== undefined ? p.mbit.down : null]), color: "--down"}];
+    {pts: points.map(p => [p.t, p.mbit && p.mbit.down !== undefined ? p.mbit.down : null]), color: "--down", fill: true}];
   if (lineHist.length) sp.unshift({pts: lineHist.concat([[Date.now() / 1000, lineHist[lineHist.length - 1][1]]]), color: "--warn", width: 1.2, dash: [6, 4], step: true});
   chart($("c-speed"), sp, {ymin: 5, unit: "Mbit/s", gap: 3, events: window.liveMarks ? liveMarks() : []});
 }
@@ -678,7 +698,7 @@ function drawHistory() {
     events: MON ? d.events.filter(e => /network_changed|monitor_start/.test(e.event)).map(e => ({t: e.t, bad: e.event === "network_changed", color: e.event === "monitor_start" ? "--ink2" : null}))
                 : d.events.map(e => window.markOf ? markOf(e) : ({t: e.t, bad: BAD_EV.test(e.event + " " + e.receipt) && !/KEPT/.test(e.receipt)}))};
   chart($("h-lat"), [{pts: col("jitter_ms_avg"), color: "--warn", width: 1.5}, {pts: col("rtt_ms_max"), color: "--bad", width: 1},
-                     {pts: col("rtt_ms_avg"), color: "--down"}], Object.assign({ymin: 20}, opts));
+                     {pts: col("rtt_ms_avg"), color: "--down", fill: true}], Object.assign({ymin: 20}, opts));
   if (MON) {
     chart($("h-spd"), [{pts: col("up_mbit_avg"), color: "--up"}, {pts: col("down_mbit_avg"), color: "--down"},
                        {pts: col("speedtest_down_mbit_max"), color: "--good", width: 0, dots: true}], Object.assign({ymin: 2}, opts));
@@ -686,7 +706,7 @@ function drawHistory() {
           Object.assign({ymin: 10}, opts));
   } else {
   chart($("h-spd"), [{pts: col("limit_down_mbit_avg"), color: "--limit", width: 1.2}, {pts: col("up_mbit_avg"), color: "--up"},
-                     {pts: col("down_mbit_avg"), color: "--down"}], Object.assign({ymin: 5}, opts));
+                     {pts: col("down_mbit_avg"), color: "--down", fill: true}], Object.assign({ymin: 5}, opts));
   chart($("h-q"), [{pts: col("loss_pct_max"), color: "--bad", width: 1.2}, {pts: col("added_up_ms_max"), color: "--up"},
                    {pts: col("added_down_ms_max"), color: "--down"}], Object.assign({ymin: 10}, opts));
   }

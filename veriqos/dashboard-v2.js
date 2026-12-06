@@ -243,7 +243,7 @@ function drawDetail() {
   const span = h.window_s || 600, t0 = (h.end || now) - span;
   const gap = S.dWin === "10m" ? 5 : (h.bucket_s || 10) * 2.5;
   const P = h.points || [];
-  chart(el("dd-c-rate"), [{pts: P.map(p => [p.t, p.up_mbit]), color: "--up"}, {pts: P.map(p => [p.t, p.down_mbit]), color: "--down"}],
+  chart(el("dd-c-rate"), [{pts: P.map(p => [p.t, p.up_mbit]), color: "--up"}, {pts: P.map(p => [p.t, p.down_mbit]), color: "--down", fill: true}],
     {t0, span, clock: true, gap, ymin: 1, unit: "Mbit/s", events: liveMarks()});
   const pr = h.probes || [], k = (kind, f) => pr.filter(x => x.target_kind === kind).map(x => [x.t, x[f]]);
   chart(el("dd-c-probe"), [{pts: k("internet", "p95_ms"), color: "--up", width: 1, dash: [4, 3]}, {pts: k("internet", "median_ms"), color: "--up"},
@@ -495,10 +495,10 @@ function drawRC() {
     {pts: P.map(p => [p.t, p.line_down_mbit ?? null]), color: "--warn", width: 1.2, dash: [6, 4], step: true},
     {pts: P.map(p => [p.t, p.capacity_mbit ? p.capacity_mbit.down : null]), color: "--good", width: 1.2, dash: [2, 3]},
     {pts: P.map(p => [p.t, p.limit_mbit ? p.limit_mbit.down : null]), color: "--limit", width: 1.2, step: true},
-    {pts: P.map(p => [p.t, p.mbit ? p.mbit.down : null]), color: "--down"}], {ymin: 5, unit: "Mbit/s", gap: 3, events: m});
+    {pts: P.map(p => [p.t, p.mbit ? p.mbit.down : null]), color: "--down", fill: true}], {ymin: 5, unit: "Mbit/s", gap: 3, events: m});
   chart(el("rc-up"), [
     {pts: P.map(p => [p.t, p.limit_mbit ? p.limit_mbit.up : null]), color: "--limit", width: 1.2, step: true},
-    {pts: P.map(p => [p.t, p.mbit ? p.mbit.up : null]), color: "--up"}], {ymin: 2, unit: "Mbit/s", gap: 3, events: m});
+    {pts: P.map(p => [p.t, p.mbit ? p.mbit.up : null]), color: "--up", fill: true}], {ymin: 2, unit: "Mbit/s", gap: 3, events: m});
 }
 async function loadSlow() {
   try { S.priority = await api("/priority"); S.settings = S.priority.settings; renderPriority(); } catch (e) {}
