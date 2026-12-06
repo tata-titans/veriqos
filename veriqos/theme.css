@@ -39,9 +39,13 @@ body.has-side { padding-left: calc(var(--side-w) + 32px); }
 .appnav a[aria-current=page] .ic { background: var(--blue); color: #fff; }
 
 /* ---- top line, context strip ---- */
-header { background: transparent; border: 0; padding: 18px 20px 4px; }
+header { background: transparent; border: 0; padding: 18px 16px 4px; }
 header .site { color: var(--ink2); }
 .ctx { background: transparent; border: 0; padding: 0 20px 4px; }
+/* setup and run lines: one outlined box under the chips */
+header .where { border: 1px solid rgba(255, 255, 255, .16); border-radius: 14px; padding: 10px 16px; }
+header .where .site { display: block; }
+header .where .ctx { padding: 6px 0 0; }
 
 /* ---- cards ---- */
 .card, .tile, .banner { background: var(--glass); border: 1px solid var(--edge); border-radius: 20px; box-shadow: 0 8px 30px rgba(0, 0, 0, .25); backdrop-filter: blur(30px); }

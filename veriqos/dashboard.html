@@ -22,6 +22,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; pa
 header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
 header .site { color: var(--ink2); }
 header .site { order: 5; flex-basis: 100%; font-size: 12.5px; }
+header .where { order: 5; flex-basis: 100%; }
 .appnav { display: inline-flex; gap: 3px; padding: 3px; background: var(--chip); border-radius: 10px; max-width: 100%; overflow-x: auto; }
 .appnav a { padding: 6px 14px; border-radius: 8px; color: var(--ink2); text-decoration: none; font-size: 13.5px; font-weight: 550; white-space: nowrap; }
 .appnav a:hover { color: var(--ink); }
@@ -136,9 +137,8 @@ canvas.cmp { height: 160px; }
 </aside>
 <header>
   <div class="chips" id="chips"></div>
-  <span class="site" id="site">connecting…</span>
+  <div class="where"><span class="site" id="site">connecting…</span><div class="ctx" id="ctx" hidden></div></div>
 </header>
-<div class="ctx" id="ctx" hidden></div>
 <main>
   <div class="banner" id="banner" role="status" hidden><span id="banner-t"></span></div>
   <section class="tiles" aria-label="Live numbers">
