@@ -3,10 +3,10 @@
    Calm on purpose: flat surfaces, hairline borders, one muted blue for "selected", no glows or blur. */
 :root {
   color-scheme: light;
-  --bg: #f3f5f8; --card: #ffffff; --ink: #2b3240; --ink2: #6b7383; --line: #e2e6ec;
+  --bg: #dce1e9; --card: #ffffff; --ink: #2b3240; --ink2: #6b7383; --line: #e2e6ec;
   --down: #3f7fd9; --up: #d4823a; --limit: #4a5263; --good: #2f9468; --warn: #b8861f; --bad: #cc5a51;
   --chip: #eef1f5; --accent: #3f7fd9;
-  --blue: #3f7fd9; --blue-soft: #e8f0fb; --field: #fbfcfd; --edge: #e2e6ec;
+  --blue: #3f7fd9; --blue-soft: #e8f0fb; --field: #fbfcfd; --well: #f3f5f8; --edge: #d9dee6;
   --side-w: 220px;
 }
 html, body { background: var(--bg); }
@@ -37,7 +37,7 @@ header .site { color: var(--ink2); }
 .card h2 { font-size: 15px; font-weight: 650; }
 .banner { border-left: 3px solid var(--line); padding: 11px 16px; font-size: 14px; }
 .banner b { font-weight: 550; }
-.kv > div { background: var(--bg); border-color: var(--edge); border-radius: 8px; }
+.kv > div { background: var(--well); border-color: var(--edge); border-radius: 8px; }
 
 /* ---- live numbers: four across, a small icon each ---- */
 .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -59,6 +59,7 @@ header .site { color: var(--ink2); }
 .tabs button { border: 0; border-radius: 7px; padding: 6px 14px; color: var(--ink2); background: none; font-weight: 550; }
 .tabs button:hover { color: var(--ink); }
 .tabs button[aria-selected=true] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(30, 40, 60, .08); }
+#dd-alias, #dm { background: var(--field) !important; }   /* inline-styled inputs */
 button, select, input[type=number], input[type=text], input:not([type]) { background: var(--field); border: 1px solid var(--edge); color: var(--ink); border-radius: 8px; }
 button:hover:not(:disabled) { border-color: #c9d0da; }
 button.primary, button.act.go { background: var(--blue); border-color: var(--blue); color: #fff; }
