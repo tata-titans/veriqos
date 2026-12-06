@@ -52,6 +52,9 @@ header .where .ctx { padding: 6px 0 0; }
 .card { padding: 18px 20px; }
 .card h2 { font-size: 16px; font-weight: 700; }
 .banner { border-left: 4px solid var(--line); padding: 14px 18px; }
+/* a dot after the sentence in the same colour as the left edge (calm / busy / congested) */
+.banner::after { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ink2); }
+.banner.good::after { background: var(--good); } .banner.warn::after { background: var(--warn); } .banner.bad::after { background: var(--bad); }
 .kv > div { background: #252932; border-color: var(--edge); border-radius: 14px; }
 
 /* ---- live numbers: four across, each with an icon badge ---- */
