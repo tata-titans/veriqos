@@ -2,21 +2,21 @@
    Loaded after each page's own <style>, so it only restyles: same content, same ids, same behaviour. */
 :root {
   color-scheme: dark;
-  --bg: #15234f; --card: #1a2a5c; --ink: #ffffff; --ink2: #aebad0; --line: rgba(160, 174, 192, .18);
+  --bg: #1c2c5e; --card: #22336a; --ink: #ffffff; --ink2: #aebad0; --line: rgba(160, 174, 192, .18);
   --down: #3b8bff; --up: #ff9f5a; --limit: #e2e8f0; --good: #01b574; --warn: #ffb547; --bad: #ff5c6c;
   --chip: rgba(255, 255, 255, .07); --accent: #4c9bff;
   --blue: #0075ff; --field: #1a2552; --edge: rgba(255, 255, 255, .07);
-  --glass: #08090c;               /* inside every bordered box: black on the navy page */
+  --glass: #121419;               /* inside every bordered box: black on the navy page */
   --side-w: 232px;
   /* Apple's San Francisco where the device has it (iPhone, iPad, Mac); it may not be bundled, so others get a close system font */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
-html { background: #0f1a40; }
+html { background: #152250; }
 body {
   min-height: 100vh; font-family: var(--font); -webkit-font-smoothing: antialiased;
   background: radial-gradient(1100px 700px at 100% -10%, rgba(0, 117, 255, .30), transparent 60%),
               radial-gradient(900px 700px at -10% 110%, rgba(105, 70, 255, .20), transparent 60%),
-              linear-gradient(160deg, #16255a 0%, #0f1a40 65%);
+              linear-gradient(160deg, #1d2e66 0%, #152250 65%);
   background-attachment: fixed;
 }
 a { color: var(--accent); }
@@ -48,7 +48,7 @@ header .site { color: var(--ink2); }
 .card { padding: 18px 20px; }
 .card h2 { font-size: 16px; font-weight: 700; }
 .banner { border-left: 4px solid var(--line); padding: 14px 18px; }
-.kv > div { background: #14161c; border-color: var(--edge); border-radius: 14px; }
+.kv > div { background: #1c1f26; border-color: var(--edge); border-radius: 14px; }
 
 /* ---- live numbers: four across, each with an icon badge ---- */
 .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -85,7 +85,7 @@ th, td { border-bottom-color: rgba(86, 87, 122, .35); }
 
 /* ---- overlays ---- */
 #qd { background: rgba(3, 6, 20, .65); }
-#qd .card { background: #08090c; }
+#qd .card { background: #121419; }
 #toast { background: #fff; color: #15234f; }
 
 /* ---- type: everything about 1 px larger than the pages' own sizes ---- */
