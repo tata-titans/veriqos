@@ -3,14 +3,17 @@
    Calm on purpose: flat surfaces, hairline borders, one muted blue for "selected", no glows or blur. */
 :root {
   color-scheme: light;
-  --bg: #dce1e9; --card: #ffffff; --ink: #2b3240; --ink2: #6b7383; --line: #e2e6ec;
+  --bg: #c9d6e8; --card: #ffffff; --ink: #2b3240; --ink2: #6b7383; --line: #e2e6ec;
   --down: #3f7fd9; --up: #d4823a; --limit: #4a5263; --good: #2f9468; --warn: #b8861f; --bad: #cc5a51;
   --chip: #eef1f5; --accent: #3f7fd9;
-  --blue: #3f7fd9; --blue-soft: #e8f0fb; --field: #fbfcfd; --well: #f3f5f8; --edge: #d9dee6;
+  --blue: #3f7fd9; --blue-soft: #e8f0fb; --field: #fbfcfd; --well: #f3f5f8; --edge: #d3dbe7;
   --side-w: 220px;
+  /* Apple's San Francisco where the device has it (iPhone, iPad, Mac); it may not be bundled, so others get a close system font */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
 html, body { background: var(--bg); }
-body { min-height: 100vh; color: var(--ink); }
+body { min-height: 100vh; color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+button, select, input, textarea { font-family: inherit; }
 a { color: var(--accent); }
 
 /* ---- sidebar with the page buttons ---- */

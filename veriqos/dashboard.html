@@ -401,7 +401,7 @@ function chart(canvas, series, opts) {
   const nt = Math.round(ymax / ystep);
   const X = t => L + (t - t0) / span * (w - L - R), Y = v => T + (1 - v / ymax) * (h - T - B);
   canvas._map = {t0, span, L, R, w};
-  g.font = "11px system-ui, sans-serif"; g.fillStyle = css("--ink2"); g.strokeStyle = css("--line"); g.lineWidth = 1;
+  g.font = "11px " + chartFont(); g.fillStyle = css("--ink2"); g.strokeStyle = css("--line"); g.lineWidth = 1;
   for (let i = 0; i <= nt; i++) {
     const v = ystep * i, y = Math.round(Y(v)) + .5;
     g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
@@ -460,6 +460,9 @@ function chart(canvas, series, opts) {
       for (const [t, v] of s.pts) if (t >= t0 && v !== null && v !== undefined) { g.beginPath(); g.arc(X(t), Y(Math.min(v, ymax)), 3.5, 0, 7); g.fill(); }
     }
   }
+}
+function chartFont() {                         // the page's font, so chart labels match the text around them
+  return getComputedStyle(document.body).fontFamily || "system-ui, sans-serif";
 }
 function rgba(c, a) {                          // "#3b8bff" -> "rgba(59,139,255,a)"; anything else is returned unchanged
   const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return c;
