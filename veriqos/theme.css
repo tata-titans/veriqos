@@ -6,7 +6,7 @@
   --down: #3b8bff; --up: #ff9f5a; --limit: #e2e8f0; --good: #01b574; --warn: #ffb547; --bad: #ff5c6c;
   --chip: rgba(255, 255, 255, .07); --accent: #4c9bff;
   --blue: #0075ff; --field: #1a2552; --edge: rgba(255, 255, 255, .07);
-  --glass: linear-gradient(127deg, rgba(20, 31, 74, .92) 19%, rgba(24, 34, 76, .62) 76%);
+  --glass: #08090c;               /* inside every bordered box: black on the navy page */
   --side-w: 232px;
   /* Apple's San Francisco where the device has it (iPhone, iPad, Mac); it may not be bundled, so others get a close system font */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -48,7 +48,7 @@ header .site { color: var(--ink2); }
 .card { padding: 18px 20px; }
 .card h2 { font-size: 16px; font-weight: 700; }
 .banner { border-left: 4px solid var(--line); padding: 14px 18px; }
-.kv > div { background: rgba(20, 31, 74, .55); border-color: var(--edge); border-radius: 14px; }
+.kv > div { background: #14161c; border-color: var(--edge); border-radius: 14px; }
 
 /* ---- live numbers: four across, each with an icon badge ---- */
 .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -85,7 +85,7 @@ th, td { border-bottom-color: rgba(86, 87, 122, .35); }
 
 /* ---- overlays ---- */
 #qd { background: rgba(3, 6, 20, .65); }
-#qd .card { background: #1a2552; }
+#qd .card { background: #08090c; }
 #toast { background: #fff; color: #15234f; }
 
 /* ---- phones and narrow windows: the sidebar becomes a top bar ---- */
