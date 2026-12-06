@@ -85,7 +85,7 @@ During the 5 minutes:
 - Manual priority with expiry: on the call laptop's row press **Prioritise UDP 30 min**, or for a 1-minute test
   `curl -s -X POST http://10.42.0.1:8080/intent -H 'Content-Type: application/json' -d '{"hosts":["<call laptop IP>"],"minutes":1,"who":"test"}'`.
 - Rollback: while the download runs, press **Push a bad setting** (the receipt must say ROLLED BACK).
-- Mark the phases with the **Test run** card (phase, load start/stop) so they appear on the graphs and in the export.
+- Mark the phases with the **Test run marks** card on the **Diagnostics** tab (phase, load start/stop) so they appear on the graphs and in the export.
 
 Then:
 
@@ -99,7 +99,7 @@ several times a second, so a different limit counts as a mismatch only when neit
 `decisions.jsonl` shows the raw value.
 
 **Known line step on the real line:** the iPhone line has no known capacity, so adaptation time is only
-measured in the lab, or with a cap you set yourself (for example a line laptop) and mark in the **Test run** card
+measured in the lab, or with a cap you set yourself (for example a line laptop) and mark in the **Test run marks** card
 before you change it.
 
 ## What is measured per device, and what is not

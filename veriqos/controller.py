@@ -1943,6 +1943,8 @@ def make_handler(ctl):
                 text = t.report_text(name)
                 return self.send_bytes(text.encode(), "text/plain; charset=utf-8") if text else \
                     self.reply(404, {"error": "no report for this run yet"})
+            if u.path == "/abtest/compare":              # the dashboard's Comparison graphs (finished runs only)
+                return self.reply(*t.compare(name))
             return self.reply(404, {"error": "not found"})
 
         def abtest_post(self):

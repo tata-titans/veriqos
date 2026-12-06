@@ -2,6 +2,19 @@
 
 Every number on the dashboard names where it was counted. This page is the reference for the Ubuntu gateway (`wlo1` or `enx…` = WAN, `ap0` = LAN hotspot run by NetworkManager in shared mode). The lab uses the same code with `lan0` / `wan0`.
 
+The page keeps the live numbers (latency, jitter, loss, download, upload, queue, fairness, call quality) at the top and groups the rest in tabs:
+
+| Tab | What it holds |
+| --- | --- |
+| **Overview** | Live lag and speed graphs, "Prioritise my call", the classifier switch, the rollback demo and the decision receipts. |
+| **Devices** | Device list; click a device for its flows, each flow's label and confidence, and a "correct…" menu. |
+| **Queues** | CAKE backlog (queue depth), delay, drops and ECN per class and direction, and who got priority and why. |
+| **Comparison** | Baseline vs VeriQoS from a finished A/B test run (`/abtest/compare`, read from the run's `report_phases.csv`): one dot per round, the bar is the median. A run still going is refused, so its arms stay hidden. If the run folder holds `RUN_NOTES.txt`, it is shown as a "don't quote" warning. |
+| **History** | 10 min, 1 hour or 1 day of latency, speed, queue lag and loss. |
+| **Diagnostics** | Capacity estimate and rate control, adaptation after line steps, fairness and starvation, controller health and CPU, test run marks, export. |
+
+The tab is kept in the address (for example `http://10.42.0.1:8080/#queues`). The legacy `/queues` page is still served and is linked from the Queues tab as raw kernel rules and counters.
+
 Labels used on the page:
 
 | Label | Meaning |

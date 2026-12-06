@@ -522,13 +522,116 @@ function setupControls() {
   for (const b of el("qp-win").querySelectorAll("button")) b.onclick = () => { S.qpWin = b.dataset.w; for (const o of el("qp-win").querySelectorAll("button")) o.setAttribute("aria-pressed", o === b); loadQHistory().then(drawQP); drawQP(); };
 }
 
+// ---------------------------------------------------------------- comparison (baseline vs VeriQoS, from A/B test runs)
+const ARM = {off: ["Off", "--ink2"], rules: ["Rules", "--down"], ml: ["ML", "--good"], auto: ["Auto", "--down"], prio: ["+ priority", "--up"]};
+const ARM_LONG = {off: "VeriQoS off (normal router queue)", rules: "VeriQoS, rules classifier", ml: "VeriQoS, ML classifier",
+  auto: "VeriQoS, automatic protection", prio: "VeriQoS + 'prioritise my call'"};
+// [column, title, unit, lower is better?, what it is, 1 = in the main grid (the rest fold under "More metrics")]
+const CMP = [
+  ["call.webrtc_rtt_ms", "Call round trip", "ms", true, "the call's own WebRTC stats", 1],
+  ["call.webrtc_audio_jitter_ms", "Call audio jitter", "ms", true, "WebRTC", 1],
+  ["call.webrtc_video_loss_pct", "Call video packet loss", "%", true, "WebRTC", 1],
+  ["call.webrtc_video_freeze_s", "Call video frozen", "s", true, "WebRTC, per phase"],
+  ["call.http_p95_ms", "Call device to internet, p95", "ms", true, "small HTTPS requests from the call device"],
+  ["call.hop_p95_ms", "Call device to gateway, p95", "ms", true, "through the download queue and Wi-Fi"],
+  ["game.hop_p95_ms", "Game device to gateway, p95", "ms", true, "through the download queue and Wi-Fi", 1],
+  ["gw.lane_down_delay_ms", "Priority lane queue delay", "ms", true, "CAKE, download", 1],
+  ["gw.other_down_delay_ms", "Other traffic queue delay", "ms", true, "CAKE, download", 1],
+  ["bulk.gw_down_med_mbit", "Download device throughput", "Mbit/s", false, "median: bulk traffic keeps making progress", 1],
+  ["bulk.gw_down_p10_mbit", "Download device, slowest 10% of seconds", "Mbit/s", false, "starvation check", 1],
+  ["stream.gw_down_med_mbit", "Video streaming throughput", "Mbit/s", false, "median"],
+  ["gw.total_down_med_mbit", "Total download through the gateway", "Mbit/s", false, "median", 1],
+];
+const median = a => { const b = a.slice().sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; };
+function dotChart(canvas, groups, unit) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w) return;
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const L = 40, R = 8, T = 18, B = 22;
+  let ymax = 0; for (const gr of groups) for (const v of gr.vals) ymax = Math.max(ymax, v);
+  ymax = ymax > 0 ? ymax : 1;
+  const step = niceMax(ymax * 1.15 / 4); ymax = Math.ceil(ymax * 1.15 / step) * step;
+  const Y = v => T + (1 - v / ymax) * (h - T - B), cw = (w - L - R) / groups.length;
+  g.font = "11px system-ui, sans-serif"; g.strokeStyle = css("--line"); g.fillStyle = css("--ink2"); g.lineWidth = 1;
+  for (let v = 0; v <= ymax + 1e-9; v += step) {
+    const y = Math.round(Y(v)) + .5; g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(String(+v.toFixed(2)), L - 6, y);
+  }
+  g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText(unit, 2, 11);
+  groups.forEach((gr, i) => {
+    const cx = L + cw * (i + .5), col = css(gr.color), m = median(gr.vals);
+    g.fillStyle = css("--ink2"); g.textAlign = "center"; g.fillText(`${gr.label} · ${gr.vals.length}`, cx, h - 6);
+    if (m == null) { g.fillText("no data", cx, Y(ymax / 2)); return; }
+    const bw = Math.min(44, cw * .5);
+    g.globalAlpha = .22; g.fillStyle = col; g.fillRect(cx - bw / 2, Y(m), bw, Y(0) - Y(m)); g.globalAlpha = 1;
+    g.fillRect(cx - bw / 2, Math.round(Y(m)) - 1, bw, 2.5);
+    gr.vals.forEach((v, j) => { g.beginPath(); g.arc(cx + (gr.vals.length > 1 ? (j / (gr.vals.length - 1) - .5) * bw * .7 : 0), Y(v), 3, 0, 7); g.fill(); });
+    g.fillStyle = css("--ink"); g.font = "600 11.5px system-ui, sans-serif";
+    g.fillText(Math.abs(m) < 1 ? String(+m.toFixed(2)) : Math.abs(m) < 10 ? m.toFixed(1) : m.toFixed(0), cx, Math.max(11, Y(m) - 6)); g.font = "11px system-ui, sans-serif";
+  });
+}
+const C = {runs: [], name: null, data: null, err: null, loaded: 0};
+async function loadCompareRuns() {
+  try {
+    const st = await api("/abtest-state");
+    C.runs = (st.runs || []).filter(r => r.report);
+    const live = st.run && !["done", "stopped", "failed"].includes(st.run.state) ? st.run.name : null;
+    const sel = el("cmp-run");
+    if (!focused("#cmp-run")) {
+      sel.innerHTML = C.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}${r.name === live ? " (running)" : ""}</option>`).join("") || `<option value="">no finished A/B test yet</option>`;
+      if (C.name && C.runs.some(r => r.name === C.name)) sel.value = C.name; else C.name = sel.value || null;
+    }
+    if (C.name && (!C.data || C.data.name !== C.name)) await loadCompare();
+    else if (!C.name) renderCompare();
+  } catch (e) { el("cmp-head").innerHTML = `<p class="note bad">A/B test results unavailable: ${esc(e.message)}</p>`; }
+}
+async function loadCompare() {
+  const n = C.name; if (!n) return;
+  el("cmp-rep").href = `/abtest/report?run=${encodeURIComponent(n)}`; el("cmp-zip").href = `/abtest/zip?run=${encodeURIComponent(n)}`;
+  try { const d = await api(`/abtest/compare?run=${encodeURIComponent(n)}`); if (C.name === n) { C.data = d; C.err = null; } }
+  catch (e) { if (C.name === n) { C.data = null; C.err = e.message; } }
+  renderCompare();
+}
+function renderCompare() {
+  const head = el("cmp-head"), grid = el("cmp-grid");
+  if (!C.name) { head.innerHTML = `<p class="note">No finished A/B test on this gateway yet. Run one from the <a href="/test">A/B test</a> page; its graphs appear here when it ends.</p>`; grid.innerHTML = ""; return; }
+  if (C.err) { head.innerHTML = `<p class="note bad">${esc(C.err)}</p>`; grid.innerHTML = ""; return; }
+  const d = C.data; if (!d) return;
+  const s = d.setup || {};
+  const rounds = new Set(d.rows.map(r => r.round)).size;
+  head.innerHTML = (d.notes ? `<p class="note bad"><b>Setup problems noted for this run, so don't quote it:</b> ${esc(d.notes.split("\n").slice(0, 3).join(" "))}</p>` : "")
+    + `<p class="note">${esc([s.network && `network ${s.network}`, s.line, s.fixed && `VeriQoS limit fixed at ${s.fixed} Mbit/s`, `${rounds} round(s)`, s.phase_s && `${s.phase_s} s phases (first ${s.settle_s} s not scored)`].filter(Boolean).join(" · "))}`
+    + (d.report.length ? `<br>${d.report.map(esc).join("<br>")}` : "") + `</p>`
+    + `<div class="legend">${d.arms.map(a => `<span><i style="background:var(${ARM[a][1]});height:8px"></i>${esc(ARM_LONG[a] || a)}</span>`).join("")}</div>`;
+  const shown = CMP.map((m, i) => [m, i]).filter(([[k]]) => d.rows.some(r => r[k] != null));
+  const cell = ([[k, t, u, low, what], i]) => `<div><h3>${esc(t)} <span class="muted">${low ? "lower is better" : "higher is better"}</span></h3>
+    <canvas id="cmp-c${i}" class="cmp" aria-label="${esc(t)} by arm"></canvas><div class="muted">${esc(what)}</div></div>`;
+  const main = shown.filter(([m]) => m[5]), more = shown.filter(([m]) => !m[5]);
+  grid.innerHTML = main.map(cell).join("") || `<p class="muted">This run has no per-phase numbers to compare.</p>`;
+  el("cmp-more").innerHTML = more.map(cell).join("");
+  el("cmp-more-box").hidden = !more.length; el("cmp-more-sum").textContent = `More metrics (${more.length})`;
+  drawCompare();
+}
+function drawCompare() {
+  const d = C.data; if (!d || !el("cmp-grid")) return;
+  CMP.forEach(([k, t, u], i) => {
+    const c = el(`cmp-c${i}`); if (!c) return;
+    dotChart(c, d.arms.map(a => ({label: ARM[a] ? ARM[a][0] : a, color: ARM[a] ? ARM[a][1] : "--ink2",
+      vals: d.rows.filter(r => r.arm === a && r[k] != null).map(r => r[k])})), u);
+  });
+}
+
 // ---------------------------------------------------------------- start
 async function start() {
   let inf;
   try { inf = await api("/info"); } catch (e) { window.V2 = false; return; }
   if (inf.mode === "monitor" || !inf.dashboard) { window.V2 = false; return; }   // monitor-only mode / older controller
-  for (const x of ["dev-card", "diag", "qp"]) el(x).hidden = false;
+  for (const x of ["dev-card", "diag", "qp", "tab-devices", "tab-queues", "tab-compare", "tab-diag"]) el(x).hidden = false;
+  if (window.showTab) showTab(location.hash.slice(1) || "overview", false);   // a link to #queues etc. works now
   setupControls();
+  el("cmp-more-box").addEventListener("toggle", drawCompare);
+  el("cmp-run").onchange = () => { C.name = el("cmp-run").value || null; C.data = null; loadCompare(); };
   const wait = () => new Promise(r => { const t = setInterval(() => { if (info && info.name !== undefined) { clearInterval(t); r(); } }, 100); });
   await wait();
   loadDevices(); loadQueue(); loadSlow();
@@ -537,7 +640,8 @@ async function start() {
   setInterval(loadSlow, 3000);
   setInterval(() => { if (S.qpWin !== "10m") loadQHistory(); }, 30000);
   setInterval(drawRC, 1000);
-  window.addEventListener("resize", () => { drawDetail(); drawQP(); drawRC(); if (S.qDev) renderQueue(); });
+  loadCompareRuns(); setInterval(loadCompareRuns, 30000);
+  window.addEventListener("resize", () => { drawDetail(); drawQP(); drawRC(); drawCompare(); if (S.qDev) renderQueue(); });
 }
 start();
 })();
