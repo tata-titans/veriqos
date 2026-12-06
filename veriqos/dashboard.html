@@ -21,7 +21,15 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 syst
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
 header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
 header .site { color: var(--ink2); }
-header .pages { display: flex; gap: 12px; } header .pages a { color: var(--down); font-size: 13px; }
+header .site { order: 5; flex-basis: 100%; font-size: 12.5px; }
+.appnav { display: inline-flex; gap: 3px; padding: 3px; background: var(--chip); border-radius: 10px; max-width: 100%; overflow-x: auto; }
+.appnav a { padding: 6px 14px; border-radius: 8px; color: var(--ink2); text-decoration: none; font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+.appnav a:hover { color: var(--ink); }
+.appnav a[aria-current=page] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); border-left-width: 4px; background: var(--card); font-size: 14.5px; }
+.banner.good { border-left-color: var(--good); } .banner.warn { border-left-color: var(--warn); } .banner.bad { border-left-color: var(--bad); }
+.banner b { font-weight: 600; }
+.tile[title] .k { cursor: help; text-decoration: underline dotted color-mix(in srgb, var(--ink2) 50%, transparent); text-underline-offset: 3px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .chip { padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 12.5px; white-space: nowrap; }
 .chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); font-weight: 600; }
@@ -123,21 +131,22 @@ canvas.cmp { height: 160px; }
 <body>
 <header>
   <h1>VeriQoS</h1>
-  <span class="site" id="site">connecting…</span>
-  <nav class="pages"><a href="/dataset">Dataset recording</a><a href="/test">A/B test</a></nav>
+  <nav class="appnav" aria-label="Pages"><a href="/" aria-current="page">Dashboard</a><a href="/dataset">Dataset recording</a><a href="/test">A/B test</a></nav>
   <div class="chips" id="chips"></div>
+  <span class="site" id="site">connecting…</span>
 </header>
 <div class="ctx" id="ctx" hidden></div>
 <main>
+  <div class="banner" id="banner" role="status" hidden><span id="banner-t"></span></div>
   <section class="tiles" aria-label="Live numbers">
-    <div class="tile"><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
-    <div class="tile"><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
-    <div class="tile"><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
-    <div class="tile"><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
+    <div class="tile" title="Time for a packet to reach public servers and come back. The small text says how much of it the router's own queue adds; VeriQoS keeps that part small."><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
+    <div class="tile" title="How much the delay changes from one packet to the next. Calls and games want it low (under about 30 ms)."><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
+    <div class="tile" title="Share of test packets that never came back. Above about 1%, calls start to break up."><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
+    <div class="tile" title="Traffic coming in through the router right now. The limit is the speed VeriQoS sets just under the line's real speed, so the queue stays in the router where it can be managed."><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
+    <div class="tile" title="Traffic going out through the router right now, and VeriQoS's upload limit."><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
+    <div class="tile" title="How long packets wait in the router's queue (queue depth as time). VeriQoS keeps this low so calls and games stay responsive."><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
+    <div class="tile" title="How evenly downloads share the line: 1.00 = perfectly even. Needs 2 or more devices downloading at once."><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
+    <div class="tile" title="Estimated voice-call quality from latency, jitter and loss (simplified ITU-T E-model). 4 or more is good."><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
   </section>
 
   <nav class="tabs" role="tablist" aria-label="Dashboard sections">
@@ -470,6 +479,7 @@ function tilesMon(p, st) {
 function applyMonitorMode() {
   MON = true;
   $("ctl-only").hidden = true; $("mon-note").hidden = false;
+  for (const t of document.querySelectorAll(".tile[title]")) t.removeAttribute("title");   // the hints describe the router tiles
   $("k-down").textContent = "Download (this Mac)"; $("k-up").textContent = "Upload (this Mac)";
   $("k-q").textContent = "Phone / router link"; $("k-fair").textContent = "Speed test (download)";
   $("h2-lag").textContent = "Latency and jitter, live (last 3 min)";
@@ -501,6 +511,27 @@ function draw() {
 let lineHist = [];
 
 // ---------------------------------------------------------------- tiles
+function tone(id, v, warnAt, badAt) {          // colour a live number: calm, worth a look, bad
+  $(id).style.color = v == null || Number.isNaN(v) ? "" : v >= badAt ? css("--bad") : v >= warnAt ? css("--warn") : "";
+}
+function banner(p, st) {                       // one plain sentence: how the line is doing, and what VeriQoS is doing
+  const b = $("banner"); if (!b || !st) return;
+  const a = p && p.added_ms, add = a ? Math.max(0, a.down || 0, a.up || 0) : null;
+  let cls, txt;
+  if (st.safe_mode) { cls = "bad"; txt = "Safe mode: VeriQoS undid several changes in a row, so it is holding safe limits for a minute."; }
+  else if (add == null) { cls = "warn"; txt = "Waiting for the first measurement…"; }
+  else if (add <= 15) { cls = "good"; txt = `The line is calm: the router queue adds ${fmt(add)} ms. Calls and games should feel smooth.`; }
+  else if (add <= 50) { cls = "warn"; txt = `The line is busy: the router queue adds ${fmt(add)} ms. VeriQoS is adjusting its limit.`; }
+  else { cls = "bad"; txt = `The line is congested: the router queue adds ${fmt(add)} ms. Calls may stutter until VeriQoS catches up.`; }
+  const more = [];
+  if (st.intent) more.push(`Priority is on for ${st.intent.hosts.join(", ")} (${Math.max(0, Math.ceil(st.intent.minutes_left))} min left).`);
+  const n = (st.auto_protected || []).length;
+  if (n) more.push(`Protecting ${n} call or game flow${n > 1 ? "s" : ""} automatically.`);
+  if (st.checking_change) more.push("Checking a change for 5 s…");
+  b.className = "banner " + cls; b.hidden = false;
+  $("banner-t").innerHTML = `<b>${esc(txt)}</b>${more.length ? " " + esc(more.join(" ")) : ""}`;
+}
+
 function tiles(p) {
   if (!p) return;
   const q = p.queue_ms || {}, mb = p.mbit || {}, lim = p.limit_mbit || {}, add = p.added_ms || {};
@@ -517,6 +548,7 @@ function tiles(p) {
   const qs = [q.down, q.up].filter(v => v !== null && v !== undefined);   // unknown stays "–", never 0
   $("t-q").innerHTML = `${qs.length ? fmt(Math.max(...qs)) : "–"} <small>ms</small>`;
   $("t-q-s").textContent = `waiting: ${fmt(q.down)} ms down · ${fmt(q.up)} ms up`;
+  tone("t-q", qs.length ? Math.max(...qs) : null, 15, 50); tone("t-jit", p.jitter_ms, 30, 60); tone("t-loss", p.probe_loss_pct, 1, 3);
   if (p.fairness === undefined) { $("t-fair").textContent = "–"; $("t-fair-s").textContent = "needs the detector"; }
   else if (p.fairness === null) { $("t-fair").textContent = "–"; $("t-fair-s").textContent = `${p.bulk_devices || 0} device(s) downloading (needs 2+)`; }
   else { $("t-fair").textContent = fmt(p.fairness, 2); $("t-fair-s").textContent = `observed · ${p.bulk_devices} devices · slowest ${fmt(p.slowest_bulk_mbit, 1)} Mbit/s`; }
@@ -620,7 +652,7 @@ async function tick() {
     while (points.length && points[0].t < cut) points.shift();
     const st = await api("/status");
     if (MON) { tilesMon(points[points.length - 1], st); chipsMon(st); }
-    else { tiles(points[points.length - 1]); chips(st); intentBox(st); clsBox(st); }
+    else { tiles(points[points.length - 1]); banner(points[points.length - 1], st); chips(st); intentBox(st); clsBox(st); }
     draw();
   } catch (e) { $("chips").innerHTML = `<span class="chip bad">controller not reachable: ${esc(e.message)}</span>`; }
 }

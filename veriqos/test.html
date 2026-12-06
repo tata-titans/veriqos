@@ -19,7 +19,11 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 syst
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
 header h1 { font-size: 18px; margin: 0; }
 header .site { color: var(--ink2); }
-header nav { margin-left: auto; display: flex; gap: 14px; }
+header .site { margin-left: auto; }
+.appnav { display: inline-flex; gap: 3px; padding: 3px; background: var(--chip); border-radius: 10px; max-width: 100%; overflow-x: auto; }
+.appnav a { padding: 6px 14px; border-radius: 8px; color: var(--ink2); text-decoration: none; font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+.appnav a:hover { color: var(--ink); }
+.appnav a[aria-current=page] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
 a { color: var(--accent); }
 main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
@@ -70,8 +74,8 @@ pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6p
 <body>
 <header>
   <h1>VeriQoS</h1>
+  <nav class="appnav" aria-label="Pages"><a href="/">Dashboard</a><a href="/dataset">Dataset recording</a><a href="/test" aria-current="page">A/B test</a></nav>
   <span class="site">Does prioritisation help? (A/B test)</span>
-  <nav><a href="/">Dashboard</a><a href="/queues">Queues</a><a href="/dataset">Dataset</a></nav>
 </header>
 <main>
   <!-- 1. status: blind, phase numbers only -->
