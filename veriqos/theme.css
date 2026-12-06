@@ -3,10 +3,10 @@
    Calm on purpose: flat surfaces, hairline borders, one muted blue for "selected", no glows or blur. */
 :root {
   color-scheme: light;
-  --bg: #c9d6e8; --card: #ffffff; --ink: #2b3240; --ink2: #6b7383; --line: #e2e6ec;
+  --bg: #b2c3da; --card: #ffffff; --ink: #2b3240; --ink2: #6b7383; --line: #e2e6ec;
   --down: #3f7fd9; --up: #d4823a; --limit: #4a5263; --good: #2f9468; --warn: #b8861f; --bad: #cc5a51;
   --chip: #eef1f5; --accent: #3f7fd9;
-  --blue: #3f7fd9; --blue-soft: #e8f0fb; --field: #fbfcfd; --well: #f3f5f8; --edge: #d3dbe7;
+  --blue: #3f7fd9; --blue-soft: #e8f0fb; --field: #fbfcfd; --well: #f3f5f8; --edge: #cdd6e3;
   --side-w: 220px;
   /* Apple's San Francisco where the device has it (iPhone, iPad, Mac); it may not be bundled, so others get a close system font */
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -31,8 +31,10 @@ body.has-side { padding-left: calc(var(--side-w) + 28px); }
 
 /* ---- top line, context strip ---- */
 header { background: transparent; border: 0; padding: 16px 20px 2px; }
-header .site { color: var(--ink2); }
-.ctx { background: transparent; border: 0; padding: 0 20px 2px; }
+header .site { color: #3f4a5c; }
+.ctx { background: transparent; border: 0; padding: 0 20px 2px; color: #3f4a5c; }
+footer { color: #3f4a5c; }
+.chip { color: var(--ink); }
 
 /* ---- cards ---- */
 .card, .tile, .banner { background: var(--card); border: 1px solid var(--edge); border-radius: 12px; box-shadow: none; }
