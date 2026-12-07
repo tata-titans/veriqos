@@ -37,6 +37,25 @@ from veriqos import ml_classifier as MC       # noqa: E402
 HOME_IP, REMOTE_IP = "10.0.1.2", "198.51.100.7"
 LAN = [ipaddress.ip_network("10.0.1.0/24")]
 
+# --clean-labels (added 7 Dec 2026). A recording labels EVERY flow of the device with the activity's label, so a call
+# session also teaches "call" from the laptop's background QUIC flows, and a game session teaches "interactive" from
+# the phone's ads/updates over HTTPS. Ports are used here ONLY to decide which flows carry the label; they are never
+# a feature, and the gateway never sees them in the model.
+CALL_MEDIA_PORTS = {3478, 3479, 3480, 3481, 14514, *range(19302, 19310)}   # Teams/Meet media and TURN relays
+GAME_PORTS = {9339}                                                        # Supercell (Clash Royale) game servers
+
+
+def clean_keep(meta, flow, main_bytes):
+    """True if this kept flow should carry its session's label under --clean-labels.
+    call: the session's biggest flow (the media, also when it is relayed over TCP 443) or a flow to a media port.
+    interactive: only flows to the game's own servers (a session with none is dropped).
+    Other labels (the negatives) are left as they are."""
+    if meta["label"] == "call":
+        return float(np.sum(flow["size"])) >= main_bytes or int(flow["dport"]) in CALL_MEDIA_PORTS
+    if meta["label"] == "interactive":
+        return int(flow["dport"]) in GAME_PORTS
+    return True
+
 
 def flow_steps(ts, size, dirn, proto):
     """-> list of (step, rules_label|None, rules_conf, [half feature dicts]) for every non-empty step."""
@@ -90,19 +109,36 @@ def main():
     ap.add_argument("--lockbox-list", help="CSV with a 'recording' column (e.g. ~/veriqos-data/lockbox_selection.csv): "
                                            "those recordings are held out, as if recorded with --lockbox")
     ap.add_argument("--workers", type=int, default=os.cpu_count())
+    ap.add_argument("--clean-labels", action="store_true",
+                    help="call sessions keep only the media flow(s), game sessions only flows to the game's servers "
+                         "(see clean_keep); without it every kept flow carries the session label, as for own_gw")
+    ap.add_argument("--include-lockbox", action="store_true",
+                    help="train on sessions recorded with --lockbox too (only once that lockbox has been scored and is "
+                         "spent, as the 4 Dec one is)")
     a = ap.parse_args()
     jobs = []
+    dropped = 0
     held = set(pd.read_csv(os.path.expanduser(a.lockbox_list))["recording"]) if a.lockbox_list else set()
     for folder in a.rec:
         if not os.path.exists(os.path.join(folder, "activities.csv")):
             continue
         flows, _ = P.label_flows(os.path.expanduser(folder), set(a.lockbox_device))
+        main = {}
         for m, f, kept in flows:
+            if kept:
+                main[m["session_id"]] = max(main.get(m["session_id"], 0.0), float(np.sum(f["size"])))
+        for m, f, kept in flows:
+            if kept and a.clean_labels and not clean_keep(m, f, main[m["session_id"]]):
+                dropped += 1
+                continue
             if kept and m["label"] in (*P.TRAIN_LABELS, "web"):
+                if a.include_lockbox:
+                    m["split"] = "train"
                 if m["recording"] in held:
                     m["split"] = "lockbox"
                 jobs.append((m, f))
-    print(f"{len(jobs)} kept flows", flush=True)
+    print(f"{len(jobs)} kept flows" + (f" ({dropped} dropped by --clean-labels)" if a.clean_labels else ""),
+          flush=True)
     F, S, H = [], [], []
     with ProcessPoolExecutor(a.workers) as ex:
         for fr, sr, hr in ex.map(_job, jobs, chunksize=1):
