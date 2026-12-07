@@ -1,3 +1,57 @@
+# Update 7 Dec 2026: `own_gw2`, calls relayed over TCP
+
+**Why.** On 7 Dec the A/B run's Teams call could not keep UDP to Microsoft's server and fell back to a TURN relay over
+**TCP 443** for the whole call. `own_gw` labelled it a call, but at 0.61 to 0.77, below its 0.90 gate, so it never
+protected it. Every training call of `own_gw` carried its media over UDP (see the missed lockbox call below).
+
+**Before (MEASURED, scored once, before any training on them).** `own_gw` replayed through FlowWatch on the 126 new
+7 Dec sessions (night run + afternoon run, `ml/own_cv.py --final` with both runs' `dataset_sessions.csv` as the list):
+
+| 7 Dec sessions | own_gw | rules |
+|---|---|---|
+| Teams calls over UDP 3478 (night), protected most of the call | 18 of 18 | 15 of 18 |
+| Teams calls relayed over TCP 443 (afternoon), protected most of the call | **0 of 18** | 5 of 18 |
+| Clash Royale battle flows (UDP 9339) protected, share of steps | 97% | 26% |
+| Streaming/download flows ever protected | 0 of 85 | 12 of 85 |
+
+**What changed.**
+1. **Clean labels** (`ml/own_steps.py --clean-labels`): a recording gives every flow of the device the activity's
+   label, so call sessions also taught "call" from the laptop's background QUIC, and game sessions taught "interactive"
+   from the phone's ads and updates over HTTPS (some 5 Dec "game" sessions had no game at all). Now a call session
+   labels only its biggest flow (the media, also when relayed over TCP) and flows to media/TURN ports; a game session
+   only flows to the game's servers (port 9339). Ports decide the training label only; they are still not a feature.
+2. **More data**: 3, 4, 5 and 7 Dec, 257 sessions (the 4 Dec lockbox is spent, so it is trained on). The 7 Dec night
+   game sessions (Clash of Clans) stay excluded.
+3. **Same recipe**: ExtraTrees `et_smooth`, every gateway second, session-weighted, **gate 0.90 unchanged**. One model:
+   it already has `proto_udp` as a feature.
+
+**Checks (MEASURED, own data, same devices).**
+
+| Check | False alarms (streaming/download/web) | UDP calls | TCP calls | Games (a game-server flow protected most of the session) |
+|---|---|---|---|---|
+| Session-grouped CV 4 seeds x 4 folds, `own_gw2` recipe | **0 of 215 in every seed** | 56 of 56 | 18 of 19 | 40 of 41 |
+| Same CV, rules | 23 of 215 | 48 of 56 | 5 of 19 | 7 of 41 |
+| Held-out time split: train without afternoon phases 10-18, test on them | 0 of 22 | - | **9 of 9** | 8 of 8 |
+| Held-out time split: train without afternoon phases 1-9, test on them | 0 of 19 | - | **8 of 9** | 8 of 9 |
+
+CV keeps sessions apart, but all 18 TCP calls are one continuous call, so the CV row is optimistic for TCP. The time
+split is the harder check (camera on in phases 1-9, mostly off from phase 10, so the traffic differs). The official
+"main flow" game number (biggest flow of the session) is lower, 30 of 41, because the biggest game flow is now often
+the lobby's TCP 9339 connection, while battles run over small UDP 9339 flows.
+
+**Limits.** Every TCP-relayed call example comes from one laptop, one evening and one Microsoft relay. The real test is
+a fresh Teams call over TCP on the gateway (rejoin until `webrtc-internals` shows `relayProtocol: tcp`), with
+`own_gw2` loaded. `own_gw.json.gz` stays in the repo unchanged.
+
+**Reproduce.**
+```sh
+python ml/own_steps.py --rec ~/veriqos-data/2026-12-0* --out features/own_steps_v2 --clean-labels --include-lockbox
+python ml/own_cv.py --steps features/own_steps_v2 --out results/own_cv_v2 --seeds 4      # CV table (main-flow numbers)
+# config: "detect": {"classifier": "ml", "ml_model": "/home/vanx/veriqos/veriqos/models/own_gw2.json.gz", ...}
+```
+
+---
+
 # Own-data traffic model: result and how it was chosen (4 Dec 2026)
 
 **Short version.** A model trained only on our own recordings, on every second the gateway really scores, plus a
