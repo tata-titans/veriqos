@@ -439,6 +439,59 @@ class AbTest:
         except OSError:
             return None
 
+    def compare(self, name):
+        """One finished run's per-phase numbers (report_phases.csv) for the dashboard's Comparison graphs: baseline
+        (off) against VeriQoS's arms, round by round. A run still going is refused: its arms stay hidden until it
+        ends (blind ratings)."""
+        if not name or "/" in name or name.startswith(".") or not name.startswith(("test-", "intent-ab-")):
+            return 404, {"error": "no such run"}
+        with self.lock:
+            run = self.run
+            if run and run["name"] == name and run["state"] not in ("done", "stopped", "failed"):
+                return 409, {"error": "the arms stay hidden while this test runs (blind ratings); "
+                                      "the comparison appears when it ends"}
+        d = os.path.join(self.base, name)
+        try:
+            with open(os.path.join(d, "report_phases.csv"), newline="") as f:
+                raw = list(csv.DictReader(f))
+        except OSError:
+            return 404, {"error": "no comparison for this run yet: its report has not been built"}
+
+        def num(v):
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                return None
+            return x if x == x and abs(x) != float("inf") else None
+        rows = []
+        for r in raw:
+            row = {"arm": r.get("arm"), "phase": num(r.get("phase")), "round": num(r.get("round"))}
+            row.update({k: num(v) for k, v in r.items() if "." in k and not k.endswith("_n")})
+            rows.append(row)
+        setup, notes, lines = {}, None, []
+        try:
+            with open(os.path.join(d, "setup.json")) as f:
+                s = json.load(f)
+            a = s.get("args") or {}
+            setup = {"network": s.get("network"), "line": s.get("line"), "shaper": s.get("shaper"),
+                     "fixed": a.get("fixed"), "rounds": a.get("rounds"), "phase_s": a.get("phase_s"),
+                     "settle_s": a.get("settle_s")}
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            with open(os.path.join(d, "RUN_NOTES.txt")) as f:
+                notes = f.read(4000)
+        except OSError:
+            pass
+        try:
+            with open(os.path.join(d, "report.md")) as f:
+                lines = [ln.strip().replace("**", "") for ln in f
+                         if ln.strip().startswith(("**Primary", "**Guardrail"))][:4]
+        except OSError:
+            pass
+        arms = [a for a in ("off", "rules", "ml", "auto", "prio") if any(r["arm"] == a for r in rows)]
+        return 200, {"name": name, "arms": arms, "rows": rows, "setup": setup, "notes": notes, "report": lines}
+
     # ---------------------------------------------------------------- state for the page
     def state(self, you=None):
         now = self.clock()

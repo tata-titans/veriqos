@@ -120,6 +120,31 @@ class AbTestRun(unittest.TestCase):
         self.assertIsNone(self.t.report_text("x/../../etc/passwd"))
         self.assertIn("Primary", self.t.report_text(run["name"]))
         self.assertNotIn("phase", self.t.state()["run"])
+        # the dashboard's Comparison graphs: per-phase numbers of a finished run, by arm
+        code, c = self.t.compare(run["name"])
+        self.assertEqual(code, 200, c)
+        self.assertEqual(c["arms"], ["off", "rules", "ml"])
+        self.assertEqual(sorted(r["arm"] for r in c["rows"]), ["ml", "off", "rules"])
+        self.assertTrue(all(isinstance(r["phase"], float) for r in c["rows"]))
+        self.assertEqual(c["setup"]["network"], "capped-10")
+        self.assertTrue(c["report"][0].startswith("Primary"))
+        self.assertIsNone(c["notes"])
+        with open(os.path.join(d, "RUN_NOTES.txt"), "w") as f:
+            f.write("setup problems, not used")
+        self.assertEqual(self.t.compare(run["name"])[1]["notes"], "setup problems, not used")
+        self.assertEqual(self.t.compare("../etc")[0], 404)
+        self.assertEqual(self.t.compare("test-missing")[0], 404)
+
+    def test_comparison_stays_hidden_while_the_run_goes(self):
+        self.gw.auto_protect = True
+        code, r = self.t.start(self.body(rounds=2, phase_s=3))
+        self.assertEqual(code, 200, r)
+        self.assertTrue(wait(lambda: (self.t.state().get("run") or {}).get("phase")))
+        code, c = self.t.compare(self.t.run["name"])
+        self.assertEqual(code, 409)
+        self.assertIn("blind", c["error"])
+        self.t.stop({})
+        self.assertTrue(wait(lambda: self.t.run["state"] in ("done", "stopped", "failed")))
 
     def test_never_tells_the_decision_logic_which_device_is_which(self):
         """The guarantee behind the test: with the classifier preset, the gateway only gets 'switch to off / rules /

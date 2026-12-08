@@ -12,7 +12,7 @@ import argparse, json, os, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PAGES = {"/": "dashboard.html", "/dashboard": "dashboard.html", "/dashboard-v2.js": "dashboard-v2.js",
+PAGES = {"/": "dashboard.html", "/dashboard": "dashboard.html", "/dashboard-v2.js": "dashboard-v2.js", "/theme.css": "theme.css",
          "/queues": "queues.html"}
 
 

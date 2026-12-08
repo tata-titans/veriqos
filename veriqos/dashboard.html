@@ -21,12 +21,21 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 syst
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
 header h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
 header .site { color: var(--ink2); }
-header .pages { display: flex; gap: 12px; } header .pages a { color: var(--down); font-size: 13px; }
+header .site { order: 5; flex-basis: 100%; font-size: 12.5px; }
+header .where { order: 5; flex-basis: 100%; }
+.appnav { display: inline-flex; gap: 3px; padding: 3px; background: var(--chip); border-radius: 10px; max-width: 100%; overflow-x: auto; }
+.appnav a { padding: 6px 14px; border-radius: 8px; color: var(--ink2); text-decoration: none; font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+.appnav a:hover { color: var(--ink); }
+.appnav a[aria-current=page] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); border-left-width: 4px; background: var(--card); font-size: 14.5px; }
+.banner.good { border-left-color: var(--good); } .banner.warn { border-left-color: var(--warn); } .banner.bad { border-left-color: var(--bad); }
+.banner b { font-weight: 600; }
+.tile[title] .k { cursor: help; text-decoration: underline dotted color-mix(in srgb, var(--ink2) 50%, transparent); text-underline-offset: 3px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .chip { padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 12.5px; white-space: nowrap; }
 .chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); font-weight: 600; }
 main { max-width: 1280px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
 .tile .k { color: var(--ink2); font-size: 12px; }
 .tile .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
@@ -105,198 +114,250 @@ h3.sec { font-size: 13px; margin: 14px 0 4px; }
 canvas.short { height: 170px; }
 .flex { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
 .show-sm { display: none; }
+/* ---- tabs and compact pieces ---- */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; margin-bottom: -6px; }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--ink2); font-size: 14px; font-weight: 550; white-space: nowrap; }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--down); }
+.panel { display: grid; gap: 16px; min-width: 0; }
+.stat { font-size: 13px; color: var(--ink2); } .stat b { font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+details.more { margin-top: 8px; } details.more > summary { cursor: pointer; color: var(--ink2); font-size: 12.5px; padding: 2px 0; }
+details.more[open] > summary { margin-bottom: 4px; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px 18px; margin-top: 10px; }
+.cgrid h3 { font-size: 13px; margin: 0; font-weight: 600; } .cgrid .muted { font-size: 11.5px; }
+canvas.cmp { height: 160px; }
 @media (max-width: 600px) { .hide-sm { display: none; } .show-sm { display: block; } #dev-card th, #dev-card td { padding: 6px 3px; } #dev-card button { padding: 6px 8px; } #dev-rows td.small { max-width: 78px; } #dev-rows td:first-child { max-width: 112px; overflow-wrap: anywhere; } header { padding: 12px 16px; } }
 </style>
+<link rel="stylesheet" href="/theme.css">
 </head>
-<body>
-<header>
+<body class="has-side">
+<aside class="side">
   <h1>VeriQoS</h1>
-  <span class="site" id="site">connecting…</span>
-  <nav class="pages"><a href="/queues">Queues</a><a href="/dataset">Dataset recording</a><a href="/test">A/B test</a></nav>
+  <nav class="appnav" aria-label="Pages"><a href="/" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a></nav>
+</aside>
+<header>
   <div class="chips" id="chips"></div>
+  <div class="where"><span class="site" id="site">connecting…</span><div class="ctx" id="ctx" hidden></div></div>
 </header>
-<div class="ctx" id="ctx" hidden></div>
 <main>
-  <section class="card" id="dev-card" hidden>
-    <div class="hhead"><h2>Devices</h2><span class="muted small" id="dev-src"></span></div>
-    <div class="counts">
-      <div class="tile"><div class="k" id="n-conn-k">Connected now</div><div class="v" id="n-conn">–</div><div class="s" id="n-conn-s">&nbsp;</div></div>
-      <div class="tile"><div class="k">Actively transferring</div><div class="v" id="n-act">–</div><div class="s">≥ 50 kbit/s either way, last sample</div></div>
-      <div class="tile"><div class="k">Recently seen</div><div class="v" id="n-rec">–</div><div class="s">not connected now, seen in last 10 min</div></div>
-    </div>
-    <div class="tablewrap"><table>
-      <thead><tr><th>Device</th><th class="hide-sm">IP addresses</th><th class="hide-sm">Status</th><th class="hide-sm">Last seen</th><th class="num">Download<br><span class="muted">Mbit/s</span></th><th class="num">Upload<br><span class="muted">Mbit/s</span></th><th>Priority</th><th></th></tr></thead>
-      <tbody id="dev-rows" class="click"><tr><td colspan="8" class="muted">Waiting for the first inventory sample…</td></tr></tbody>
-    </table></div>
-    <div class="note" id="dev-note"></div>
-  </section>
-
-  <section class="card" id="dd" hidden></section>
-
+  <div class="banner" id="banner" role="status" hidden><span id="banner-t"></span></div>
   <section class="tiles" aria-label="Live numbers">
-    <div class="tile"><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
-    <div class="tile"><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
-    <div class="tile"><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
-    <div class="tile"><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
-    <div class="tile"><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
+    <div class="tile" data-ic="lat" title="Time for a packet to reach public servers and come back. The small text says how much of it the router's own queue adds; VeriQoS keeps that part small."><div class="k">Latency (round trip)</div><div class="v" id="t-rtt">–</div><div class="s" id="t-rtt-s">&nbsp;</div></div>
+    <div class="tile" data-ic="jit" title="How much the delay changes from one packet to the next. Calls and games want it low (under about 30 ms)."><div class="k">Jitter</div><div class="v" id="t-jit">–</div><div class="s">change between packets</div></div>
+    <div class="tile" data-ic="loss" title="Share of test packets that never came back. Above about 1%, calls start to break up."><div class="k">Loss</div><div class="v" id="t-loss">–</div><div class="s" id="t-loss-s">&nbsp;</div></div>
+    <div class="tile" data-ic="down" title="Traffic coming in through the router right now. The limit is the speed VeriQoS sets just under the line's real speed, so the queue stays in the router where it can be managed."><div class="k" id="k-down">Download</div><div class="v" id="t-down">–</div><div class="s" id="t-down-s">&nbsp;</div></div>
+    <div class="tile" data-ic="up" title="Traffic going out through the router right now, and VeriQoS's upload limit."><div class="k" id="k-up">Upload</div><div class="v" id="t-up">–</div><div class="s" id="t-up-s">&nbsp;</div></div>
+    <div class="tile" data-ic="q" title="How long packets wait in the router's queue (queue depth as time). VeriQoS keeps this low so calls and games stay responsive."><div class="k" id="k-q">Queue in the router</div><div class="v" id="t-q">–</div><div class="s" id="t-q-s">&nbsp;</div></div>
+    <div class="tile" data-ic="fair" title="How evenly downloads share the line: 1.00 = perfectly even. Needs 2 or more devices downloading at once."><div class="k" id="k-fair">Fairness (downloads)</div><div class="v" id="t-fair">–</div><div class="s" id="t-fair-s">&nbsp;</div></div>
+    <div class="tile" data-ic="call" title="Estimated voice-call quality from latency, jitter and loss (simplified ITU-T E-model). 4 or more is good."><div class="k">Call quality (estimate)</div><div class="v" id="t-mos">–</div><div class="s" id="t-mos-s">1 = bad … 5 = excellent</div></div>
   </section>
 
-  <section class="grid2">
-    <div class="card">
-      <h2 id="h2-lag">Lag added by the line</h2>
-      <div class="sub" id="sub-lag">Delay above normal, measured 20 times a second. Calls notice more than 15 ms.</div>
-      <canvas id="c-lag" aria-label="Lag chart"></canvas>
-      <div class="legend" id="lg-lag"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span><span><i style="background:var(--bad);height:1px"></i>15 ms</span></div>
-    </div>
-    <div class="card">
-      <h2 id="h2-speed">Download speed and VeriQoS limit</h2>
-      <div class="sub" id="sub-speed">VeriQoS keeps its limit just under the real line speed, so the queue stays where it can be controlled.</div>
-      <canvas id="c-speed" aria-label="Speed chart"></canvas>
-      <div class="legend" id="lg-speed"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--limit);height:1px"></i>VeriQoS limit</span><span id="lg-line" hidden><i style="background:var(--warn);height:1px"></i>line speed set by the line laptop</span></div>
-    </div>
-  </section>
+  <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+    <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-tab="devices" id="tab-devices" hidden>Devices</button>
+    <button role="tab" data-tab="queues" id="tab-queues" hidden>Queues</button>
+    <button role="tab" data-tab="compare" id="tab-compare" hidden>Comparison</button>
+    <button role="tab" data-tab="history">History</button>
+    <button role="tab" data-tab="diag" id="tab-diag" hidden>Diagnostics</button>
+  </nav>
 
-  <section class="card" id="hist">
-    <div class="hhead">
-      <h2>History</h2>
-      <div class="seg" role="group" aria-label="Time window">
-        <button data-w="10m" aria-pressed="true">10 min</button><button data-w="1h" aria-pressed="false">1 hour</button><button data-w="1d" aria-pressed="false">1 day</button>
+  <!-- ============================================================ Overview -->
+  <div class="panel" data-panel="overview">
+    <section class="grid2">
+      <div class="card">
+        <h2 id="h2-lag">Lag added by the line</h2>
+        <div class="sub" id="sub-lag">Delay above normal, 20 times a second. Calls notice more than 15 ms.</div>
+        <canvas id="c-lag" aria-label="Lag chart"></canvas>
+        <div class="legend" id="lg-lag"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span><span><i style="background:var(--bad);height:1px"></i>15 ms</span></div>
       </div>
-      <span class="muted" id="h-cov">&nbsp;</span>
-    </div>
-    <div class="hgrid">
-      <div><h3>Latency (round trip)</h3><canvas id="h-lat" aria-label="Latency history"></canvas>
-        <div class="legend"><span><i style="background:var(--down)"></i>average</span><span><i style="background:var(--bad);height:1px"></i>worst second</span><span><i style="background:var(--warn)"></i>jitter</span></div>
-        <div class="readout" id="r-lat"></div></div>
-      <div><h3>Speed</h3><canvas id="h-spd" aria-label="Speed history"></canvas>
-        <div class="legend" id="lg-hspd"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span><span><i style="background:var(--limit);height:1px"></i>VeriQoS download limit</span></div>
-        <div class="readout" id="r-spd"></div></div>
-      <div><h3 id="h3-q">Lag added by the router queue, and loss</h3><canvas id="h-q" aria-label="Queue and loss history"></canvas>
-        <div class="legend" id="lg-hq"><span><i style="background:var(--down)"></i>added lag, download (worst second)</span><span><i style="background:var(--up)"></i>added lag, upload (worst second)</span><span><i style="background:var(--bad)"></i>test-packet loss % (worst)</span></div>
-        <div class="readout" id="r-q"></div></div>
-    </div>
-    <div class="legend" style="margin-top:8px" id="lg-marks"><span><i style="background:var(--good);width:2px;height:10px"></i>change kept / priority on</span><span><i style="background:var(--bad);width:2px;height:10px"></i>rolled back / safe mode</span><span class="muted">Each point = average of the 1-second measurements in that slot; gaps = nothing measured.</span></div>
-  </section>
+      <div class="card">
+        <h2 id="h2-speed">Download speed and VeriQoS limit</h2>
+        <div class="sub" id="sub-speed">The limit stays just under the real line speed, so the queue builds where VeriQoS controls it.</div>
+        <canvas id="c-speed" aria-label="Speed chart"></canvas>
+        <div class="legend" id="lg-speed"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--limit);height:1px"></i>VeriQoS limit</span><span id="lg-line" hidden><i style="background:var(--warn);height:1px"></i>line speed set by the line laptop</span></div>
+      </div>
+    </section>
 
-  <section class="card" id="mon-note" hidden>
-    <h2>Why no devices or priority buttons here?</h2>
-    <div class="sub" style="margin:0">In this mode the Mac is just one user of the phone hotspot. The phone is the router, so this page can only
-    measure the Mac's own line: latency, jitter and loss with pings, the Mac's own traffic, and speed tests. Other devices on the hotspot never
-    pass through the Mac, so they can't be seen or prioritised. The device list, "Prioritise my call" and the demo controls work when VeriQoS
-    <b>is</b> the router (the VM lab, or the OpenWrt router box).</div>
-  </section>
+    <section class="card" id="mon-note" hidden>
+      <h2>Why no devices or priority buttons here?</h2>
+      <div class="sub" style="margin:0">In this mode the Mac is just one user of the phone hotspot. The phone is the router, so this page can only
+      measure the Mac's own line: latency, jitter and loss with pings, the Mac's own traffic, and speed tests. Other devices on the hotspot never
+      pass through the Mac, so they can't be seen or prioritised. The device list, "Prioritise my call" and the demo controls work when VeriQoS
+      <b>is</b> the router (the VM lab, or the OpenWrt router box).</div>
+    </section>
 
-  <section class="grid2" id="ctl-only">
-    <div class="card" id="run-card">
-      <h2>Test run</h2>
-      <div class="sub">Mark what the test is doing. Marks appear on the graphs and in the export. Only mark a line step when the new line speed is known (lab line laptop, or a cap you set).</div>
-      <div class="row"><label for="ph">Phase</label>
-        <select id="ph"><option>idle</option><option>baseline</option><option>mixed load</option><option>call + download</option><option>line step</option><option>recovery</option><option>rollback test</option></select>
-        <button id="ph-go">Set phase</button><span class="muted small" id="ph-now"></span></div>
-      <div class="row"><button id="ld-go">Load started</button><button id="ld-stop">Load stopped</button></div>
-      <div class="row"><label for="ls-v">Known line step</label>
-        <select id="ls-d"><option value="down">download</option><option value="up">upload</option></select>
-        <input type="number" id="ls-v" min="0.1" step="0.1" placeholder="Mbit/s" style="width:90px">
-        <button id="ls-go">Mark step</button></div>
-      <div class="row"><label for="dm">Downloading devices (harness)</label>
-        <input id="dm" placeholder="10.42.0.23, 10.42.0.57" style="flex:1;min-width:160px;font:inherit;font-size:13px;padding:4px 9px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
-        <button id="dm-go">Confirm demand</button></div>
-    </div>
-    <div class="card">
-      <h2>Prioritise my call</h2>
-      <div class="sub">Time-limited priority for this device’s UDP traffic. UDP can include calls, games and QUIC downloads. Check applied rules and packet counters in the queue dashboard.</div>
-      <div id="intent-box"></div>
-      <div class="row">
-        <label for="in-host">Device</label>
-        <select id="in-host"></select>
-        <label for="in-min">for</label>
-        <select id="in-min"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
-        <span class="muted">min</span>
-        <button class="primary" id="in-go">Prioritise</button>
+    <section class="grid2">
+      <div class="card" id="ctl-only">
+        <h2>Prioritise my call</h2>
+        <div class="sub">Time-limited priority for one device's UDP traffic (calls, games, also QUIC downloads). Other traffic keeps a guaranteed share.</div>
+        <div id="intent-box"></div>
+        <div class="row">
+          <label for="in-host">Device</label>
+          <select id="in-host"></select>
+          <label for="in-min">for</label>
+          <select id="in-min"><option>15</option><option selected>30</option><option>60</option><option>120</option></select>
+          <span class="muted">min</span>
+          <button class="primary" id="in-go">Prioritise</button>
+        </div>
+        <h3 class="sec">Traffic classifier</h3>
+        <div class="row">
+          <div class="seg" role="group" aria-label="Traffic classifier" id="cls-seg"><button data-m="rules" aria-pressed="true">Rules</button><button data-m="ml" aria-pressed="false">ML (experimental)</button></div>
+          <span class="muted small" id="cls-now">–</span>
+        </div>
+        <div class="note warn" id="cls-note" hidden></div>
+        <div class="muted small">Each flow's label and confidence, with a "correct…" menu, are in <a href="#devices">Devices</a> (click a device).</div>
+        <h3 class="sec">Rollback demo</h3>
+        <div class="row" id="line-row" hidden>
+          <label for="ln-down">Line speed (judge's choice)</label>
+          <input type="range" id="ln-down" min="2" max="100" step="1" value="20">
+          <span id="ln-val" class="muted">20 Mbit/s</span>
+          <button id="ln-go">Set line</button>
+        </div>
+        <div class="row">
+          <button class="danger" id="bad">Push a bad setting</button>
+          <button id="auto">Auto-adjust on</button>
+          <span class="muted small">Every change is checked for 5 s and undone if lag got worse.</span>
+        </div>
       </div>
-      <h2 style="margin-top:16px">Demo controls</h2>
-      <div class="row" id="line-row" hidden>
-        <label for="ln-down">Line speed (judge's choice)</label>
-        <input type="range" id="ln-down" min="2" max="100" step="1" value="20">
-        <span id="ln-val" class="muted">20 Mbit/s</span>
-        <button id="ln-go">Set line</button>
+      <div class="card">
+        <h2 id="h2-feed">Decision receipts</h2>
+        <div class="sub" id="sub-feed">Every change, why, lag before and after, and whether it was kept or undone.</div>
+        <div class="feed" id="feed"><div class="muted">No decisions yet.</div></div>
       </div>
-      <div class="row">
-        <button class="danger" id="bad">Push a bad setting</button>
-        <button id="auto">Auto-adjust on</button>
-        <span class="muted">VeriQoS checks every change for 5 s and undoes it if lag got worse.</span>
-      </div>
-      <h2 style="margin-top:16px">Traffic classifier</h2>
-      <div class="sub">Which classifier decides what each flow is (and so what gets the priority lane). When the ML model is loaded, both run on every flow; open a device to see both answers side by side.</div>
-      <div class="row">
-        <div class="seg" role="group" aria-label="Traffic classifier" id="cls-seg"><button data-m="rules" aria-pressed="true">Rules</button><button data-m="ml" aria-pressed="false">ML (experimental)</button></div>
-        <span class="muted small" id="cls-now">–</span>
-      </div>
-      <div class="note warn" id="cls-note" hidden></div>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2 id="h2-feed">Decision receipts</h2>
-    <div class="sub" id="sub-feed">Every change, why it was made, lag before and after, and whether it was kept or undone.</div>
-    <div class="feed" id="feed"><div class="muted">No decisions yet.</div></div>
-  </section>
-<section class="grid2" id="diag" hidden>
-  <div class="card" id="rc-card">
-    <h2>Link and rate control</h2>
-    <div class="sub">Observed throughput (<span class="tag measured">measured</span> interface counter after the queue), the controller limit (<span class="tag configured">configured</span>) and any capacity value (<span class="tag estimated">estimated</span> or emulated line). Short ticks on the axis mark limit changes; full-height lines mark test events, kept/rolled-back changes and priority.</div>
-    <h3 class="sec">Download</h3><canvas id="rc-down" class="short" aria-label="Download rate control"></canvas>
-    <div class="legend"><span><i style="background:var(--down)"></i>observed (Mbit/s)</span><span><i style="background:var(--limit);height:1px"></i>controller limit</span><span><i style="background:var(--good);height:1px"></i>capacity estimate</span><span><i style="background:var(--warn);height:1px"></i>configured line (emulated)</span></div>
-    <h3 class="sec">Upload</h3><canvas id="rc-up" class="short" aria-label="Upload rate control"></canvas>
-    <div class="legend"><span><i style="background:var(--up)"></i>observed (Mbit/s)</span><span><i style="background:var(--limit);height:1px"></i>controller limit</span></div>
-    <div class="note" id="rc-cap"></div>
-    <div class="kv" id="rc-kv"></div>
-    <h3 class="sec">Adaptation after known line steps</h3>
-    <div class="tablewrap"><table><thead><tr><th>Step</th><th>Dir</th><th class="num">New line</th><th class="num">Limit before</th><th class="num">Adaptation</th><th>Status</th></tr></thead><tbody id="rc-ad"><tr><td colspan="6" class="muted">No known line step marked yet.</td></tr></tbody></table></div>
-    <div class="note" id="rc-method"></div>
-    <h3 class="sec">Recent rate changes</h3>
-    <div class="feed" id="rc-ch" style="max-height:180px"><div class="muted">No limit change yet.</div></div>
+    </section>
   </div>
-  <div>
-    <div class="card" id="fair-card">
-      <h2>Fairness and starvation</h2>
-      <div class="sub">Live fairness is <span class="tag observed">observed</span>: it uses detector-labelled downloads only, because the gateway cannot know who wants more.</div>
-      <div class="kv" id="fair-kv"></div>
-      <div class="note" id="fair-floor"></div>
-    </div>
-    <div class="card" id="hl-card" style="margin-top:16px">
-      <h2>Controller and watchdog health</h2>
-      <div class="kv" id="hl-kv"></div>
-      <div class="note" id="hl-wd"></div>
-    </div>
-    <div class="card" id="ex-card" style="margin-top:16px">
-      <h2>Test context and export</h2>
-      <div class="kv" id="ex-kv"></div>
-      <div class="row"><label for="ex-w">Window</label><select id="ex-w"><option value="10m">last 10 min</option><option value="1h">last hour</option><option value="1d">last day</option></select>
-        <a id="ex-json" class="tag" href="#" download>JSON</a><a id="ex-csv" class="tag" href="#" download>CSV</a></div>
-      <div class="note">Exports hold 1 s samples with unit, source and kind per column, sample counts, gaps and every receipt and test mark in the window. Data kind is stated (real, emulated, replayed).</div>
-    </div>
-  </div>
-</section>
 
-<section class="card" id="qp" hidden>
-  <div class="hhead"><h2>Queue and prioritization</h2>
-    <div class="seg" role="group" aria-label="Direction" id="qp-dir"><button data-d="both" aria-pressed="true">Side by side</button><button data-d="down" aria-pressed="false">Download</button><button data-d="up" aria-pressed="false">Upload</button></div>
-    <div class="seg" role="group" aria-label="Queue time window" id="qp-win"><button data-w="10m" aria-pressed="true">10 min</button><button data-w="1h" aria-pressed="false">1 hour</button><button data-w="1d" aria-pressed="false">1 day</button></div>
-    <span class="muted small" id="qp-t"></span>
+  <!-- ============================================================ Devices -->
+  <div class="panel" data-panel="devices" hidden>
+    <section class="card" id="dev-card" hidden>
+      <div class="hhead"><h2>Devices</h2>
+        <span class="stat"><b id="n-conn">–</b> <span id="n-conn-k">Connected now</span></span>
+        <span class="stat" title="≥ 50 kbit/s either way, last sample"><b id="n-act">–</b> active</span>
+        <span class="stat" title="not connected now, seen in the last 10 min"><b id="n-rec">–</b> recently seen</span>
+        <span class="muted small" id="dev-src"></span></div>
+      <div class="muted small" id="n-conn-s" style="margin-top:4px">&nbsp;</div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Device</th><th class="hide-sm">IP addresses</th><th class="hide-sm">Status</th><th class="hide-sm">Last seen</th><th class="num">Download<br><span class="muted">Mbit/s</span></th><th class="num">Upload<br><span class="muted">Mbit/s</span></th><th>Priority</th><th></th></tr></thead>
+        <tbody id="dev-rows" class="click"><tr><td colspan="8" class="muted">Waiting for the first inventory sample…</td></tr></tbody>
+      </table></div>
+      <details class="more"><summary>Where these numbers come from</summary><div class="note" id="dev-note"></div></details>
+    </section>
+    <section class="card" id="dd" hidden></section>
   </div>
-  <div class="sub" style="margin-top:6px">CAKE counters are per traffic class and <span class="tag shared">shared</span> by every device in that class. Source: <code>tc -s -j qdisc show</code>, read once a second.</div>
-  <div class="grid2" id="qp-grid"></div>
-  <h3 class="sec" style="font-size:14px;margin-top:18px">Who got priority and why?</h3>
-  <div class="sub" id="pl-sub">Each request follows requested → rule installed → matching traffic → kept, expired, cancelled, switched off or rolled back. A stage is shown only when its source confirms it.</div>
-  <div class="tablewrap"><table><thead><tr><th>Device</th><th>Scope (rule)</th><th>Class</th><th>Reason</th><th>Applied</th><th>Expiry</th><th>State and stages</th></tr></thead><tbody id="pl-rows"><tr><td colspan="7" class="muted">No priority requested yet.</td></tr></tbody></table></div>
-  <h3 class="sec">Automatic protection skipped</h3>
-  <div class="tablewrap"><table><thead><tr><th>Last checked</th><th>Flow</th><th>Why not protected</th></tr></thead><tbody id="pl-skip"><tr><td colspan="3" class="muted">Nothing skipped.</td></tr></tbody></table></div>
-  <div class="note" id="pl-set"></div>
-</section>
+
+  <!-- ============================================================ Queues -->
+  <div class="panel" data-panel="queues" hidden>
+    <section class="card" id="qp" hidden>
+      <div class="hhead"><h2>Queues</h2>
+        <div class="seg" role="group" aria-label="Direction" id="qp-dir"><button data-d="both" aria-pressed="true">Both</button><button data-d="down" aria-pressed="false">Download</button><button data-d="up" aria-pressed="false">Upload</button></div>
+        <div class="seg" role="group" aria-label="Queue time window" id="qp-win"><button data-w="10m" aria-pressed="true">10 min</button><button data-w="1h" aria-pressed="false">1 hour</button><button data-w="1d" aria-pressed="false">1 day</button></div>
+        <span class="muted small" id="qp-t"></span>
+      </div>
+      <div class="sub" style="margin-top:6px">CAKE queue depth (backlog), delay and drops per traffic class, read from the kernel once a second. Counters are <span class="tag shared">shared</span> by every device in a class. <a href="/queues">Raw kernel rules and counters</a></div>
+      <div class="grid2" id="qp-grid"></div>
+      <h3 class="sec" style="font-size:14px;margin-top:18px">Who got priority and why?</h3>
+      <div class="sub" id="pl-sub">requested → rule installed → matching traffic → kept, expired, cancelled, switched off or rolled back. A stage shows only when its source confirms it.</div>
+      <div class="tablewrap"><table><thead><tr><th>Device</th><th>Scope (rule)</th><th>Class</th><th>Reason</th><th>Applied</th><th>Expiry</th><th>State and stages</th></tr></thead><tbody id="pl-rows"><tr><td colspan="7" class="muted">No priority requested yet.</td></tr></tbody></table></div>
+      <details class="more"><summary>Automatic protection skipped</summary>
+        <div class="tablewrap"><table><thead><tr><th>Last checked</th><th>Flow</th><th>Why not protected</th></tr></thead><tbody id="pl-skip"><tr><td colspan="3" class="muted">Nothing skipped.</td></tr></tbody></table></div></details>
+      <details class="more"><summary>Active protection settings and guards</summary><div class="note" id="pl-set"></div></details>
+    </section>
+  </div>
+
+  <!-- ============================================================ Comparison -->
+  <div class="panel" data-panel="compare" hidden>
+    <section class="card" id="cmp">
+      <div class="hhead"><h2>Baseline vs VeriQoS</h2>
+        <label for="cmp-run" class="muted small">A/B test run</label><select id="cmp-run"><option value="">loading…</option></select>
+        <span class="row" style="margin:0"><a id="cmp-rep" class="tag" href="#" target="_blank" rel="noopener">full report</a><a id="cmp-zip" class="tag" href="#">download run</a></span>
+      </div>
+      <div class="sub" style="margin-top:6px">Measured on this gateway by the <a href="/test">A/B test</a>: the same devices take turns with VeriQoS off (the normal router queue, grey) and on. Dots are rounds, the bar is the median. One run on one network: describe it, don't generalise.</div>
+      <div id="cmp-head"></div>
+      <div class="cgrid" id="cmp-grid"></div>
+      <details class="more" id="cmp-more-box" hidden><summary id="cmp-more-sum">More metrics</summary><div class="cgrid" id="cmp-more"></div></details>
+    </section>
+  </div>
+
+  <!-- ============================================================ History -->
+  <div class="panel" data-panel="history" hidden>
+    <section class="card" id="hist">
+      <div class="hhead">
+        <h2>History</h2>
+        <div class="seg" role="group" aria-label="Time window">
+          <button data-w="10m" aria-pressed="true">10 min</button><button data-w="1h" aria-pressed="false">1 hour</button><button data-w="1d" aria-pressed="false">1 day</button>
+        </div>
+        <span class="muted" id="h-cov">&nbsp;</span>
+      </div>
+      <div class="hgrid">
+        <div><h3>Latency (round trip)</h3><canvas id="h-lat" aria-label="Latency history"></canvas>
+          <div class="legend"><span><i style="background:var(--down)"></i>average</span><span><i style="background:var(--bad);height:1px"></i>worst second</span><span><i style="background:var(--warn)"></i>jitter</span></div>
+          <div class="readout" id="r-lat"></div></div>
+        <div><h3>Speed</h3><canvas id="h-spd" aria-label="Speed history"></canvas>
+          <div class="legend" id="lg-hspd"><span><i style="background:var(--down)"></i>download</span><span><i style="background:var(--up)"></i>upload</span><span><i style="background:var(--limit);height:1px"></i>VeriQoS download limit</span></div>
+          <div class="readout" id="r-spd"></div></div>
+        <div><h3 id="h3-q">Lag added by the router queue, and loss</h3><canvas id="h-q" aria-label="Queue and loss history"></canvas>
+          <div class="legend" id="lg-hq"><span><i style="background:var(--down)"></i>added lag, download (worst second)</span><span><i style="background:var(--up)"></i>added lag, upload (worst second)</span><span><i style="background:var(--bad)"></i>test-packet loss % (worst)</span></div>
+          <div class="readout" id="r-q"></div></div>
+      </div>
+      <div class="legend" style="margin-top:8px" id="lg-marks"><span><i style="background:var(--good);width:2px;height:10px"></i>change kept / priority on</span><span><i style="background:var(--bad);width:2px;height:10px"></i>rolled back / safe mode</span><span class="muted">Each point = average of the 1-second measurements in that slot; gaps = nothing measured.</span></div>
+    </section>
+  </div>
+
+  <!-- ============================================================ Diagnostics -->
+  <div class="panel" data-panel="diag" hidden>
+  <section class="grid2" id="diag" hidden>
+    <div class="card" id="rc-card">
+      <h2>Link capacity and rate control</h2>
+      <div class="sub">Throughput after the queue (<span class="tag measured">measured</span>), the VeriQoS limit (<span class="tag configured">configured</span>) and the capacity estimate (<span class="tag estimated">estimated</span>, or the emulated line). Axis ticks mark limit changes.</div>
+      <h3 class="sec">Download</h3><canvas id="rc-down" class="short" aria-label="Download rate control"></canvas>
+      <div class="legend"><span><i style="background:var(--down)"></i>observed (Mbit/s)</span><span><i style="background:var(--limit);height:1px"></i>controller limit</span><span><i style="background:var(--good);height:1px"></i>capacity estimate</span><span><i style="background:var(--warn);height:1px"></i>configured line (emulated)</span></div>
+      <h3 class="sec">Upload</h3><canvas id="rc-up" class="short" aria-label="Upload rate control"></canvas>
+      <div class="legend"><span><i style="background:var(--up)"></i>observed (Mbit/s)</span><span><i style="background:var(--limit);height:1px"></i>controller limit</span></div>
+      <div class="note" id="rc-cap"></div>
+      <div class="kv" id="rc-kv"></div>
+      <h3 class="sec">Adaptation after known line steps</h3>
+      <div class="tablewrap"><table><thead><tr><th>Step</th><th>Dir</th><th class="num">New line</th><th class="num">Limit before</th><th class="num">Adaptation</th><th>Status</th></tr></thead><tbody id="rc-ad"><tr><td colspan="6" class="muted">No known line step marked yet.</td></tr></tbody></table></div>
+      <div class="note" id="rc-method"></div>
+      <details class="more"><summary>Recent rate changes</summary>
+        <div class="feed" id="rc-ch" style="max-height:180px"><div class="muted">No limit change yet.</div></div></details>
+    </div>
+    <div>
+      <div class="card" id="fair-card">
+        <h2>Fairness and starvation</h2>
+        <div class="sub">Live fairness is <span class="tag observed">observed</span>: detector-labelled downloads only, because the gateway cannot know who wants more.</div>
+        <div class="kv" id="fair-kv"></div>
+        <div class="note" id="fair-floor"></div>
+      </div>
+      <div class="card" id="hl-card" style="margin-top:16px">
+        <h2>Controller and watchdog health</h2>
+        <div class="kv" id="hl-kv"></div>
+        <div class="note" id="hl-wd"></div>
+      </div>
+      <div class="card" id="run-card" style="margin-top:16px">
+        <h2>Test run marks</h2>
+        <div class="sub">Marks appear on the graphs and in the export. Mark a line step only when the new line speed is known (lab line laptop, or a cap you set).</div>
+        <div class="row"><label for="ph">Phase</label>
+          <select id="ph"><option>idle</option><option>baseline</option><option>mixed load</option><option>call + download</option><option>line step</option><option>recovery</option><option>rollback test</option></select>
+          <button id="ph-go">Set phase</button><span class="muted small" id="ph-now"></span></div>
+        <div class="row"><button id="ld-go">Load started</button><button id="ld-stop">Load stopped</button></div>
+        <div class="row"><label for="ls-v">Known line step</label>
+          <select id="ls-d"><option value="down">download</option><option value="up">upload</option></select>
+          <input type="number" id="ls-v" min="0.1" step="0.1" placeholder="Mbit/s" style="width:90px">
+          <button id="ls-go">Mark step</button></div>
+        <details class="more"><summary>Harness: confirm downloading devices</summary>
+          <div class="row"><input id="dm" placeholder="10.42.0.23, 10.42.0.57" style="flex:1;min-width:160px;font:inherit;font-size:13px;padding:4px 9px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
+          <button id="dm-go">Confirm demand</button></div></details>
+      </div>
+      <div class="card" id="ex-card" style="margin-top:16px">
+        <h2>Test context and export</h2>
+        <div class="kv" id="ex-kv"></div>
+        <div class="row"><label for="ex-w">Window</label><select id="ex-w"><option value="10m">last 10 min</option><option value="1h">last hour</option><option value="1d">last day</option></select>
+          <a id="ex-json" class="tag" href="#" download>JSON</a><a id="ex-csv" class="tag" href="#" download>CSV</a></div>
+        <div class="note">1 s samples with unit, source and kind per column, gaps, and every receipt and test mark in the window. Data kind is stated (real, emulated, replayed).</div>
+      </div>
+    </div>
+  </section>
+  </div>
 </main>
 <footer id="foot">Numbers on this page are live measurements by the controller. Call quality is an estimate (simplified ITU-T G.107 E-model).</footer>
 <div id="toast" role="status"></div>
@@ -327,6 +388,7 @@ function fmt(v, d = 0) { return v === null || v === undefined || Number.isNaN(v)
 // ---------------------------------------------------------------- chart (plain canvas)
 function chart(canvas, series, opts) {
   const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w) return;                          // in a hidden tab: drawn when the tab opens
   if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   const g = canvas.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -339,7 +401,7 @@ function chart(canvas, series, opts) {
   const nt = Math.round(ymax / ystep);
   const X = t => L + (t - t0) / span * (w - L - R), Y = v => T + (1 - v / ymax) * (h - T - B);
   canvas._map = {t0, span, L, R, w};
-  g.font = "11px system-ui, sans-serif"; g.fillStyle = css("--ink2"); g.strokeStyle = css("--line"); g.lineWidth = 1;
+  g.font = "12px " + chartFont(); g.fillStyle = css("--ink2"); g.strokeStyle = css("--line"); g.lineWidth = 1;
   for (let i = 0; i <= nt; i++) {
     const v = ystep * i, y = Math.round(Y(v)) + .5;
     g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
@@ -368,23 +430,43 @@ function chart(canvas, series, opts) {
   }
   if (opts.unit) { g.fillStyle = css("--ink2"); g.textAlign = "left"; g.fillText(opts.unit, 2, 11); g.textAlign = "center"; }
   for (const s of series) {
-    g.strokeStyle = css(s.color); g.lineWidth = s.width || 2; g.setLineDash(s.dash || []);
-    g.beginPath(); let pen = false;
-    let lastT = null;
+    const segs = []; let seg = null, lastT = null;          // runs of points without a gap
     for (const [t, v] of s.pts) {
-      if (t < t0 || v === null || v === undefined) { pen = false; continue; }
-      if (opts.gap && lastT !== null && t - lastT > opts.gap) pen = false;
+      if (t < t0 || v === null || v === undefined) { seg = null; continue; }
+      if (opts.gap && lastT !== null && t - lastT > opts.gap) seg = null;
       lastT = t;
       const x = X(t), y = Y(Math.min(v, ymax));
-      if (s.step && pen) g.lineTo(x, g._lastY);
-      pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; g._lastY = y;
+      if (!seg) segs.push(seg = []);
+      else if (s.step) seg.push([x, seg[seg.length - 1][1]]);
+      seg.push([x, y]);
     }
+    if (s.fill) {                                          // soft area under the main line (decoration only)
+      const fg = g.createLinearGradient(0, T, 0, h - B);
+      fg.addColorStop(0, rgba(css(s.color), .32)); fg.addColorStop(1, rgba(css(s.color), 0));
+      g.fillStyle = fg;
+      for (const sg of segs) {
+        if (sg.length < 2) continue;
+        g.beginPath(); g.moveTo(sg[0][0], h - B);
+        for (const [x, y] of sg) g.lineTo(x, y);
+        g.lineTo(sg[sg.length - 1][0], h - B); g.closePath(); g.fill();
+      }
+    }
+    g.strokeStyle = css(s.color); g.lineWidth = s.width || 2; g.setLineDash(s.dash || []); g.lineJoin = "round";
+    g.beginPath();
+    for (const sg of segs) sg.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
     g.stroke(); g.setLineDash([]);
     if (s.dots) {                                  // isolated values (e.g. one speed test per 15 min) as dots
       g.fillStyle = css(s.color);
       for (const [t, v] of s.pts) if (t >= t0 && v !== null && v !== undefined) { g.beginPath(); g.arc(X(t), Y(Math.min(v, ymax)), 3.5, 0, 7); g.fill(); }
     }
   }
+}
+function chartFont() {                         // the page's font, so chart labels match the text around them
+  return getComputedStyle(document.body).fontFamily || "system-ui, sans-serif";
+}
+function rgba(c, a) {                          // "#3b8bff" -> "rgba(59,139,255,a)"; anything else is returned unchanged
+  const m = /^#([0-9a-f]{6})$/i.exec(c); if (!m) return c;
+  const n = parseInt(m[1], 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
 }
 function niceStep(s) { for (const m of [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200]) if (s <= m) return m; return 86400; }
 function niceMax(v) { const e = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * e) return m * e; return 10 * e; }
@@ -420,6 +502,7 @@ function tilesMon(p, st) {
 function applyMonitorMode() {
   MON = true;
   $("ctl-only").hidden = true; $("mon-note").hidden = false;
+  for (const t of document.querySelectorAll(".tile[title]")) t.removeAttribute("title");   // the hints describe the router tiles
   $("k-down").textContent = "Download (this Mac)"; $("k-up").textContent = "Upload (this Mac)";
   $("k-q").textContent = "Phone / router link"; $("k-fair").textContent = "Speed test (download)";
   $("h2-lag").textContent = "Latency and jitter, live (last 3 min)";
@@ -441,16 +524,37 @@ function draw() {
   const lag = k => points.map(p => [p.t, p.added_ms ? Math.max(0, p.added_ms[k]) : null]);
   chart($("c-lag"), [
     {pts: points.map(p => [p.t, 15]), color: "--bad", width: 1, dash: [4, 4]},
-    {pts: lag("up"), color: "--up"}, {pts: lag("down"), color: "--down"}], {ymin: 30, unit: "ms", gap: 3, events: window.liveMarks ? liveMarks() : []});
+    {pts: lag("up"), color: "--up"}, {pts: lag("down"), color: "--down", fill: true}], {ymin: 30, unit: "ms", gap: 3, events: window.liveMarks ? liveMarks() : []});
   const sp = [
     {pts: points.map(p => [p.t, p.limit_mbit ? p.limit_mbit.down : null]), color: "--limit", width: 1.2, step: true},
-    {pts: points.map(p => [p.t, p.mbit && p.mbit.down !== undefined ? p.mbit.down : null]), color: "--down"}];
+    {pts: points.map(p => [p.t, p.mbit && p.mbit.down !== undefined ? p.mbit.down : null]), color: "--down", fill: true}];
   if (lineHist.length) sp.unshift({pts: lineHist.concat([[Date.now() / 1000, lineHist[lineHist.length - 1][1]]]), color: "--warn", width: 1.2, dash: [6, 4], step: true});
   chart($("c-speed"), sp, {ymin: 5, unit: "Mbit/s", gap: 3, events: window.liveMarks ? liveMarks() : []});
 }
 let lineHist = [];
 
 // ---------------------------------------------------------------- tiles
+function tone(id, v, warnAt, badAt) {          // colour a live number: calm, worth a look, bad
+  $(id).style.color = v == null || Number.isNaN(v) ? "" : v >= badAt ? css("--bad") : v >= warnAt ? css("--warn") : "";
+}
+function banner(p, st) {                       // one plain sentence: how the line is doing, and what VeriQoS is doing
+  const b = $("banner"); if (!b || !st) return;
+  const a = p && p.added_ms, add = a ? Math.max(0, a.down || 0, a.up || 0) : null;
+  let cls, txt;
+  if (st.safe_mode) { cls = "bad"; txt = "Safe mode: VeriQoS undid several changes in a row, so it is holding safe limits for a minute."; }
+  else if (add == null) { cls = "warn"; txt = "Waiting for the first measurement…"; }
+  else if (add <= 15) { cls = "good"; txt = `The line is calm: the router queue adds ${fmt(add)} ms. Calls and games should feel smooth.`; }
+  else if (add <= 50) { cls = "warn"; txt = `The line is busy: the router queue adds ${fmt(add)} ms. VeriQoS is adjusting its limit.`; }
+  else { cls = "bad"; txt = `The line is congested: the router queue adds ${fmt(add)} ms. Calls may stutter until VeriQoS catches up.`; }
+  const more = [];
+  if (st.intent) more.push(`Priority is on for ${st.intent.hosts.join(", ")} (${Math.max(0, Math.ceil(st.intent.minutes_left))} min left).`);
+  const n = (st.auto_protected || []).length;
+  if (n) more.push(`Protecting ${n} call or game flow${n > 1 ? "s" : ""} automatically.`);
+  if (st.checking_change) more.push("Checking a change for 5 s…");
+  b.className = "banner " + cls; b.hidden = false;
+  $("banner-t").innerHTML = `<b>${esc(txt)}</b>${more.length ? " " + esc(more.join(" ")) : ""}`;
+}
+
 function tiles(p) {
   if (!p) return;
   const q = p.queue_ms || {}, mb = p.mbit || {}, lim = p.limit_mbit || {}, add = p.added_ms || {};
@@ -467,6 +571,7 @@ function tiles(p) {
   const qs = [q.down, q.up].filter(v => v !== null && v !== undefined);   // unknown stays "–", never 0
   $("t-q").innerHTML = `${qs.length ? fmt(Math.max(...qs)) : "–"} <small>ms</small>`;
   $("t-q-s").textContent = `waiting: ${fmt(q.down)} ms down · ${fmt(q.up)} ms up`;
+  tone("t-q", qs.length ? Math.max(...qs) : null, 15, 50); tone("t-jit", p.jitter_ms, 30, 60); tone("t-loss", p.probe_loss_pct, 1, 3);
   if (p.fairness === undefined) { $("t-fair").textContent = "–"; $("t-fair-s").textContent = "needs the detector"; }
   else if (p.fairness === null) { $("t-fair").textContent = "–"; $("t-fair-s").textContent = `${p.bulk_devices || 0} device(s) downloading (needs 2+)`; }
   else { $("t-fair").textContent = fmt(p.fairness, 2); $("t-fair-s").textContent = `observed · ${p.bulk_devices} devices · slowest ${fmt(p.slowest_bulk_mbit, 1)} Mbit/s`; }
@@ -570,7 +675,7 @@ async function tick() {
     while (points.length && points[0].t < cut) points.shift();
     const st = await api("/status");
     if (MON) { tilesMon(points[points.length - 1], st); chipsMon(st); }
-    else { tiles(points[points.length - 1]); chips(st); intentBox(st); clsBox(st); }
+    else { tiles(points[points.length - 1]); banner(points[points.length - 1], st); chips(st); intentBox(st); clsBox(st); }
     draw();
   } catch (e) { $("chips").innerHTML = `<span class="chip bad">controller not reachable: ${esc(e.message)}</span>`; }
 }
@@ -596,7 +701,7 @@ function drawHistory() {
     events: MON ? d.events.filter(e => /network_changed|monitor_start/.test(e.event)).map(e => ({t: e.t, bad: e.event === "network_changed", color: e.event === "monitor_start" ? "--ink2" : null}))
                 : d.events.map(e => window.markOf ? markOf(e) : ({t: e.t, bad: BAD_EV.test(e.event + " " + e.receipt) && !/KEPT/.test(e.receipt)}))};
   chart($("h-lat"), [{pts: col("jitter_ms_avg"), color: "--warn", width: 1.5}, {pts: col("rtt_ms_max"), color: "--bad", width: 1},
-                     {pts: col("rtt_ms_avg"), color: "--down"}], Object.assign({ymin: 20}, opts));
+                     {pts: col("rtt_ms_avg"), color: "--down", fill: true}], Object.assign({ymin: 20}, opts));
   if (MON) {
     chart($("h-spd"), [{pts: col("up_mbit_avg"), color: "--up"}, {pts: col("down_mbit_avg"), color: "--down"},
                        {pts: col("speedtest_down_mbit_max"), color: "--good", width: 0, dots: true}], Object.assign({ymin: 2}, opts));
@@ -604,7 +709,7 @@ function drawHistory() {
           Object.assign({ymin: 10}, opts));
   } else {
   chart($("h-spd"), [{pts: col("limit_down_mbit_avg"), color: "--limit", width: 1.2}, {pts: col("up_mbit_avg"), color: "--up"},
-                     {pts: col("down_mbit_avg"), color: "--down"}], Object.assign({ymin: 5}, opts));
+                     {pts: col("down_mbit_avg"), color: "--down", fill: true}], Object.assign({ymin: 5}, opts));
   chart($("h-q"), [{pts: col("loss_pct_max"), color: "--bad", width: 1.2}, {pts: col("added_up_ms_max"), color: "--up"},
                    {pts: col("added_down_ms_max"), color: "--down"}], Object.assign({ymin: 10}, opts));
   }
@@ -641,7 +746,21 @@ function setupHistory() {
 
 function recordLine(v) { const now = Date.now() / 1000; if (!lineHist.length || lineHist[lineHist.length - 1][1] !== v) lineHist.push([now, v]); while (lineHist.length > 2 && lineHist[1][0] < now - WINDOW_S) lineHist.shift(); }
 
+// ---------------------------------------------------------------- tabs (the URL hash keeps the open tab)
+function showTab(name, push) {
+  const btn = document.querySelector(`.tabs button[data-tab="${name}"]`);
+  if (!btn || btn.hidden) name = "overview";
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", b.dataset.tab === name);
+  for (const p of document.querySelectorAll(".panel")) p.hidden = p.dataset.panel !== name;
+  if (push && location.hash.slice(1) !== name) history.replaceState(null, "", name === "overview" ? location.pathname : "#" + name);
+  window.dispatchEvent(new Event("resize"));   // charts in a newly shown tab get their size and are drawn
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab, true);
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1) || "overview", false));
+window.showTab = showTab;
+
 async function start() {
+  showTab(location.hash.slice(1) || "overview", false);
   try { info = await api("/info"); } catch (e) { $("site").textContent = "controller not reachable"; }
   if (info.mode === "monitor") {
     applyMonitorMode();
