@@ -825,6 +825,24 @@ class Controller:
         if est is not None and est < SLOW_CONFIRM * c["before"]:
             d.slow_check = None
             self.decide("cut_confirmed", f"{d.name}: line measures {est/1000:.1f} Mbit/s after the cut")
+            # Slow-line fix (8 Dec): one "line slower" cut is capped at half the old limit, and the follow-up
+            # rules then compare traffic with the NEW limit. When the line fell by more than half (10 -> 1 Mbit/s),
+            # traffic can never fill the new limit, so no rule cut again and the limit stuck at ~4x the line with
+            # a queue of seconds in the ISP box. The fresh burst is direct evidence of the line speed: while the
+            # queue is still big, keep cutting toward 80% of it, at most half per step, each step checked again.
+            old = d.rate_kbit
+            target = max(STEP_DOWN * est, SLOWER_MAX_CUT * old, d.min_kbit)
+            if d.delta_ms > BLOAT_MS and target < 0.97 * old:
+                res, _ = self.cut(d, now, target, line_slower=True)
+                if res == "ok":
+                    d.slower_t, d.slower_delta = now, d.delta_ms
+                    d.last_cut, d.hold_until = (now, d.delta_ms, False), now + HOLD_S
+                    d.probe, d.step = None, PROBE_FIRST
+                    self.set_knee(d, max(est, d.min_kbit), now, keep_higher=False)
+                    d.slow_check = {"t": now, "before": old, "tid": self.tid_sent}
+                    self.train_asap = True
+                    return (f"line measures {est/1000:.1f} Mbit/s and the queue is still +{d.delta_ms:.0f} ms: "
+                            f"cut again ({old/1000:.1f} -> {d.rate_kbit/1000:.1f} Mbit/s)")
             return None
         if est is not None:
             # The line still measures fast. Undo as soon as the delay is back to normal
