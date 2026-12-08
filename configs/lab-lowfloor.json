@@ -1,0 +1,12 @@
+{
+  "_about": "Lab config for the slow-line test: same as lab.json, but VeriQoS may shape down to 0.5 / 0.25 Mbit/s (floor_of_start 0.05), so it can follow a line that drops to ~1 Mbit/s.",
+  "name": "lab-lowfloor",
+  "plan_down_mbit": 100, "plan_up_mbit": 20,
+  "min_down_mbit": 0.5, "min_up_mbit": 0.25, "floor_of_start": 0.05,
+  "down_dev": "lan0", "up_dev": "wan0", "lan_dev": "lan0",
+  "lan_prefixes": ["10.0.1.0/24", "fd00:1::/64"],
+  "probe": {"mode": "veriqos", "reflector": "198.51.100.10", "src": "198.51.100.1"},
+  "marker": "tc",
+  "detect": {"enabled": true, "auto_protect": false},
+  "state_dir": "/run/veriqos"
+}

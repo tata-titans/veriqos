@@ -39,7 +39,8 @@ CONFIGS = os.path.join(HERE, "configs")
 AUTORATE_DIR = os.environ.get("CAKE_AUTORATE_DIR", os.path.join(HERE, "third_party", "cake-autorate"))
 IPERF3 = os.environ.get("IPERF3", "iperf3")
 # controller config per VeriQoS mode (all modes not listed use configs/lab.json)
-MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json"}
+MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json",
+               "veriqos_low": "lab-lowfloor.json", "veriqos_intent_low": "lab-lowfloor.json"}
 # Ground truth for the classifier test: server port -> what the traffic really is.
 # (Ports are only used to grade the classifier; the classifier itself never looks at them.)
 TRUTH = {9000: "interactive", 9001: "interactive", 9100: "video_call",
@@ -168,6 +169,17 @@ SCENARIOS = {
         "plan": (100, 20), "duration": 80,
         "modes": ["cake_static", "veriqos", "veriqos_icmp"],
         "events": [(10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
+    },
+    "slowline": {
+        "about": ("Very slow line: 10/3 Mbit/s plan (like the gateway's capped line). Video call (360 kbit/s down) "
+                  "on the laptop + online game on a console from 0 s; a PC starts a big download (8 streams) at 5 s; "
+                  "the line drops to 1 / 0.5 Mbit/s at 25 s and comes back to 10 / 3 at 55 s. Checks whether VeriQoS "
+                  "can follow a line slower than its floor (veriqos = lab floor 5/2 Mbit/s; *_low = floor 0.5/0.25) "
+                  "and whether 'prioritise my call' matters once the call needs more than its fair share"),
+        "plan": (10, 3), "duration": 75,
+        "modes": ["fifo", "veriqos", "veriqos_low", "veriqos_intent_low"],
+        "events": [(0, "game"), (5, "download"), (25, "wan 1 0.5"), (55, "wan 10 3")],
+        "household": True, "video": True, "video_kbit": 360, "video_fps": 15, "video_size": 1000,
     },
     # ---- LIVE: real internet (lab.sh live-up). Real HTTPS download from Cloudflare, call = ICMP echo to 1.1.1.1
     # ---- every 20 ms. Only the line cap is EMULATED (line/line.py: in the VM, or on the line laptop with --line URL).
@@ -305,7 +317,7 @@ def one_run(sc_name, sc, mode, rundir):
     rnd = random.Random(f"{sc_name}-{rundir}")
     prm = {"video_at": sc.get("video_at", 0),
            "voice_interval": 0.02, "voice_size": 172, "video_kbit": sc.get("video_kbit", 2500),
-           "video_fps": sc.get("video_fps", 30), "video_size": 1200}
+           "video_fps": sc.get("video_fps", 30), "video_size": sc.get("video_size", 1200)}
     if sc.get("randomise"):
         prm.update({"voice_interval": rnd.choice([0.02, 0.03]), "voice_size": rnd.randint(120, 200),
                     "video_kbit": rnd.randint(1000, 4000), "video_fps": rnd.choice([15, 24, 30]),
