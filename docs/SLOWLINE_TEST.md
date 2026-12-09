@@ -58,3 +58,15 @@ but it also lets a wrong reading cut lower; keep the current floor for the demo 
 below ~4 Mbit/s, and test it on the gateway first.
 
 Reproduce: `sudo python3 run_experiment.py slowline --quick` (modes fifo, veriqos, veriqos_low, veriqos_intent_low).
+
+## Update 9 Dec: steady 1 Mbit/s line (scenarios `line1`, `line1_up`; 1 run each)
+
+VeriQoS fixed at 0.85 (down) or 0.85 (up) below a 1 Mbit/s emulated line, call + game + 8-stream transfer from 5 s:
+
+| Line | FIFO | VeriQoS | VeriQoS + priority |
+|---|---|---|---|
+| 1 Mbit/s upload, 8-stream upload | 5594 ms, 16% loss | 30 ms, 0% loss | 30 ms, 0% loss |
+| 1 Mbit/s download, 8-stream download | 5376 ms, 12% loss | 3721 ms, 5% loss | 3151 ms, 2.5% loss |
+
+Upload shaping sits before the bottleneck, so VeriQoS fully controls it. Download: same ingress limit as above. In the
+download run with priority the bulk-floor guard briefly switched the priority off once at the start (then it held).
