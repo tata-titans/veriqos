@@ -190,6 +190,15 @@ SCENARIOS = {
         "events": [(0, "fixed 0.85 2.5"), (0, "game"), (1, "intent"), (5, "download")],
         "household": True, "video": True, "video_kbit": 360, "video_fps": 15, "video_size": 1000,
     },
+    "line1_up": {
+        "about": ("Steady 1 Mbit/s UPLOAD (10 Mbit/s down): VeriQoS fixed at 8.5 / 0.85 Mbit/s. Call (voice probe) + game "
+                  "from 0 s; a PC starts a big upload (8 streams, e.g. a cloud backup) at 5 s. With vs without "
+                  "'prioritise my call'"),
+        "plan": (10, 1), "duration": 60,
+        "modes": ["fifo", "veriqos_low", "veriqos_intent_low"],
+        "events": [(0, "fixed 8.5 0.85"), (0, "game"), (1, "intent"), (5, "upload_bulk")],
+        "household": True,
+    },
     # ---- LIVE: real internet (lab.sh live-up). Real HTTPS download from Cloudflare, call = ICMP echo to 1.1.1.1
     # ---- every 20 ms. Only the line cap is EMULATED (line/line.py: in the VM, or on the line laptop with --line URL).
     "live_drop": {
