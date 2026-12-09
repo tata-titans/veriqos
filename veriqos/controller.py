@@ -154,6 +154,12 @@ AUTO_MAX_FLOWS = 4        # at most 4 flows protected automatically at once
 AUTO_PAUSE_S = 60.0       # after a guard switched the priority off, no automatic priority for 60 s
 FLOOR_SHARE = 0.25        # bulk floor: everyone else keeps >= 25% of the speed limit while a priority is on...
 FLOOR_BAD_S = 2           # ...checked every second; 2 bad seconds in a row (while they had data waiting) = switch off
+FLOOR_MIN_BACKLOG_B = 3028  # "data waiting" = at least 2 full packets queued in the other classes...
+FLOOR_WAIT_MS = 15.0      # ...that wait at least 15 ms (3x CAKE's 5 ms target). Below that the others are not starved,
+                          # they just do not want more. Before 9 Dec one queued byte counted as "waiting", so a light
+                          # upload below 25% could trip the guard (5 Dec: 13 trips at a 3 Mbit/s upload limit; the cause
+                          # is a code reading, not proven from those logs). If tc gives no per-class delay, the
+                          # backlog alone decides.
 HEARTBEAT_EVERY_S = 0.2   # the watchdog expects a heartbeat at least every 2 s
 FAIR_FRESH_S = 3.0        # dashboard fairness: a download flow not seen in the last detector window counts as 0
 # CAKE diffserv4 lanes: 1:1 Bulk, 1:2 Best effort, 1:3 Video, 1:4 Voice.
@@ -1011,18 +1017,21 @@ class Controller:
             if not tins:
                 return
             other = [t for i, t in enumerate(tins) if i != INTENT_TIN]
+            waits = [t["avg_delay_us"] / 1000 for t in other
+                     if t.get("backlog_bytes") and isinstance(t.get("avg_delay_us"), (int, float))]
             cur[name] = (sum(t["sent_bytes"] for t in other), sum(t.get("backlog_bytes", 0) for t in other),
-                         tins[INTENT_TIN]["sent_bytes"])
+                         tins[INTENT_TIN]["sent_bytes"], max(waits) if waits else None)
         if not self.floor:
             self.floor = {"t": now, "cur": cur, "bad": {k: 0 for k in cur}}
             return
         dt = now - self.floor["t"]
         worst = None
-        for name, (b_other, backlog, b_prio) in cur.items():
+        for name, (b_other, backlog, b_prio, wait_ms) in cur.items():
             d = self.dirs[name]
             o_kbit = (b_other - self.floor["cur"][name][0]) * 8 / 1000 / dt
             p_kbit = (b_prio - self.floor["cur"][name][2]) * 8 / 1000 / dt
-            squeezed = backlog > 0 and p_kbit > 0.25 * d.rate_kbit and o_kbit < FLOOR_SHARE * d.rate_kbit
+            waiting = backlog >= FLOOR_MIN_BACKLOG_B and (wait_ms is None or wait_ms >= FLOOR_WAIT_MS)
+            squeezed = waiting and p_kbit > 0.25 * d.rate_kbit and o_kbit < FLOOR_SHARE * d.rate_kbit
             self.floor["bad"][name] = self.floor["bad"][name] + 1 if squeezed else 0
             if self.floor["bad"][name] >= FLOOR_BAD_S:
                 worst = (name, o_kbit, p_kbit, d.rate_kbit)
@@ -1634,7 +1643,8 @@ class Controller:
         g = globals()
         names = ["TICK_S", "VERIFY_S", "ROLLBACK_MARGIN_MS", "FAST_ABORT_MS", "LOSS_LIMIT_PCT", "GUARD_SOFT_PCT",
                  "GUARD_HARD_PCT", "MAX_INTENT_MIN", "SAFE_MODE_ROLLBACKS", "AUTO_MIN_CONF", "AUTO_MAX_FLOWS",
-                 "AUTO_PAUSE_S", "FLOOR_SHARE", "FLOOR_BAD_S", "BLOAT_MS", "MILD_MS", "CLEAR_MS", "INTENT_LANE",
+                 "AUTO_PAUSE_S", "FLOOR_SHARE", "FLOOR_BAD_S", "FLOOR_MIN_BACKLOG_B", "FLOOR_WAIT_MS", "BLOAT_MS", "MILD_MS",
+                 "CLEAR_MS", "INTENT_LANE",
                  "START_FRACTION", "CEILING_FRACTION", "VERIFY_BUSY_LOAD", "SLOWER_BUSY_TICKS", "SLOWER_HOLD_S",
                  "MIN_OF_START", "RECOVER_STEP", "RECOVER_AFTER_CUT_S"]
         fw = {}

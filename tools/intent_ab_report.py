@@ -46,6 +46,14 @@ RECOVER_MARGIN_MS = 100.0  # "recovered" = RTT within 100 ms of the same phase's
 RECOVER_HOLD_S = 10.0     # ...for 10 s in a row
 REFILL_SHARE = 0.80       # download "back" = all traffic >= 80% of the normal line speed...
 REFILL_HOLD_S = 5.0       # ...for 5 s in a row
+# Hotspot-dip discard (added 9 Dec 2026, before any data): a second is "outside" when the gateway's own probe RTT is
+# at least DIP_EXCESS_MS above the run's before-drop median while the emulated line's queue AND every CAKE queue hold
+# less than DIP_QUEUE_MS: the delay then sat in the real hotspot/ISP, which no arm controls. A phase with outside
+# seconds >= max(DIP_MIN_S, DIP_SHARE x its scored seconds) is spoiled, and its whole round is left out of the rule.
+DIP_EXCESS_MS = 100.0
+DIP_QUEUE_MS = 20.0
+DIP_SHARE = 0.10
+DIP_MIN_S = 6
 ROLE_ORDER = ["call", "game", "stream", "bulk", "others"]
 
 
@@ -214,6 +222,14 @@ def load_run(d):
             for name in grp["series"]:
                 grp["series"][name] = [(t + shift, v) for t, v in grp["series"][name]]
         run["webrtc"][role] = g
+    run["lineq"] = {}
+    for path in sorted(glob.glob(os.path.join(d, "lineq_*.jsonl"))):
+        try:
+            idx = int(re.sub(r"\D", "", os.path.basename(path)))
+            with open(path) as f:
+                run["lineq"][idx] = [json.loads(x) for x in f if x.strip()]
+        except (ValueError, OSError):
+            run["warnings"].append(f"{os.path.basename(path)}: not readable")
     run["obs"] = {}
     op = os.path.join(d, "observations.csv")
     if os.path.exists(op):
@@ -724,6 +740,79 @@ def line_drop_rows(run):
     return wrows, rec
 
 
+def nearest(series, t, within=1.5):
+    """series = [(t, value)] sorted by t -> the value nearest to t, if within `within` s, else None."""
+    best = None
+    for u, v in series:
+        if abs(u - t) <= within and (best is None or abs(u - t) < best[0]):
+            best = (abs(u - t), v)
+        if u > t + within:
+            break
+    return best[1] if best else None
+
+
+def cake_queue_ms(queue_doc):
+    """queue_<phase>.json -> [(t, worst CAKE delay in ms over classes holding packets, both directions merged)]."""
+    by_t = {}
+    for pts in ((queue_doc or {}).get("series") or {}).values():
+        for p in pts:
+            if p.get("gap") or "t" not in p:
+                continue
+            dl, bk = p.get("delay"), p.get("backlog")
+            if isinstance(dl, list):
+                bk = bk if isinstance(bk, list) else [1] * len(dl)
+                v = max([x for x, b in zip(dl, bk) if x is not None and b] or [0.0])
+            elif isinstance(dl, (int, float)):
+                v = float(dl) if (bk or 0) else 0.0
+            else:
+                continue
+            k = round(p["t"])
+            by_t[k] = max(by_t.get(k, 0.0), v)
+    return sorted(by_t.items())
+
+
+def dip_check(run):
+    """Hotspot-dip discard rule. -> (spoiled rounds, per-phase rows, base ms). A phase without lineq data is
+    'not checked' (never spoiled: the rule cannot be applied)."""
+    phs = [p for p in run["phases"] if p["arm"] in ALL_ARMS and p.get("round", 0) >= 1 and p.get("line_steps")]
+    pts_by, before = {}, []
+    for ph in phs:
+        try:
+            pts = load_json(os.path.join(run["dir"], f"metrics_{ph['phase']:02d}_{ph['arm']}.json")).get("points", [])
+        except (OSError, ValueError):
+            pts = []
+        pts_by[ph["phase"]] = sorted([(p["t"], p.get("rtt_ms")) for p in pts if p.get("rtt_ms") is not None])
+        for name, _, _, t0, t1 in line_windows(ph):
+            if name == "before":
+                before += [v for t, v in pts_by[ph["phase"]] if t0 <= t < t1]
+    base = med(before)
+    rows, spoiled = [], set()
+    for ph in phs:
+        lq = run["lineq"].get(ph["phase"])
+        row = {"phase": ph["phase"], "round": ph["round"], "arm": ph["arm"], "checked": bool(lq) and base is not None}
+        if row["checked"]:
+            line = sorted((x["t"], (x["backlog_b"] or 0) * 8 / (x["line"] * 1000))
+                          for x in lq if x.get("backlog_b") is not None and x.get("line"))
+            try:
+                cq = cake_queue_ms(load_json(os.path.join(run["dir"], f"queue_{ph['phase']:02d}_{ph['arm']}.json")))
+            except (OSError, ValueError):
+                cq = []
+            scored = [(t, v) for t, v in pts_by[ph["phase"]] if ph["t_score_from"] <= t < ph["t_end"]]
+            out = 0
+            for t, v in scored:
+                if v < base + DIP_EXCESS_MS:
+                    continue
+                lms, cms = nearest(line, t), nearest(cq, t)
+                if lms is not None and cms is not None and lms < DIP_QUEUE_MS and cms < DIP_QUEUE_MS:
+                    out += 1
+            row.update(outside_s=out, scored_s=len(scored))
+            if scored and out >= max(DIP_MIN_S, DIP_SHARE * len(scored)):
+                row["spoiled"] = True
+                spoiled.add(ph["round"])
+        rows.append(row)
+    return spoiled, rows, base
+
+
 def by_round(rows, key, arms):
     out = {}
     for m in rows:
@@ -791,6 +880,9 @@ def report_line_drop(run, rows):
     """The line-drop section of a run's report. -> (lines, verdict text, guardrail text)."""
     s = run["setup"]
     wrows, rec = line_drop_rows(run)
+    spoiled, dips, base = dip_check(run)
+    wrows = [m for m in wrows if m["round"] not in spoiled]
+    rec = [m for m in rec if m["round"] not in spoiled]
     arms = [a for a in ALL_ARMS if any(m["arm"] == a for m in wrows)]
     names = s.get("arm_names", {})
     win = {w: [m for m in wrows if m["window"] == w] for w in ("before", "slow", "after")}
@@ -812,6 +904,17 @@ def report_line_drop(run, rows):
         g = "NO 'cakelow' ARM: the secondary comparison was not run"
     L += [f"**Primary (slow line, VeriQoS vs plain CAKE at the typed-in speed): {v}**  ",
           f"**Secondary (VeriQoS vs plain CAKE set safely low): {g}**", ""]
+    unchecked = [d["phase"] for d in dips if not d["checked"]]
+    L.append(f"Hotspot-dip check (rule fixed before data): base = gateway probe RTT median before the drop, "
+             f"{'-' if base is None else format(base, '.0f')} ms; a second counts when the probe is at least "
+             f"{DIP_EXCESS_MS:.0f} ms above it while the emulated line and CAKE each queue under {DIP_QUEUE_MS:.0f} ms. "
+             + (f"**Rounds left out (hotspot dipped): {', '.join(str(x) for x in sorted(spoiled))}** "
+                "(phases: " + ", ".join("%d %s %d/%d s" % (d["phase"], d["arm"], d["outside_s"], d["scored_s"])
+                                        for d in dips if d.get("spoiled")) + ")."
+                if spoiled else "No round left out.")
+             + (f" Not checked (no emulated-line queue data): phases {', '.join(str(x) for x in unchecked)}."
+                if unchecked else ""))
+    L.append("")
     if "cakemid" in arms:
         L.append("Compromise arm (descriptive, not part of the rule): see its column; if it meets the same targets "
                  "as VeriQoS, say so.")

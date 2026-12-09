@@ -40,8 +40,11 @@ ARMS = {"off": "VeriQoS off (normal queues)", "auto": "VeriQoS on, no priority",
         "cake": "Plain CAKE, fixed limit (typed-in speed)", "cakemid": "Plain CAKE, compromise limit",
         "cakelow": "Plain CAKE, safe low limit"}
 CLASSIFIER_ARMS = ("rules", "ml")
-CAKE_ARMS = ("cake", "cakemid", "cakelow")
-TC_SNAP_S = 30.0                     # line-drop test: save 'tc -s qdisc' this often (and at every step)      # line-drop test (docs/LINE_DROP_TEST.md): plain CAKE baselines, no VeriQoS control
+CAKE_ARMS = ("cake", "cakemid", "cakelow")  # line-drop test (docs/LINE_DROP_TEST.md): plain CAKE, no VeriQoS control
+TC_SNAP_S = 30.0                     # line-drop test: save 'tc -s qdisc' this often (and at every step)
+LINEQ_S = 1.0                        # line-drop test: read the emulated line's queue (netem backlog) this often
+IFB_DEV = os.environ.get("IFB_DEV", "ifbvq0")   # the emulated line's device (tools/wan_cap.sh)
+FLOOR_MARGIN = 0.9                   # VeriQoS's lowest limit must be <= 90% of the slow line, or it cannot follow it
 WAN_CAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wan_cap.sh")
 
 
@@ -180,6 +183,30 @@ def check_line_drop(a, arms):
     return stop
 
 
+def check_floor(settings, a, arms):
+    """Line-drop test, from the gateway's GET /settings -> list of problems that stop the run. VeriQoS never shapes
+    below its floor (the higher of min_*_mbit and floor_of_start x the start limit), so a floor above the slow line
+    makes it act like fixed CAKE there; a fixed CAKE limit below min_*_mbit would be raised to it without notice."""
+    stop = []
+    steps = parse_steps(getattr(a, "line_steps", None), a.phase_s)
+    if not steps or not line_drop(arms):
+        return stop
+    low_line = min(m for _, m in steps)
+    floor = (settings.get("floor_mbit") or {}).get("down")
+    cfg_min = (settings.get("min_mbit") or {}).get("down")
+    if "auto" in arms and floor is not None and floor > FLOOR_MARGIN * low_line:
+        stop.append(f"VeriQoS's lowest download limit is {floor:g} Mbit/s, above {FLOOR_MARGIN:g} x the slow line "
+                    f"({low_line:g}): set min_down_mbit to about {max(0.5, round(low_line / 3, 1)):g} and "
+                    f"floor_of_start to 0.05 in the gateway config, then restart VeriQoS")
+    for arm, lim in (("cake", a.fixed), ("cakemid", getattr(a, "fixed_mid", None)),
+                     ("cakelow", getattr(a, "fixed_low", None))):
+        f = parse_fixed(lim)
+        if arm in arms and f and cfg_min is not None and f[0] < cfg_min:
+            stop.append(f"the {arm} limit {f[0]:g} is below the config's min_down_mbit {cfg_min:g}, so the gateway "
+                        f"would raise it: lower min_down_mbit in the gateway config and restart VeriQoS")
+    return stop
+
+
 def arm_names(fixed, fixed_low=None, drop=False, fixed_mid=None):
     if drop:
         out = dict(ARMS)
@@ -288,6 +315,25 @@ class Runner:
         with open(os.path.join(self.out, f"tc_{idx:02d}.txt"), "a") as f:
             f.write(f"### t={self.gw_now():.2f} {note} line={self.line_now}\n{txt}\n")
 
+    def line_queue(self, idx):
+        """Line-drop test: append the emulated line's queue (netem backlog on the IFB) to lineq_<phase>.jsonl, once a
+        second. The report uses it to spot a dip of the real hotspot: high delay while neither this queue nor CAKE's
+        holds packets means the queue sat somewhere we do not control."""
+        row = {"t": round(self.gw_now(), 2), "line": self.line_now}
+        try:
+            p = subprocess.run(["tc", "-s", "-j", "qdisc", "show", "dev", IFB_DEV], capture_output=True, text=True,
+                               timeout=2)
+            q = next((x for x in json.loads(p.stdout or "[]") if x.get("kind") == "netem"), None) \
+                if p.returncode == 0 else None
+            if q:
+                row.update(backlog_b=q.get("backlog"), qlen=q.get("qlen"), drops=q.get("drops"))
+            else:
+                row["error"] = (p.stderr or "no netem qdisc").strip()[:120]
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            row["error"] = str(e)[:120]
+        with open(os.path.join(self.out, f"lineq_{idx:02d}.jsonl"), "a") as f:
+            f.write(json.dumps(row) + "\n")
+
     def set_arm(self, arm):
         """-> list of API replies (kept in phases.json as proof of what was asked and answered)."""
         steps = []
@@ -377,6 +423,7 @@ class Runner:
         todo = [] if label else list(self.steps)     # line-drop test: the line's speed steps inside scored phases
         done = []
         next_snap = t_switch + TC_SNAP_S / 2
+        next_q = t_switch
         while self.gw_now() < t_switch + phase_s:
             if self.stop is not None and self.stop.is_set():
                 break
@@ -392,11 +439,16 @@ class Runner:
                 done.append({"at_s": at, "mbit": mbit, "t": round(t, 2), "ok": ok, "msg": msg})
                 if not ok:
                     self.log(f"   WARNING: line step to {mbit:g} Mbit/s failed: {msg}")
+            if self.steps and not label and self.gw_now() >= next_q:
+                self.line_queue(idx)
+                next_q = max(next_q + LINEQ_S, self.gw_now())
             row = self.poll(idx)
             if self.gw_now() >= t_switch + settle_s:
                 n += 1
                 held += bool(row.get("intent"))
             nxt = (t_switch + todo[0][0] - self.gw_now()) if todo else self.a.poll_s
+            if self.steps and not label:
+                nxt = min(nxt, next_q - self.gw_now())
             self.sleep(max(0.05, min(self.a.poll_s, nxt)))
         t_end = self.gw_now()
         self._hook("end", idx, rnd, phase_s, label)
@@ -541,6 +593,8 @@ def main():
         sys.exit(f"gateway API {a.api} not reachable: {e}\nIs VeriQoS running (router/veriqos-router.sh status)?")
     default_mid(a)
     stop += check_line_drop(a, arms)
+    if line_drop(arms):
+        stop += check_floor(api.get("/settings"), a, arms)
     for w in warn:
         print("WARNING:", w)
     if stop:

@@ -37,7 +37,7 @@ HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
            "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
            "linedrop": ["cake", "cakemid", "cakelow", "auto"]}   # line drops mid-call: plain CAKE vs VeriQoS
-LINE_STEPS = "0:10,120:5,240:10"   # line-drop default (docs/LINE_DROP_TEST.md): 6-minute phases
+LINE_STEPS = "0:20,120:3,240:20"   # line-drop default (docs/LINE_DROP_TEST.md): 6-minute phases, 20 -> 3 -> 20
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
 MAX_PROBE_ROWS = 2000            # per batch
@@ -147,6 +147,11 @@ class AbTest:
         if not stop:                      # line-drop test: limits given, wan_cap.sh works (sets the normal line)
             O.default_mid(a)
             stop += O.check_line_drop(a, arms)
+            if not stop and O.line_drop(arms):
+                try:
+                    stop += O.check_floor(api.get("/settings"), a, arms)
+                except OSError as e:
+                    stop.append(f"could not read the gateway's limits (GET /settings): {e}")
         if stop:
             return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}
         record = bool(body.get("record", True)) and self.datarec is not None and not getattr(self.datarec, "error", None)

@@ -82,6 +82,7 @@ class FakeGateway:
         self.calls, self.intent, self.mode = [], None, "auto"
         self.auto_protect, self.classifier, self.auto = False, "rules", []
         self.live_toggle = True          # gateway can switch automatic protection live (4-arm test)
+        self.floor_down, self.min_down = 1.0, 1.0   # GET /settings: VeriQoS's lowest limit, config min_down_mbit
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -104,6 +105,9 @@ class FakeGateway:
                     return self.send(200, {"t": now})
                 if path == "/info":
                     return self.send(200, {"label": "fake"})
+                if path == "/settings":
+                    return self.send(200, {"floor_mbit": {"down": gw.floor_down, "up": 0.5},
+                                           "min_mbit": {"down": gw.min_down, "up": 0.25}})
                 if path == "/status":
                     return self.send(200, {"intent": gw.intent, "speed_limits_mbit": {"down": 17.1, "up": 5.7},
                                            "policy": {"experiment": gw.mode}, "checking_change": None,

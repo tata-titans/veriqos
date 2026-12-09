@@ -208,10 +208,42 @@ class FloorGuardTests(unittest.TestCase):
             ctl = CT.Controller(a)
         return CT, ctl
 
-    def tins(self, other_bytes, prio_bytes, backlog):
+    def tins(self, other_bytes, prio_bytes, backlog, delay_ms=None):
         t = [{"sent_bytes": 0, "backlog_bytes": 0, "sent_packets": 0, "drops": 0} for _ in range(4)]
         t[1]["sent_bytes"], t[1]["backlog_bytes"], t[2]["sent_bytes"] = other_bytes, backlog, prio_bytes
+        if delay_ms is not None:
+            t[1]["avg_delay_us"] = int(delay_ms * 1000)
         return t
+
+    def run_guard(self, ctl, other_share, prio_share, backlog, delay_ms, seconds=4):
+        rate = ctl.dirs["down"].rate_kbit
+        state = {"n": 0}
+        def tins(dev):
+            return self.tins(state["n"] * int(other_share * rate * 125), state["n"] * int(prio_share * rate * 125),
+                             backlog, delay_ms)
+        with mock.patch.object(ctl, "cake_tins", side_effect=tins), \
+             mock.patch.object(M, "run", return_value=(True, "")):
+            t = 1000.0
+            for _ in range(seconds):
+                ctl.floor_guard(t); state["n"] += 1; t += 1.0
+
+    def test_light_others_with_one_queued_packet_are_not_starved(self):
+        """9 Dec: on a lightly used upload the others sit below 25% because they want no more; one queued packet
+        with a short wait must not switch the priority off."""
+        with tempfile.TemporaryDirectory() as d:
+            CT, ctl = self.make(d)
+            for backlog, delay in ((1514, 40.0), (60000, 2.0)):
+                ctl.intent = {"hosts": ["10.0.1.10"], "expires": time.time() + 600}
+                ctl.floor = None
+                self.run_guard(ctl, 0.10, 0.30, backlog, delay)
+                self.assertIsNotNone(ctl.intent, (backlog, delay))
+
+    def test_starved_others_with_long_wait_switch_it_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            CT, ctl = self.make(d)
+            ctl.intent = {"hosts": ["10.0.1.10"], "expires": time.time() + 600}
+            self.run_guard(ctl, 0.10, 0.85, 60000, 45.0)
+            self.assertIsNone(ctl.intent)
 
     def test_switches_off_after_two_bad_seconds(self):
         with tempfile.TemporaryDirectory() as d:

@@ -74,6 +74,11 @@ class TestOrchestrator(unittest.TestCase):
             snap = open(os.path.join(out, f"tc_{p['phase']:02d}.txt")).read()
             self.assertIn("just before the step to 5", snap)
             self.assertIn("just before the step to 10", snap)
+        for p in phases:                                       # the emulated line's queue, once a second
+            rows = [json.loads(x) for x in open(os.path.join(out, f"lineq_{p['phase']:02d}.jsonl"))]
+            self.assertGreaterEqual(len(rows), 2)
+            self.assertTrue(all("t" in x and "line" in x for x in rows))
+            self.assertIn(5.0, {x["line"] for x in rows})
         setup = json.load(open(os.path.join(out, "setup.json")))
         self.assertEqual(setup["line_steps"], [[0.0, 10.0], [1.2, 5.0], [2.2, 10.0]])
         self.assertIn("8.5/3", setup["arm_names"]["cake"])
@@ -93,6 +98,36 @@ class TestOrchestrator(unittest.TestCase):
         msg = str(e.exception)
         self.assertIn("cakelow", msg)
         self.assertIn("cannot set the emulated line", msg)
+        self.assertFalse(os.path.exists(out))
+
+    def test_floor_check(self):
+        a = mock.Mock(line_steps="0:20,120:3,240:20", phase_s=360, fixed="17,3", fixed_mid="9.75,3",
+                      fixed_low="2.5,3")
+        arms = ["cake", "cakemid", "cakelow", "auto"]
+        ok = {"floor_mbit": {"down": 0.95}, "min_mbit": {"down": 1.0}}
+        self.assertEqual(O.check_floor(ok, a, arms), [])
+        stop = O.check_floor({"floor_mbit": {"down": 3.8}, "min_mbit": {"down": 1.8}}, a, arms)
+        self.assertEqual(len(stop), 1)
+        self.assertIn("floor_of_start", stop[0])               # VeriQoS could not follow a 3 Mbit/s line
+        stop = O.check_floor({"floor_mbit": {"down": 0.95}, "min_mbit": {"down": 3.0}}, a, arms)
+        self.assertEqual(len(stop), 1)
+        self.assertIn("cakelow limit 2.5", stop[0])            # would be raised to min_down_mbit silently
+
+    def test_main_stops_when_floor_above_slow_line(self):
+        gw, log = FakeGateway(), os.path.join(tempfile.mkdtemp(), "calls.txt")
+        gw.floor_down = 3.8
+        out = os.path.join(tempfile.mkdtemp(), "run")
+        argv = TestOrchestrator.args(self, gw, out, fake_wan_cap(log))
+        argv[argv.index("--arms") + 1] = "cake,cakelow,auto"
+        argv[argv.index("--line-steps") + 1] = "0:20,1.2:3,2.2:20"
+        argv[argv.index("--fixed") + 1] = "17,3"
+        argv[argv.index("--fixed-low") + 1] = "2.5,3"
+        with mock.patch.object(O.os, "geteuid", return_value=0), mock.patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:
+                O.main()
+        gw.srv.shutdown()
+        self.assertIn("lowest download limit is 3.8", str(e.exception))
         self.assertFalse(os.path.exists(out))
 
     def test_parse_steps(self):
@@ -119,6 +154,12 @@ class TestTestPage(unittest.TestCase):
             self.assertIn("cakelow", r["error"])
             code, r = t.start(dict(body, fixed_low="4,3", line_steps="0:10,9:5"))
             self.assertEqual(code, 400)                         # step outside the phase
+            gw.floor_down = 3.8
+            with mock.patch.object(O.os, "geteuid", return_value=0):
+                code, r = t.start(dict(body, fixed_low="2.5,3", line_steps="0:20,1.2:3,2.2:20"))
+            self.assertEqual(code, 400)                         # VeriQoS could not go below 3.8 on a 3 line
+            self.assertIn("floor_of_start", r["error"])
+            gw.floor_down = 1.0
             with mock.patch.object(O.os, "geteuid", return_value=0):
                 code, r = t.start(dict(body, fixed_low="4,3", line_steps="0:10,1.2:5,2.2:10"))
                 self.assertEqual(code, 200, r)
@@ -164,7 +205,11 @@ def line_down(arm, sec):
     return 5.0 if slow else {"cake": 8.4, "cakemid": 6.4, "off": 9.9}[arm]
 
 
-def synth_drop_run(rounds=5, arms=("off", "cake", "cakemid", "cakelow", "auto"), with_dump=True):
+def synth_drop_run(rounds=5, arms=("off", "cake", "cakemid", "cakelow", "auto"), with_dump=True, lineq=False,
+                   dip=None):
+    """lineq: also write lineq_<phase>.jsonl (emulated line queue) and queue_<phase>.json (CAKE queue). dip = (round,
+    arm, seconds): the hotspot itself is slow for that many seconds of the before window (gateway probe +300 ms, both
+    queues empty)."""
     d = tempfile.mkdtemp()
     setup = {"network": "drop-synthetic", "args": {"phase_s": PHASE, "settle_s": SETTLE}, "prioritise": ["call"],
              "prio_hosts": ["10.42.0.23"], "warnings": [], "line": "emulated", "shaper": "autorate",
@@ -180,8 +225,19 @@ def synth_drop_run(rounds=5, arms=("off", "cake", "cakemid", "cakelow", "auto"),
                            "intent_ledger": None,
                            "line_steps": [{"at_s": a, "mbit": m, "t": t + a + 0.1, "ok": True, "msg": ""}
                                           for a, m in STEPS]})
+            dipped = bool(dip) and dip[0] == rnd and dip[1] == arm
             pts = [{"t": t + k, "mbit": {"down": line_down(arm, k)},
-                    "rtt_ms": call_rtt(arm, k) - 160} for k in range(PHASE)]
+                    "rtt_ms": call_rtt(arm, k) - 160 + (300 if dipped and 50 <= k < 50 + dip[2] else 0)}
+                   for k in range(PHASE)]
+            if lineq:
+                with open(os.path.join(d, f"lineq_{idx:02d}.jsonl"), "w") as f:
+                    for k in range(PHASE):
+                        line = 5.0 if 120 <= k < 240 else 10.0
+                        bloated = (arm in ("off", "cake", "cakemid") and 120 <= k < 240) or \
+                            (arm == "auto" and 120 <= k < 126)        # VeriQoS: until it has cut its limit
+                        f.write(json.dumps({"t": t + k, "line": line, "backlog_b": 600000 if bloated else 0}) + "\n")
+                q = [{"t": t + k, "delay": [0.0, 4.0, 1.0, 0.0], "backlog": [0, 3000, 0, 0]} for k in range(PHASE)]
+                json.dump({"series": {"down": q, "up": q}}, open(os.path.join(d, f"queue_{idx:02d}_{arm}.json"), "w"))
             json.dump({"points": pts}, open(os.path.join(d, f"metrics_{idx:02d}_{arm}.json"), "w"))
             for k in range(0, PHASE, 2):
                 samples.append({"t": t + k, "phase": idx,
@@ -256,6 +312,31 @@ class TestReport(unittest.TestCase):
         d, _ = synth_drop_run(with_dump=False)
         _, _, v, _ = R.report_run(R.load_run(d))
         self.assertIn("NOT the call's own RTT", v)
+
+    def test_hotspot_dip_round_left_out(self):
+        d, _ = synth_drop_run(lineq=True)                      # honest run: queue in the emulated line, no dip
+        spoiled, dips, base = R.dip_check(R.load_run(d))
+        self.assertEqual(spoiled, set())
+        self.assertEqual(base, 55.0)
+        self.assertTrue(all(x["checked"] and x["outside_s"] == 0 for x in dips))
+        txt, _, v, _ = R.report_run(R.load_run(d))
+        self.assertIn("No round left out", txt)
+        d, _ = synth_drop_run(lineq=True, dip=(2, "auto", 40))  # round 2: the hotspot dipped for 40 s
+        spoiled, dips, _ = R.dip_check(R.load_run(d))
+        self.assertEqual(spoiled, {2})
+        txt, _, v, _ = R.report_run(R.load_run(d))
+        self.assertIn("Rounds left out (hotspot dipped): 2", txt)
+        self.assertIn("lower in 4 of 4 rounds", v)             # judged on the 4 clean rounds
+        d, _ = synth_drop_run(lineq=True, dip=(2, "auto", 5))   # a 5 s blip is below the threshold
+        self.assertEqual(R.dip_check(R.load_run(d))[0], set())
+
+    def test_no_line_queue_data_is_not_checked(self):
+        d, _ = synth_drop_run()
+        spoiled, dips, _ = R.dip_check(R.load_run(d))
+        self.assertEqual(spoiled, set())
+        self.assertFalse(any(x["checked"] for x in dips))
+        txt, _, _, _ = R.report_run(R.load_run(d))
+        self.assertIn("Not checked (no emulated-line queue data)", txt)
 
     def test_write_report_windows_csv(self):
         d, _ = synth_drop_run()
