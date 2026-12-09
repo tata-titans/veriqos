@@ -81,6 +81,7 @@ class FakeGateway:
     def __init__(self):
         self.calls, self.intent, self.mode = [], None, "auto"
         self.auto_protect, self.classifier, self.auto = False, "rules", []
+        self.live_toggle = True          # gateway can switch automatic protection live (4-arm test)
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -141,9 +142,15 @@ class FakeGateway:
                     return self.send(200, {})
                 if self.path == "/classifier":
                     released = list(gw.auto) if b.get("release") else []
-                    gw.classifier = b["mode"]
-                    gw.auto = ["10.42.0.31 tcp:9339"] if b["mode"] == "ml" else []   # the game, only under ML
-                    return self.send(200, {"status": "saved", "released": released})
+                    gw.classifier = b.get("mode") or gw.classifier
+                    if "auto_protect" in b and gw.live_toggle:
+                        gw.auto_protect = b["auto_protect"]
+                    gw.auto = (["10.42.0.31 tcp:9339"] if gw.classifier == "ml" and gw.auto_protect
+                               else [])                                    # the game, only under ML
+                    rep = {"status": "saved", "released": released}
+                    if gw.live_toggle:
+                        rep["auto_protect"] = gw.auto_protect
+                    return self.send(200, rep)
                 return self.send(404, {})
 
             def do_DELETE(self):
@@ -246,9 +253,42 @@ class TestOrchestrator(unittest.TestCase):
         _, stop, warn = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["off", "rules", "ml"])
         self.assertEqual(stop, [])
         self.assertTrue(any("realtime" in w or ">= 0.9" in w for w in warn))
-        _, stop, _ = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["auto", "ml"])
-        self.assertTrue(any("do not mix" in x for x in stop))
+        gw.auto_protect = False                                  # 4-arm test: switched live, config value unused
+        _, stop, _ = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["off", "auto", "ml", "prio"])
+        self.assertEqual(stop, [])
+        self.assertFalse(gw.auto_protect)                        # preflight changed nothing
+        gw.live_toggle = False                                   # an older gateway: refused
+        _, stop, _ = O.preflight(api, {"call": ["10.42.0.23"]}, [], arms=["off", "auto", "ml", "prio"])
+        self.assertTrue(any("cannot switch automatic protection live" in x for x in stop))
         gw.srv.shutdown()
+
+    def test_four_arm_run_switches_auto_protect_per_arm(self):
+        gw = FakeGateway()
+        out = os.path.join(tempfile.mkdtemp(), "run")
+        argv = ["intent_ab.py", "--network", "capped", "--api", gw.url, "--device", "call=10.42.0.23",
+                "--device", "game=10.42.0.31", "--arms", "off,auto,ml,prio", "--fixed", "8.5,4",
+                "--rounds", "1", "--phase-s", "1", "--settle-s", "0", "--idle-s", "0", "--warmup-s", "0",
+                "--poll-s", "0.2", "--yes", "--out", out]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            O.main()
+        gw.srv.shutdown()
+        phases = json.load(open(os.path.join(out, "phases.json")))
+        for ph in phases:
+            sent = [r["step"] for r in ph["replies"]]
+            if ph["arm"] == "ml":
+                self.assertIn("POST /classifier ml", sent)
+            else:
+                self.assertIn("POST /classifier auto_protect off", sent)
+            self.assertEqual("POST /intent" in sent, ph["arm"] == "prio")
+        cls = [c[2] for c in gw.calls if c[:2] == ("POST", "/classifier")]
+        self.assertTrue(any(c.get("mode") == "ml" and c.get("auto_protect") is True for c in cls))
+        self.assertEqual(cls[-1].get("auto_protect"), False)     # cleanup: back to the value before the run
+        self.assertFalse(gw.auto_protect)
+        self.assertEqual(gw.classifier, "rules")
+        smp = [json.loads(x) for x in open(os.path.join(out, "samples.jsonl"))]
+        arm = {p["phase"]: p["arm"] for p in phases}
+        self.assertTrue(any(s["auto_protected"] for s in smp if arm.get(s["phase"]) == "ml"))
+        self.assertFalse(any(s["auto_protected"] for s in smp if arm.get(s["phase"]) in ("auto", "prio")))
 
     def test_parse_fixed(self):
         self.assertEqual(O.parse_fixed("8.5,4"), (8.5, 4.0))

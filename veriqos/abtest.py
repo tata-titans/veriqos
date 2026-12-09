@@ -33,7 +33,9 @@ import intent_ab as O              # noqa: E402
 import intent_ab_report as R       # noqa: E402
 
 ROLES = ("call", "game", "stream", "bulk")
-PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"]}
+HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
+PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
+           "full": ["off", "auto", "ml", "prio"]}   # 4-arm: off / CAKE only / ML detection / Prioritise my call
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
 MAX_PROBE_ROWS = 2000            # per batch
@@ -491,6 +493,14 @@ class AbTest:
             pass
         arms = [a for a in ("off", "rules", "ml", "auto", "prio") if any(r["arm"] == a for r in rows)]
         return 200, {"name": name, "arms": arms, "rows": rows, "setup": setup, "notes": notes, "report": lines}
+
+    def history(self):
+        """The Test page's "Tests so far" table: every run analysed so far (veriqos/test_history.json, kept by hand)."""
+        try:
+            with open(HISTORY) as f:
+                return 200, json.load(f)
+        except (OSError, ValueError) as e:
+            return 404, {"error": f"no test history: {e}"}
 
     # ---------------------------------------------------------------- state for the page
     def state(self, you=None):
