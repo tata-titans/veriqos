@@ -8,6 +8,8 @@
 #
 #   sudo tools/wan_cap.sh on 10            # 10 Mbit/s down, 500-packet buffer (~600 ms when full)
 #   sudo tools/wan_cap.sh on 6 --limit 300 # 6 Mbit/s, smaller buffer
+#   sudo tools/wan_cap.sh rate 5           # change the speed of the line that is ON, keeping its buffer and
+#                                          # its queued packets (line-drop test: 10 -> 5 -> 10 mid-call)
 #   sudo tools/wan_cap.sh show
 #   sudo tools/wan_cap.sh off              # back to the real line
 #
@@ -16,7 +18,7 @@ set -euo pipefail
 WAN_DEV=${WAN_DEV:-wlo1}
 IFB_DEV=${IFB_DEV:-ifbvq0}
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 need_root() { [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }; }
 
 show() {
@@ -62,8 +64,25 @@ on() {
   echo "undo: sudo tools/wan_cap.sh off"
 }
 
+rate() {
+  # Only the speed changes ("tc qdisc change"): the buffer size and delay are read back from the running netem,
+  # and packets already queued stay queued, like a real line that slows down.
+  need_root
+  local rate=${1:-}
+  [[ "$rate" =~ ^[0-9]+([.][0-9]+)?$ ]] || usage
+  ip link show "$IFB_DEV" >/dev/null 2>&1 || { echo "no emulated line ($IFB_DEV absent): run 'on' first"; exit 1; }
+  local cur limit delay kbit
+  cur=$(tc qdisc show dev "$IFB_DEV" root)
+  limit=$(sed -n 's/.* limit \([0-9]*\).*/\1/p' <<<"$cur"); limit=${limit:-500}
+  delay=$(sed -n 's/.* delay \([0-9.]*[mu]*s\).*/\1/p' <<<"$cur"); delay=${delay:-0ms}
+  kbit=$(python3 -c "print(int(round(float('$rate')*1000)))")
+  tc qdisc change dev "$IFB_DEV" root netem rate "${kbit}kbit" limit "$limit" delay "$delay"
+  echo "emulated line now $rate Mbit/s (buffer $limit packets, delay $delay)"
+}
+
 case "${1:-}" in
   on) shift; on "$@";;
+  rate) shift; rate "$@";;
   off) off;;
   show) show;;
   *) usage;;

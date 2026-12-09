@@ -135,6 +135,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
         <option value="classifier">Classifier: off vs rules vs ML (automatic protection)</option>
         <option value="intent">"Prioritise my call": off vs on vs priority</option>
         <option value="full">4-arm: off vs CAKE only vs ML detection vs Prioritise my call</option>
+        <option value="linedrop">Line drops mid-call: off vs plain CAKE (typed-in speed) vs plain CAKE (safe-low) vs VeriQoS</option>
       </select></label>
       <label class="f">Call device (required)<select id="d-call" data-role="call"></select></label>
       <label class="f">Game device<select id="d-game" data-role="game"></select></label>
@@ -144,6 +145,9 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
     <div class="form">
       <label class="f">Speed limit down, Mbit/s<input type="number" id="fx-down" value="8.5" min="0.5" step="0.5"></label>
       <label class="f">Speed limit up, Mbit/s<input type="number" id="fx-up" value="3" min="0.2" step="0.1"></label>
+      <label class="f ld" hidden>Safe-low CAKE down, Mbit/s<input type="number" id="fl-down" value="4" min="0.5" step="0.5"></label>
+      <label class="f ld" hidden>Safe-low CAKE up, Mbit/s<input type="number" id="fl-up" value="3" min="0.2" step="0.1"></label>
+      <label class="f ld" hidden>Line steps, second:Mbit/s<input type="text" id="line-steps" value="0:10,120:5,240:10" maxlength="60"></label>
       <label class="f">Rounds<input type="number" id="rounds" value="6" min="1" max="12"></label>
       <label class="f">Minutes per phase<input type="number" id="phase-min" value="3" min="0.5" max="15" step="0.5"></label>
       <label class="f">Not scored at phase start, s<input type="number" id="settle" value="45" min="0" max="300"></label>
@@ -152,6 +156,12 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
     </div>
     <label class="check" id="rec-row" style="margin-bottom:12px"><input type="checkbox" id="record" checked> <span>Also record as dataset: each device, once per phase,
       labelled by its role (call, game, YouTube, download). Listed in the run's <code>dataset_sessions.csv</code> so they can be scored once as fresh data before training on them.</span></label>
+    <div class="note small ld" hidden>
+      <b>Line drops mid-call</b> (docs/LINE_DROP_TEST.md): turn the emulated line on first with
+      <code>sudo tools/wan_cap.sh on 10</code>. Every phase the gateway itself steps it 10 &rarr; 5 &rarr; 10 Mbit/s.
+      "Speed limit" above = what a user would type into a router's QoS page (plain CAKE, never adjusted);
+      "safe-low" = a plain CAKE limit below the slow line. VeriQoS runs on autorate. Use phases of 6 minutes.
+    </div>
     <div class="note small">
       <b>Make VeriQoS the bottleneck first</b> (or priority has nothing to act on): on the gateway run
       <code>sudo tools/wan_cap.sh on 10</code>, and <code>sudo tools/wan_cap.sh off</code> when the test is done.
@@ -385,8 +395,15 @@ async function loadDevices() {
     sel.value = keep;
   }
 }
+const ARMS_N = {classifier: 3, intent: 3, full: 4, linedrop: 4};
+function presetChanged() {
+  const ld = $('preset').value === 'linedrop';
+  document.querySelectorAll('.ld').forEach(el => { el.hidden = !ld; });
+  if (ld && +$('phase-min').value < 6) $('phase-min').value = 6;
+  eta();
+}
 function eta() {
-  const arms = 3, rounds = +$('rounds').value || 0, ph = +$('phase-min').value || 0;
+  const arms = ARMS_N[$('preset').value] || 3, rounds = +$('rounds').value || 0, ph = +$('phase-min').value || 0;
   $('eta').textContent = rounds && ph ? 'about ' + Math.round(0.5 + rounds * arms * ph) + ' min (' + rounds * arms + ' phases + warm-up)' : '';
 }
 async function start() {
@@ -400,7 +417,10 @@ async function start() {
   const body = {preset: $('preset').value, devices: devicesPicked, rounds: +$('rounds').value,
                 phase_s: Math.round(+$('phase-min').value * 60), settle_s: +$('settle').value,
                 fixed: down && up ? down + ',' + up : '', network: $('network').value.trim() || 'lab',
-                line: $('capped').checked ? 'emulated 10 Mbit/s down cap (wan_cap.sh)' : 'real line, no cap',
+                line: $('preset').value === 'linedrop' ? 'emulated line stepping ' + $('line-steps').value.trim() + ' (wan_cap.sh)'
+                    : $('capped').checked ? 'emulated 10 Mbit/s down cap (wan_cap.sh)' : 'real line, no cap',
+                fixed_low: $('fl-down').value.trim() && $('fl-up').value.trim() ? $('fl-down').value.trim() + ',' + $('fl-up').value.trim() : '',
+                line_steps: $('preset').value === 'linedrop' ? $('line-steps').value.trim() : '',
                 record: $('record').checked, names, apps: {call: $('call-app').value}};
   $('msg').className = 'small'; $('msg').textContent = 'Checking the gateway…';
   $('start').disabled = true;
@@ -556,8 +576,9 @@ $('start').onclick = start; $('stop').onclick = stop;
 $('r-save').onclick = saveRating; $('r-phase').onchange = () => { ratePhasePicked = true; };
 $('up-go').onclick = upload;
 ['rounds', 'phase-min'].forEach(id => $(id).oninput = eta);
+$('preset').onchange = presetChanged;
 document.addEventListener('visibilitychange', () => { if (!document.hidden && myRole && myRole !== 'watch') keepAwake(); });
-eta();
+presetChanged();
 poll().then(() => { loadDevices(); if (myRole && ROLE_NAME[myRole]) pickRole(myRole); });
 loadHistory();
 async function loadHistory() {

@@ -32,8 +32,20 @@ QUEUED_OK_PCT = 20.0
 GUARD_RATIO = 0.75
 HELD_OK = 90.0
 PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off"), ("ml", "off"), ("ml", "rules"), ("rules", "off"),
-         ("ml", "auto"), ("prio", "ml")]                     # last two: the 4-arm test (off / auto / ml / prio)
-ALL_ARMS = ("off", "auto", "prio", "rules", "ml")      # rules / ml: automatic protection, classifier impact test
+         ("ml", "auto"), ("prio", "ml"),                    # last two: the 4-arm test (off / auto / ml / prio)
+         ("auto", "cake"), ("auto", "cakelow"), ("cake", "off")]   # line-drop test (docs/LINE_DROP_TEST.md)
+ALL_ARMS = ("off", "cake", "cakelow", "auto", "prio", "rules", "ml")   # rules / ml: classifier impact test
+# Line-drop test rule (docs/LINE_DROP_TEST.md, fixed 9 Dec 2026 before any data)
+WIN_SKIP_S = 15.0         # each line window is scored from 15 s after the step (the change itself is in "recovery")
+DROP_GAIN_MS = 100.0      # VeriQoS vs plain CAKE on the slow line: call RTT at least 100 ms lower...
+DROP_FREEZE_SLACK_S = 0.5  # ...and frozen video not worse by more than 0.5 s (median paired difference)
+LOW_GAIN_RATIO = 1.5      # VeriQoS vs safe-low CAKE on the fast line: download at least 1.5x...
+LOW_RTT_SLACK_MS = 30.0   # ...with call RTT at most 30 ms worse
+DROP_N_MIN = 4            # rounds with data in both arms
+RECOVER_MARGIN_MS = 100.0  # "recovered" = RTT within 100 ms of the same phase's before-drop median...
+RECOVER_HOLD_S = 10.0     # ...for 10 s in a row
+REFILL_SHARE = 0.80       # download "back" = all traffic >= 80% of the normal line speed...
+REFILL_HOLD_S = 5.0       # ...for 5 s in a row
 ROLE_ORDER = ["call", "game", "stream", "bulk", "others"]
 
 
@@ -293,7 +305,22 @@ def webrtc_metrics(groups, t0, t1):
         rtt = [v * 1000 for _, v in win(g["series"].get("currentRoundTripTime", []))]
         if rtt:
             out["rtt_ms"] = r(statistics.median(rtt), 1)
+            out["rtt_p95_ms"] = r(pct(rtt, 95), 1)
     return out
+
+
+def webrtc_rtt_series(groups, t0, t1):
+    """The call's RTT samples (t, ms) from the candidate pair that carried most bytes in [t0, t1)."""
+    pairs = [g for g in groups.values() if g["type"] == "candidate-pair"]
+    if not pairs:
+        return []
+
+    def got(g):
+        w = [(t, v) for t, v in g["series"].get("bytesReceived", []) if t0 <= t < t1 and isinstance(v, (int, float))]
+        return (w[-1][1] - w[0][1]) if len(w) >= 2 else 0
+    g = max(pairs, key=got)
+    return [(t, v * 1000) for t, v in g["series"].get("currentRoundTripTime", [])
+            if t0 <= t < t1 and isinstance(v, (int, float))]
 
 
 def num(v):
@@ -432,6 +459,10 @@ LABELS = {
     "webrtc_video_freezes": ("call video freezes (WebRTC)", "count", "lower"),
     "webrtc_video_freeze_s": ("call video frozen time (WebRTC)", "s", "lower"),
     "webrtc_rtt_ms": ("call RTT (WebRTC candidate pair)", "ms", "lower"),
+    "webrtc_rtt_p95_ms": ("call RTT p95 (WebRTC candidate pair)", "ms", "lower"),
+    "recover_call_s": ("seconds until the call's RTT is back to normal after the drop", "s", "lower"),
+    "recover_gw_s": ("seconds until the gateway's probe RTT is back to normal after the drop", "s", "lower"),
+    "refill_s": ("seconds until downloads use the line again after it comes back", "s", "lower"),
     "limit_down_med_mbit": ("VeriQoS download limit, median", "Mbit/s", None),
     "total_down_med_mbit": ("all traffic down through gateway, median", "Mbit/s", None),
     "own_probe_rtt_med_ms": ("gateway's own probe RTT (whole line), median", "ms", "lower"),
@@ -592,6 +623,225 @@ def lane_checks(rows, arms):
     return L
 
 
+# ---------------------------------------------------------------- line-drop test (docs/LINE_DROP_TEST.md)
+def is_line_drop(run):
+    return any(p.get("line_steps") for p in run["phases"])
+
+
+def line_windows(ph, skip=WIN_SKIP_S):
+    """A phase's line steps -> [(name, mbit, t_step, t0, t1)]: 'before' (normal line), 'slow', 'after' (normal
+    again). Each window is scored from `skip` s after its step (and never inside the phase's settle time)."""
+    st = sorted([x for x in (ph.get("line_steps") or []) if x.get("ok", True)], key=lambda x: x["t"])
+    if not st:
+        return []
+    top, out, seen_slow = max(x["mbit"] for x in st), [], False
+    for i, x in enumerate(st):
+        t_next = st[i + 1]["t"] if i + 1 < len(st) else ph["t_end"]
+        slow = x["mbit"] < top
+        name = "slow" if slow else ("after" if seen_slow else "before")
+        seen_slow = seen_slow or slow
+        t0 = max(x["t"] + skip, ph["t_score_from"])
+        if t0 < t_next:
+            out.append((name, x["mbit"], x["t"], t0, t_next))
+    return out
+
+
+def held_from(series, t_from, ok, hold_s, t_until):
+    """First time >= t_from after which every sample satisfies ok() for hold_s seconds (at least 3 samples),
+    as seconds after t_from; None if that never happens before t_until."""
+    pts = [(t, v) for t, v in series if t_from <= t < t_until and v is not None]
+    for i, (t, v) in enumerate(pts):
+        if not ok(v) or t + hold_s > t_until:
+            continue
+        span = [w for u, w in pts[i:] if u <= t + hold_s]
+        if len(span) >= 3 and all(ok(w) for w in span):
+            return round(t - t_from, 1)
+    return None
+
+
+def line_drop_rows(run):
+    """-> (window rows, recovery rows). A window row = phase_metrics over one line window (+ 'window', 'line_mbit');
+    a recovery row = per phase: seconds to recover after the drop (call RTT, gateway probe) and after the return
+    (downloads use the line again). 'never' within the window is recorded as the window's length and flagged."""
+    wrows, rec = [], []
+    for ph in [p for p in run["phases"] if p["arm"] in ALL_ARMS and p.get("round", 0) >= 1 and p.get("line_steps")]:
+        wins = line_windows(ph)
+        for name, mbit, _, t0, t1 in wins:
+            m = phase_metrics(run, dict(ph, t_score_from=t0, t_end=t1))
+            m.update(window=name, line_mbit=mbit)
+            wrows.append(m)
+        st = sorted([x for x in ph["line_steps"] if x.get("ok", True)], key=lambda x: x["t"])
+        top = max(x["mbit"] for x in st)
+        drop = next((x for x in st if x["mbit"] < top), None)
+        back = next((x for x in st if drop and x["t"] > drop["t"] and x["mbit"] == top), None)
+        if not drop:
+            continue
+        t_back = back["t"] if back else ph["t_end"]
+        r_ = {"phase": ph["phase"], "round": ph["round"], "arm": ph["arm"]}
+        before = next((w for w in wins if w[0] == "before"), None)
+        call = run["webrtc"].get("call")
+        if call and before:
+            base = med([v for _, v in webrtc_rtt_series(call, before[3], before[4])])
+            ser = webrtc_rtt_series(call, drop["t"], t_back)
+            if base is not None and ser:
+                v = held_from(ser, drop["t"], lambda x: x <= base + RECOVER_MARGIN_MS, RECOVER_HOLD_S, t_back)
+                r_["call.recover_call_s"] = v if v is not None else round(t_back - drop["t"], 1)
+                r_["call.recover_call_never"] = v is None
+        try:
+            pts = load_json(os.path.join(run["dir"], f"metrics_{ph['phase']:02d}_{ph['arm']}.json")).get("points", [])
+        except (OSError, ValueError):
+            pts = []
+        if pts and before:
+            gw = [(p["t"], p.get("rtt_ms")) for p in pts]
+            base = med([v for t, v in gw if before[3] <= t < before[4]])
+            if base is not None:
+                v = held_from(gw, drop["t"], lambda x: x <= base + RECOVER_MARGIN_MS, RECOVER_HOLD_S, t_back)
+                r_["gw.recover_gw_s"] = v if v is not None else round(t_back - drop["t"], 1)
+                r_["gw.recover_gw_never"] = v is None
+        if pts and back:
+            dn = [(p["t"], (p.get("mbit") or {}).get("down")) for p in pts]
+            v = held_from(dn, back["t"], lambda x: x >= REFILL_SHARE * top, REFILL_HOLD_S, ph["t_end"])
+            r_["gw.refill_s"] = v if v is not None else round(ph["t_end"] - back["t"], 1)
+            r_["gw.refill_never"] = v is None
+        rec.append(r_)
+    return wrows, rec
+
+
+def fast_rows(wrows):
+    """'before' and 'after' windows of one phase -> one row: the mean of each metric (the normal-line score)."""
+    by = {}
+    for m in wrows:
+        if m["window"] in ("before", "after"):
+            by.setdefault(m["phase"], []).append(m)
+    out = []
+    for ms in by.values():
+        row = {k: ms[0][k] for k in ("phase", "round", "arm")}
+        for k in {k for m in ms for k in m if "." in k}:
+            v = [m[k] for m in ms if isinstance(m.get(k), (int, float)) and not isinstance(m.get(k), bool)]
+            if v:
+                row[k] = r(sum(v) / len(v), 2)
+        out.append(row)
+    return out
+
+
+def first_key(rows, keys, a, b, n_min):
+    for k in keys:
+        pr = paired(rows, k, a, b, "lower")
+        if pr and pr["n"] >= n_min:
+            return k, pr
+    return None, None
+
+
+def judge_drop(slow, n_min=DROP_N_MIN):
+    """VeriQoS (auto) vs plain CAKE at the typed-in speed (cake), slow window. -> (state, text)."""
+    key, pr = first_key(slow, ("call.webrtc_rtt_ms", "call.udp_p95_ms", "call.http_p95_ms", "gw.own_probe_rtt_med_ms"),
+                        "auto", "cake", n_min)
+    if not key:
+        return "few", f"too few rounds with data in both arms (< {n_min})"
+    good = sum(1 for d in pr["diffs"] if d <= -DROP_GAIN_MS)
+    fz = paired(slow, "call.webrtc_video_freeze_s", "auto", "cake", "lower")
+    fz_ok = fz is None or fz["median_diff"] <= DROP_FREEZE_SLACK_S
+    txt = (f"{label(key)[0]}: median change {pr['median_diff']:+.0f} ms, at least {DROP_GAIN_MS:.0f} ms lower in {good} "
+           f"of {pr['n']} rounds, p = {(pr['p'] if pr['p'] is not None else 1):.3f}"
+           + (f"; frozen video change {fz['median_diff']:+.2f} s" if fz else "; no freeze data"))
+    if key != "call.webrtc_rtt_ms":
+        txt += " (NOT the call's own RTT: upload the WebRTC dump)"
+    return ("pass" if good >= pr["n"] - 1 and fz_ok else "fail"), txt
+
+
+def judge_low(fast, n_min=DROP_N_MIN):
+    """VeriQoS (auto) vs plain CAKE at a safe low speed (cakelow), normal-line windows. -> (state, text)."""
+    for k in ("bulk.gw_down_med_mbit", "bulk.dl_med_mbit", "gw.total_down_med_mbit"):
+        by = {}
+        for m in fast:
+            by.setdefault(m["round"], {})[m["arm"]] = m.get(k)
+        rs = [x["auto"] / x["cakelow"] for x in by.values() if x.get("auto") is not None and x.get("cakelow")]
+        if len(rs) >= n_min:
+            break
+    else:
+        return "few", f"too few rounds with download data in both arms (< {n_min})"
+    good = sum(1 for x in rs if x >= LOW_GAIN_RATIO)
+    key, pr = first_key(fast, ("call.webrtc_rtt_ms", "call.udp_p95_ms", "call.http_p95_ms"), "auto", "cakelow", 1)
+    rtt_ok = pr is None or pr["median_diff"] <= LOW_RTT_SLACK_MS
+    txt = (f"{label(k)[0]}: VeriQoS / safe-low = {statistics.median(rs) * 100:.0f}% (median), at least "
+           f"{LOW_GAIN_RATIO:g}x in {good} of {len(rs)} rounds; "
+           + (f"call RTT change {pr['median_diff']:+.0f} ms" if pr else "no call RTT data"))
+    return ("pass" if good >= len(rs) - 1 and rtt_ok else "fail"), txt
+
+
+def arm_table(rows, arms, names, title):
+    keys = sorted({k for m in rows for k in m if "." in k and not k.endswith(("_n", "_never"))}, key=order_key)
+    hdr = ["Metric", "unit"] + [names.get(a, a) for a in arms]
+    L = ["", title, "", "| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
+    for k in keys:
+        lab, unit, _ = label(k)
+        L.append(f"| {lab} | {unit} | " + " | ".join(cell([m.get(k) for m in rows if m["arm"] == a]) for a in arms)
+                 + " |")
+    return L
+
+
+def report_line_drop(run, rows):
+    """The line-drop section of a run's report. -> (lines, verdict text, guardrail text)."""
+    s = run["setup"]
+    wrows, rec = line_drop_rows(run)
+    arms = [a for a in ALL_ARMS if any(m["arm"] == a for m in wrows)]
+    names = s.get("arm_names", {})
+    slow = [m for m in wrows if m["window"] == "slow"]
+    fast = fast_rows(wrows)
+    steps = s.get("line_steps") or []
+    L = [f"Line-drop test: emulated line steps every phase: " + ", ".join(f"{m:g} Mbit/s from {a:g} s" for a, m in steps)
+         + f". Each window is scored from {WIN_SKIP_S:g} s after its step. Rule fixed 9 Dec 2026, before any data "
+           "(docs/LINE_DROP_TEST.md).", ""]
+    if "cake" in arms:
+        st, txt = judge_drop(slow)
+        v = {"pass": "VERIQOS BEATS FIXED CAKE ON THE SLOW LINE", "fail": "NOT SHOWN: VeriQoS vs fixed CAKE",
+             "few": "TOO FEW ROUNDS: describe, do not conclude"}[st] + f" ({txt})"
+    else:
+        v = "NO 'cake' ARM: the primary comparison was not run"
+    if "cakelow" in arms:
+        st2, txt2 = judge_low(fast)
+        g = {"pass": "VERIQOS USES THE LINE BETTER THAN SAFE-LOW CAKE", "fail": "NOT SHOWN: VeriQoS vs safe-low CAKE",
+             "few": "TOO FEW ROUNDS: describe, do not conclude"}[st2] + f" ({txt2})"
+    else:
+        g = "NO 'cakelow' ARM: the secondary comparison was not run"
+    L += [f"**Primary (slow line, VeriQoS vs plain CAKE at the typed-in speed): {v}**  ",
+          f"**Secondary (normal line, VeriQoS vs plain CAKE set safely low): {g}**", ""]
+    if rec:
+        L += ["### Recovery after each step: median [min–max] (n phases)", "",
+              "| Measure | " + " | ".join(names.get(a, a) for a in arms) + " |", "|---|" + "---|" * len(arms)]
+        for k, nm in (("call.recover_call_s", "call RTT back to normal after the drop, s"),
+                      ("gw.recover_gw_s", "gateway probe RTT back to normal after the drop, s"),
+                      ("gw.refill_s", f"downloads back to {REFILL_SHARE * 100:.0f}% of the line after it returns, s")):
+            cells = []
+            for a in arms:
+                xs = [m for m in rec if m["arm"] == a and m.get(k) is not None]
+                never = sum(1 for m in xs if m.get(k.replace("_s", "_never")))
+                c = cell([m[k] for m in xs])
+                cells.append(c + (f", never in {never}" if never else ""))
+            L.append(f"| {nm} | " + " | ".join(cells) + " |")
+        L.append("(never = not within the window; counted as the window's length. Normal = within "
+                 f"{RECOVER_MARGIN_MS:.0f} ms of the same phase's before-drop median for {RECOVER_HOLD_S:g} s.)")
+    L += arm_table(slow, arms, names, "### Slow line window: median over phases [min–max] (n phases)")
+    L += arm_table(fast, arms, names, "### Normal line windows (before + after the drop, averaged per phase)")
+    for a, b in (("auto", "cake"), ("auto", "cakelow"), ("cake", "off")):
+        if a in arms and b in arms:
+            for nm, rs in (("slow line", slow), ("normal line", fast)):
+                L += ["", f"### Paired by round, {nm}: {a} minus {b}", "",
+                      "| Metric | unit | median difference | rounds better | sign-flip p | per round |",
+                      "|---|---|---|---|---|---|"]
+                keys = sorted({k for m in rs for k in m if "." in k and not k.endswith(("_n", "_never"))},
+                              key=order_key)
+                for k in keys:
+                    lab, unit, better = label(k)
+                    pr = paired(rs, k, a, b, better)
+                    if pr:
+                        L.append(f"| {lab} | {unit} | {pr['median_diff']:+.4g} | "
+                                 f"{'–' if pr['better'] is None else str(pr['better']) + ' of ' + str(pr['n'])} | "
+                                 f"{'–' if pr['p'] is None else format(pr['p'], '.3f')} | "
+                                 f"{', '.join(format(d, '+.3g') for d in pr['diffs'])} |")
+    return L, v, g
+
+
 def report_run(run):
     s = run["setup"]
     scored = [p for p in run["phases"] if p["arm"] in ALL_ARMS and p.get("round", 0) >= 1]
@@ -611,9 +861,13 @@ def report_run(run):
           f"(gateway clock), {len(rounds)} rounds, phases of {s['args']['phase_s']} s with the first "
           f"{s['args']['settle_s']} s not scored. Priority for: {', '.join(s['prioritise'])} "
           f"({', '.join(s['prio_hosts'])}). One setup, one session: describe it, do not generalise.", ""]
-    v, pr = verdict(rows, a=ta, b=tb)
-    g = guardrail(rows, ta, tb)
-    L += [f"**Primary (the call, {ta} vs {tb}): {v}**  ", f"**Guardrail: {g}**", ""]
+    if is_line_drop(run):                  # line-drop test: verdicts per line window, not per phase
+        Ld, v, g = report_line_drop(run, rows)
+        L += Ld + ["", "### Whole phases (all three line windows together; for reference only)"]
+    else:
+        v, pr = verdict(rows, a=ta, b=tb)
+        g = guardrail(rows, ta, tb)
+        L += [f"**Primary (the call, {ta} vs {tb}): {v}**  ", f"**Guardrail: {g}**", ""]
     if cls:
         if "rules" in arms:
             v2, _ = verdict(rows, a="ml", b="rules")
@@ -680,10 +934,16 @@ def report_run(run):
 def write_report(runs, out=None):
     """Report for one or more run folders -> (markdown text, [(network, verdict, guardrail)]). Writes <out> (default
     <first run>/report.md) and <out stem>_phases.csv. Used by main() and by the dashboard's Test page (abtest.py)."""
-    parts, summary, all_rows, verdicts = [], [], [], []
+    parts, summary, all_rows, verdicts, win_rows = [], [], [], [], []
+    drop = False
     for d in runs:
         run = load_run(d)
         txt, rows, v, g = report_run(run)
+        if is_line_drop(run):
+            drop = True
+            wr, rec = line_drop_rows(run)
+            for m in wr + [dict(x, window="recovery") for x in rec]:
+                win_rows.append(dict(m, network=run["setup"]["network"], run=os.path.basename(os.path.normpath(d))))
         parts.append(txt)
         summary.append(f"| {run['setup']['network']} | {v} | {g} |")
         verdicts.append((run["setup"]["network"], v, g))
@@ -698,6 +958,17 @@ def write_report(runs, out=None):
             "results), better in all rounds but at most one, sign-flip p <= 0.10, and the other metric does not get "
             f"worse by the mirror rule. Guardrail: the bulk download keeps >= {GUARD_RATIO * 100:.0f}% of its speed.", "",
             "| Network | Primary verdict | Bulk guardrail |", "|---|---|---|"] + summary + [""]
+    if drop:
+        head = ["# Line drops mid-call: VeriQoS vs plain CAKE, real-network A/B results", "",
+                "All figures are MEASURED with real devices and the real internet; only the line's speed and its steps "
+                "were EMULATED on the gateway (tools/wan_cap.sh). Rule fixed 9 Dec 2026 before any data "
+                f"(docs/LINE_DROP_TEST.md): on the slow line, VeriQoS beats plain CAKE at the typed-in speed if the "
+                f"call's own RTT (WebRTC) is at least {DROP_GAIN_MS:.0f} ms lower in all rounds but at most one "
+                f"(at least {DROP_N_MIN} rounds) and frozen video is not worse by more than {DROP_FREEZE_SLACK_S:g} s; "
+                f"on the normal line, VeriQoS beats plain CAKE set safely low if downloads get at least "
+                f"{LOW_GAIN_RATIO:g}x in all rounds but at most one, with call RTT at most {LOW_RTT_SLACK_MS:.0f} ms "
+                "worse.", "", "| Network | Slow line: VeriQoS vs fixed CAKE | Normal line: VeriQoS vs safe-low CAKE |",
+                "|---|---|---|"] + summary + [""]
     out = out or os.path.join(runs[0], "report.md")
     with open(out, "w") as f:
         f.write("\n".join(head + parts) + "\n")
@@ -707,6 +978,13 @@ def write_report(runs, out=None):
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(all_rows)
+    if win_rows:                         # line-drop test: one row per line window, plus recovery times per phase
+        keys = sorted({k for m in win_rows for k in m},
+                      key=lambda k: (k not in ("network", "run", "phase", "round", "arm", "window", "line_mbit"), k))
+        with open(os.path.splitext(out)[0] + "_windows.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=keys)
+            w.writeheader()
+            w.writerows(win_rows)
     return "\n".join(head + parts), verdicts, out, csv_path
 
 

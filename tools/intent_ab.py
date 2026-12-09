@@ -32,12 +32,39 @@ The console does not say which arm is running (observers stay blind); --show-arm
 Output: ~/veriqos-runs/intent-ab-<network>-<time>/ (setup.json, phases.json, samples.jsonl, per-phase
 gateway metrics, observations.csv to fill in). Everything is MEASURED; nothing is computed here.
 """
-import argparse, csv, json, math, os, sys, time, urllib.error, urllib.request
+import argparse, csv, json, math, os, subprocess, sys, time, urllib.error, urllib.request
 
 ARMS = {"off": "VeriQoS off (normal queues)", "auto": "VeriQoS on, no priority",
         "prio": "VeriQoS on + Prioritise my call",
-        "rules": "VeriQoS on + automatic protection (rules)", "ml": "VeriQoS on + automatic protection (ML)"}
+        "rules": "VeriQoS on + automatic protection (rules)", "ml": "VeriQoS on + automatic protection (ML)",
+        "cake": "Plain CAKE, fixed limit (typed-in speed)", "cakelow": "Plain CAKE, safe low limit"}
 CLASSIFIER_ARMS = ("rules", "ml")
+CAKE_ARMS = ("cake", "cakelow")      # line-drop test (docs/LINE_DROP_TEST.md): plain CAKE baselines, no VeriQoS control
+WAN_CAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wan_cap.sh")
+
+
+def line_drop(arms):
+    """Line-drop test: plain-CAKE arms next to VeriQoS. Then --fixed is the 'cake' arm's limit and the auto/prio
+    arms always use autorate (the point of the test)."""
+    return any(a in CAKE_ARMS for a in arms)
+
+
+def parse_steps(text, phase_s=None):
+    """'0:10,120:5,240:10' -> [(0.0, 10.0), (120.0, 5.0), (240.0, 10.0)]: emulated line speed (Mbit/s) from that
+    second of every scored phase. None/'' -> []."""
+    if not text:
+        return []
+    try:
+        steps = sorted((float(a), float(b)) for a, b in (x.split(":") for x in text.split(",") if x.strip()))
+    except ValueError:
+        raise SystemExit(f"--line-steps wants SECOND:MBIT,... e.g. 0:10,120:5,240:10 (got {text!r})")
+    if not steps or steps[0][0] != 0:
+        raise SystemExit("--line-steps must start at second 0")
+    if any(b <= 0 for _, b in steps) or len({a for a, _ in steps}) != len(steps):
+        raise SystemExit("--line-steps: speeds must be > 0 and each second used once")
+    if phase_s is not None and steps[-1][0] >= phase_s:
+        raise SystemExit(f"--line-steps: the last step ({steps[-1][0]:g} s) must be inside the phase ({phase_s} s)")
+    return steps
 
 
 def mixed(arms):
@@ -102,7 +129,52 @@ def parse_fixed(text):
     return d, u
 
 
-def arm_names(fixed):
+def wan_cap_rate(path, mbit):
+    """Run  tools/wan_cap.sh rate MBIT  -> (ok, message). The dashboard runs as root; the command line tool needs
+    passwordless sudo (sudo -n) for this one script."""
+    cmd = [path, "rate", format(mbit, "g")]
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        cmd = ["sudo", "-n"] + cmd
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        return p.returncode == 0, (p.stdout.strip() or p.stderr.strip())[-200:]
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)[:200]
+
+
+def check_line_drop(a, arms):
+    """Line-drop test settings -> list of problems that stop the run. With line steps it also sets the emulated
+    line to its first speed (harmless: the normal speed), which proves wan_cap.sh works before the apps start."""
+    stop = []
+    fixed, low = parse_fixed(a.fixed), parse_fixed(getattr(a, "fixed_low", None))
+    if "cake" in arms and not fixed:
+        stop.append("the 'cake' arm needs --fixed DOWN,UP (the speed a user would type in, e.g. 8.5,3)")
+    if "cakelow" in arms and not low:
+        stop.append("the 'cakelow' arm needs --fixed-low DOWN,UP (a limit safe for the slow line, e.g. 4,3)")
+    if line_drop(arms) and any(x in CLASSIFIER_ARMS for x in arms):
+        stop.append("do not mix the plain-CAKE arms with the rules/ml arms")
+    steps = parse_steps(getattr(a, "line_steps", None), a.phase_s)
+    if steps:
+        if any(at < a.settle_s for at, _ in steps[1:]):
+            stop.append(f"--line-steps: change the speed only after the first {a.settle_s} s (not scored) of a phase")
+        ok, msg = wan_cap_rate(getattr(a, "wan_cap", None) or WAN_CAP, steps[0][1])
+        if not ok:
+            stop.append(f"cannot set the emulated line ({msg or 'no output'}): turn it on first with "
+                        f"'sudo tools/wan_cap.sh on {steps[0][1]:g}'")
+    elif line_drop(arms):
+        stop.append("the line-drop test needs --line-steps (e.g. 0:10,120:5,240:10) and the emulated line on")
+    return stop
+
+
+def arm_names(fixed, fixed_low=None, drop=False):
+    if drop:
+        out = dict(ARMS)
+        out["auto"], out["prio"] = "VeriQoS on (autorate), no priority", "VeriQoS on (autorate) + Prioritise my call"
+        if fixed:
+            out["cake"] = f"Plain CAKE fixed {fixed[0]:g}/{fixed[1]:g} Mbit/s"
+        if fixed_low:
+            out["cakelow"] = f"Plain CAKE safe-low {fixed_low[0]:g}/{fixed_low[1]:g} Mbit/s"
+        return out
     if not fixed:
         return dict(ARMS)
     lim = f"fixed {fixed[0]:g}/{fixed[1]:g} Mbit/s"
@@ -150,6 +222,10 @@ class Runner:
         self.phases = []
         self.offset = 0.0           # gateway clock - this clock (s); 0 when this runs on the gateway
         self.fixed = parse_fixed(a.fixed)
+        self.fixed_low = parse_fixed(getattr(a, "fixed_low", None))
+        self.steps = parse_steps(getattr(a, "line_steps", None))
+        self.wan_cap = getattr(a, "wan_cap", None) or WAN_CAP
+        self.line_now = None        # emulated line speed set last (Mbit/s)
         self.stop = None            # optional threading.Event: the dashboard's Stop button (veriqos/abtest.py)
         self.current = None         # the phase running now: {"phase", "round", "arm", "t_switch", "phase_s", "settle_s"}
         self.on_phase = None        # optional callback(event "start"/"end", phase, round, phase_s): dataset recording
@@ -176,16 +252,30 @@ class Runner:
         except OSError:
             pass
 
+    def set_line(self, mbit):
+        """Line-drop test: change the emulated line's speed (tools/wan_cap.sh rate). -> (ok, message)."""
+        ok, msg = wan_cap_rate(self.wan_cap, mbit)
+        if ok:
+            self.line_now = mbit
+        return ok, msg
+
     def set_arm(self, arm):
         """-> list of API replies (kept in phases.json as proof of what was asked and answered)."""
         steps = []
+        if arm in CAKE_ARMS:                     # plain CAKE: fixed limit, no autorate, nothing self-checked
+            lim = self.fixed if arm == "cake" else self.fixed_low
+            body = {"mode": "fixed", "down_mbit": lim[0], "up_mbit": lim[1]}
+            steps.append((f"POST /experiment fixed ({arm})",) + self.api.retry("POST", "/experiment", body))
+            steps.append(("POST /classifier auto_protect off",) + self.api.retry(
+                "POST", "/classifier", {"auto_protect": False, "release": True, "who": "intent_ab"}))
+            return [{"step": s, "code": c, "reply": r} for s, c, r in steps]
         if arm == "off":
             steps.append(("POST /experiment none",) + self.api.retry("POST", "/experiment", {"mode": "none"}))
-            if mixed(getattr(self.a, "arms_list", [])):
+            if mixed(getattr(self.a, "arms_list", [])) or line_drop(getattr(self.a, "arms_list", [])):
                 steps.append(("POST /classifier auto_protect off",) + self.api.retry(
                     "POST", "/classifier", {"auto_protect": False, "release": True, "who": "intent_ab"}))
         else:
-            if self.fixed:
+            if self.fixed and not line_drop(getattr(self.a, "arms_list", [])):
                 body = {"mode": "fixed", "down_mbit": self.fixed[0], "up_mbit": self.fixed[1]}
             else:
                 body = {"mode": "auto"}
@@ -195,7 +285,8 @@ class Runner:
                 if mixed(getattr(self.a, "arms_list", [])):
                     body["auto_protect"] = True
                 steps.append((f"POST /classifier {arm}",) + self.api.retry("POST", "/classifier", body))
-            elif mixed(getattr(self.a, "arms_list", [])):        # 4-arm test: no automatic protection in the auto / prio arms
+            elif mixed(getattr(self.a, "arms_list", [])) or line_drop(getattr(self.a, "arms_list", [])):
+                # 4-arm and line-drop tests: no automatic protection in the auto / prio arms
                 steps.append(("POST /classifier auto_protect off",) + self.api.retry(
                     "POST", "/classifier", {"auto_protect": False, "release": True, "who": "intent_ab"}))
             if arm == "prio":
@@ -254,14 +345,24 @@ class Runner:
         self.current = {"phase": idx, "round": rnd, "arm": arm, "label": name, "t_switch": t_switch,
                         "phase_s": phase_s, "settle_s": settle_s}
         self._hook("start", idx, rnd, phase_s, label)
+        todo = [] if label else list(self.steps)     # line-drop test: the line's speed steps inside scored phases
+        done = []
         while self.gw_now() < t_switch + phase_s:
             if self.stop is not None and self.stop.is_set():
                 break
+            while todo and self.gw_now() >= t_switch + todo[0][0]:
+                at, mbit = todo.pop(0)
+                t = self.gw_now()
+                ok, msg = (True, "already at this speed") if (at == 0 and self.line_now == mbit) else self.set_line(mbit)
+                done.append({"at_s": at, "mbit": mbit, "t": round(t, 2), "ok": ok, "msg": msg})
+                if not ok:
+                    self.log(f"   WARNING: line step to {mbit:g} Mbit/s failed: {msg}")
             row = self.poll(idx)
             if self.gw_now() >= t_switch + settle_s:
                 n += 1
                 held += bool(row.get("intent"))
-            self.sleep(self.a.poll_s)
+            nxt = (t_switch + todo[0][0] - self.gw_now()) if todo else self.a.poll_s
+            self.sleep(max(0.05, min(self.a.poll_s, nxt)))
         t_end = self.gw_now()
         self._hook("end", idx, rnd, phase_s, label)
         tag = f"{idx:02d}_{arm}"
@@ -276,6 +377,7 @@ class Runner:
         ph = {"phase": idx, "round": rnd, "arm": arm, "label": name, "t_switch": round(t_switch, 2),
               "t_score_from": round(t_switch + settle_s, 2), "t_end": round(t_end, 2), "replies": replies,
               "intent_held_pct": round(100 * held / n, 1) if (arm == "prio" and n) else None,
+              "line_steps": done or None,
               "intent_ledger": None if not led else {"state": led.get("state"), "receipt": led.get("receipt"),
                                                      "stages": [s.get("stage") for s in led.get("stages", [])]}}
         self.phases.append(ph)
@@ -296,11 +398,19 @@ class Runner:
             if getattr(self, "auto_protect_before", None) is not None:          # 4-arm test: as it was before
                 body["auto_protect"] = self.auto_protect_before
             steps.append(("POST", "/classifier", body))
+        elif line_drop(getattr(self.a, "arms_list", [])) and getattr(self, "auto_protect_before", None) is not None:
+            steps.append(("POST", "/classifier", {"auto_protect": self.auto_protect_before, "release": True,
+                                                  "who": "intent_ab"}))
         for m, p, b in steps:
             try:
                 self.api.retry(m, p, b, tries=10)
             except OSError as e:
                 self.log(f"cleanup {m} {p} failed: {e}  -> run it by hand")
+        if self.steps:                                    # line-drop test: leave the emulated line at its normal speed
+            top = max(m for _, m in self.steps)
+            ok, msg = self.set_line(top)
+            self.log(f"emulated line back to {top:g} Mbit/s" if ok else f"emulated line NOT reset ({msg}): "
+                     f"run  sudo tools/wan_cap.sh rate {top:g}  by hand")
         self.event("idle", "intent_ab finished")
         self.log("gateway back to VeriQoS auto, no priority")
 
@@ -312,16 +422,16 @@ def preflight(api, roles, prio_roles, allow_auto_protect=False, arms=("off", "au
     st = api.get("/status")
     devs = api.get("/devices").get("devices", [])
     auto_on = bool(st.get("detector") and st["detector"].get("auto_protect"))
-    if any(a in CLASSIFIER_ARMS for a in arms):
-        if mixed(arms):
+    if any(a in CLASSIFIER_ARMS for a in arms) or line_drop(arms):
+        if mixed(arms) or line_drop(arms):
             # needs a gateway that can switch automatic protection live (no side effect: same value sent back)
             try:
                 code, rep = api.call("POST", "/classifier", {"auto_protect": auto_on, "who": "intent_ab"})
             except OSError as e:
                 code, rep = 0, {"error": str(e)}
             if code != 200 or "auto_protect" not in (rep or {}):
-                stop.append("this gateway cannot switch automatic protection live (needed by the 4-arm test): "
-                            "update VeriQoS (git pull main) and restart it")
+                stop.append("this gateway cannot switch automatic protection live (needed by the 4-arm and "
+                            "line-drop tests): update VeriQoS (git pull main) and restart it")
         elif not auto_on:
             stop.append("the rules/ml arms need automatic protection: set detect.auto_protect true in the config "
                         "and restart VeriQoS")
@@ -367,7 +477,12 @@ def main():
     p.add_argument("--warmup-s", type=int, default=30, help="after the apps start, before round 1 (not scored)")
     p.add_argument("--poll-s", type=float, default=2.0)
     p.add_argument("--show-arms", action="store_true", help="print which arm runs (observers then are not blind)")
-    p.add_argument("--fixed", help="DOWN,UP Mbit/s: auto/prio arms use this fixed CAKE limit instead of autorate")
+    p.add_argument("--fixed", help="DOWN,UP Mbit/s: auto/prio arms use this fixed CAKE limit instead of autorate "
+                   "(line-drop test: the 'cake' arm's limit; auto/prio then stay on autorate)")
+    p.add_argument("--fixed-low", help="DOWN,UP Mbit/s: the 'cakelow' arm's limit (line-drop test)")
+    p.add_argument("--line-steps", help="line-drop test: emulated line speed during every scored phase, "
+                   "SECOND:MBIT,... e.g. 0:10,120:5,240:10 (needs 'sudo tools/wan_cap.sh on 10' first)")
+    p.add_argument("--wan-cap", default=WAN_CAP, help="path of wan_cap.sh")
     p.add_argument("--line", default="real", help="what the WAN line was, for the report, e.g. "
                    "'real iPhone hotspot' or 'emulated 10 Mbit/s cap (tools/wan_cap.sh)'")
     p.add_argument("--allow-auto-protect", action="store_true")
@@ -387,6 +502,7 @@ def main():
         info, stop, warn = preflight(api, roles, prio_roles if "prio" in arms else [], a.allow_auto_protect, arms)
     except OSError as e:
         sys.exit(f"gateway API {a.api} not reachable: {e}\nIs VeriQoS running (router/veriqos-router.sh status)?")
+    stop += check_line_drop(a, arms)
     for w in warn:
         print("WARNING:", w)
     if stop:
@@ -403,7 +519,7 @@ def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
     """Run folder, Runner, setup.json. -> (runner, setup). Shared with the dashboard's Test page (abtest.py)."""
     os.makedirs(out, exist_ok=False)
     run = Runner(a, api, out, log=log)
-    if mixed(arms):                     # 4-arm test: put automatic protection back as it was when the run ends
+    if mixed(arms) or line_drop(arms):  # 4-arm / line-drop test: automatic protection back as it was at the end
         try:
             run.auto_protect_before = bool((api.get("/status").get("detector") or {}).get("auto_protect"))
         except OSError:
@@ -414,8 +530,10 @@ def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
     setup = {"tool": "intent_ab/1", "network": a.network, "args": {k: v for k, v in vars(a).items()
                                                                    if isinstance(v, (str, int, float, bool, list, type(None)))},
              "roles": roles, "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms,
-             "arm_names": arm_names(run.fixed),
-             "shaper": (f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
+             "arm_names": arm_names(run.fixed, run.fixed_low, line_drop(arms)),
+             "shaper": ("autorate (plain-CAKE arms: fixed)" if line_drop(arms) else
+                        f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
+             "line_steps": [[at, mb] for at, mb in run.steps] or None,
              "gateway_info": info, "clock_offset_ms": off_ms, "clock_rtt_ms": rtt_ms,
              "started_gateway_t": round(run.gw_now(), 2), "started_local": time.strftime("%Y-%m-%d %H:%M:%S %z"),
              "n_phases": n_phases, "warnings": warn}
@@ -433,6 +551,10 @@ def execute(run, a, arms, ask):
     stopped = lambda: run.stop is not None and run.stop.is_set()
     try:
         idx = 0
+        if run.steps:                       # line-drop test: every phase starts on the normal line
+            ok, msg = run.set_line(run.steps[0][1])
+            run.log(f"emulated line at {run.steps[0][1]:g} Mbit/s; steps every phase: "
+                    + ", ".join(f"{m:g} from {at:g} s" for at, m in run.steps) + ("" if ok else f"  WARNING: {msg}"))
         if a.idle_s:
             ask("IDLE BASELINE: probes running, but NO call, video, game or download on any test device.")
             run.run_phase(0, 0, "rules" if any(x in CLASSIFIER_ARMS for x in arms) else "auto",
