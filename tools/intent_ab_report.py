@@ -918,6 +918,10 @@ def report_line_drop(run, rows):
     if "cakemid" in arms:
         L.append("Compromise arm (descriptive, not part of the rule): see its column; if it meets the same targets "
                  "as VeriQoS, say so.")
+    if "prio" in arms or "off" in arms:
+        L.append("No router QoS (off) and VeriQoS + Prioritise my call (prio) are descriptive, not part of the rule: "
+                 "see their columns and the paired tables (prio minus auto shows what the priority adds on top of "
+                 "VeriQoS on a changing line).")
     if rec:
         L += ["", "### Recovery after each step: median [min–max] (n phases)", "",
               "| Measure | " + " | ".join(names.get(a, a) for a in arms) + " |", "|---|" + "---|" * len(arms)]
@@ -935,7 +939,8 @@ def report_line_drop(run, rows):
     for w, title in (("slow", "Slow line window (from the drop)"), ("after", "After the line returns (from the step)"),
                      ("before", "Before the drop (after the settle time)")):
         L += arm_table(win[w], arms, names, f"### {title}: median over phases [min–max] (n phases)")
-    for a, b in (("auto", "cake"), ("auto", "cakelow"), ("auto", "cakemid"), ("cake", "off")):
+    for a, b in (("auto", "cake"), ("auto", "cakelow"), ("auto", "cakemid"), ("prio", "auto"), ("prio", "cake"),
+                 ("auto", "off"), ("cake", "off")):
         if a in arms and b in arms:
             for w in ("slow", "after"):
                 rs = win[w]

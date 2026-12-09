@@ -36,8 +36,9 @@ ROLES = ("call", "game", "stream", "bulk")
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
            "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
-           "linedrop": ["cake", "cakemid", "cakelow", "auto"]}   # line drops mid-call: plain CAKE vs VeriQoS
-LINE_STEPS = "0:20,120:3,240:20"   # line-drop default (docs/LINE_DROP_TEST.md): 6-minute phases, 20 -> 3 -> 20
+           "linedrop": ["off", "cake", "cakelow", "auto", "prio"]}   # line drops mid-call: no shaping, plain CAKE
+           # (typed-in, safe-low), VeriQoS, VeriQoS + Prioritise my call (docs/LINE_DROP_TEST.md)
+LINE_STEPS = "0:20,60:3,120:20"    # line-drop default (docs/LINE_DROP_TEST.md): 2.5-minute phases, 20 -> 3 -> 20
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
 MAX_PROBE_ROWS = 2000            # per batch

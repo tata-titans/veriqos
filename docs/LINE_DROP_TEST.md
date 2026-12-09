@@ -3,7 +3,9 @@
 Written 9 Dec 2026, **before any line-drop data**; revised the same day after an outside review, still before any
 data (fairer baselines, excess p95 RTT, windows scored from the step, queue-location evidence); revised again the
 same evening, still before any data: the line steps **20 -> 3 -> 20 Mbit/s** (a bigger drop, decided by the team),
-a **hotspot-dip discard rule**, and a start check of VeriQoS's lowest limit. The rule below must not change after the
+a **hotspot-dip discard rule**, a start check of VeriQoS's lowest limit, five setups (adds no router QoS and
+VeriQoS + Prioritise my call, drops the compromise from the default) and a **50-minute run** (4 rounds of 2.5-minute
+phases). The rule below must not change after the
 data is seen.
 
 ## Why this test
@@ -17,9 +19,9 @@ VeriQoS with plain CAKE set three ways.
 ## Step 0: calibrate the plain-CAKE limits (about 9 min, gateway)
 
 `tools/line_calibrate.py` (defaults: `--high 17,3 --line-high 20 --line-low 3`) with the call and the download
-running. It measures the gateway's own internet probe (it crosses the emulated line, not the home-side CAKE queue)
-for: off and the typed-in limit on the 20 Mbit/s line; off, each candidate (2.9, 2.7, 2.5, 2.3, 2.0) and the typed-in
-limit on the 3 Mbit/s line. It refuses to start if a candidate is below the config's `min_down_mbit` (the gateway
+running (about 5 min: 7 settings x 45 s). It measures the gateway's own internet probe (it crosses the emulated
+line, not the home-side CAKE queue) for: off and the typed-in limit on the 20 Mbit/s line; off, each candidate (2.7,
+2.5, 2.2) and the typed-in limit on the 3 Mbit/s line. It refuses to start if a candidate is below the config's `min_down_mbit` (the gateway
 would silently raise it).
 
 - **Selection rule (fixed now):** reference = the typed-in limit's median probe RTT on the 20 line. A candidate passes
@@ -28,14 +30,16 @@ would silently raise it).
 - The two "off" settings show where the bottleneck queue builds (a large p95 = the emulated line, as intended). This
   replaces an "off" arm in the A/B run.
 
-## Arms (Test page preset **"Line drops mid-call"**, or `tools/intent_ab.py --arms cake,cakemid,cakelow,auto`)
+## Arms (Test page preset **"Line drops mid-call"**, or `tools/intent_ab.py --arms off,cake,cakelow,auto,prio`)
 
 | Arm | Gateway |
 |---|---|
+| off | No router QoS: no shaping at all (descriptive) |
 | cake | Plain CAKE fixed at the typed-in speed (17 down = 85% of the 20 line), never adjusted, nothing self-checked |
-| cakemid | Plain CAKE fixed at the compromise (mean of typed-in and safe-low) |
+| cakemid | Plain CAKE fixed at the compromise (mean of typed-in and safe-low); not in the default preset |
 | cakelow | Plain CAKE fixed at the calibrated safe-low speed |
 | auto | VeriQoS: CAKE + autorate, no priority, no automatic protection |
+| prio | VeriQoS + "Prioritise my call" on the call device (descriptive: prio minus auto) |
 
 Automatic protection is switched off live in every arm and put back at the end, so only the speed control differs.
 The arms rotate every round (Latin square). Every arm starts from the same state: `POST /experiment` resets the
@@ -44,11 +48,11 @@ step schedule.
 
 ## Line steps
 
-In every phase (6 min) the gateway steps the emulated line with `tools/wan_cap.sh rate`:
-**20 Mbit/s from 0 s, 3 from 120 s, 20 from 240 s**. Only the line's download speed is emulated (netem on an IFB,
+In every phase (2.5 min) the gateway steps the emulated line with `tools/wan_cap.sh rate`:
+**20 Mbit/s from 0 s, 3 from 60 s, 20 from 120 s**. Only the line's download speed is emulated (netem on an IFB,
 500 packets: about 300 ms of queue at 20 Mbit/s and 2 s at 3, serialization estimates); everything else is the
 real internet. The real hotspot must stay well above 20: run 3-5 speed tests through the gateway with VeriQoS off
-first; if the lowest is under 25, use `0:10,120:3,240:10` with typed-in 8.5 instead (and `--line-high 10 --high 8.5,3`
+first; if the lowest is under 25, use `0:10,60:3,120:10` with typed-in 8.5 instead (and `--line-high 10 --high 8.5,3`
 in step 0). Packets already queued stay queued when the speed changes. Upload is not stepped; check it has
 headroom (upload limit about 70% of the measured uplink, same in all plain-CAKE arms).
 
@@ -60,7 +64,7 @@ probes come back through the same netem queue.
 
 ## Decision rule (fixed now, before data)
 
-Windows per phase: **before** = after the 45 s settle until the drop; **slow** = from the drop step to the return
+Windows per phase: **before** = after the 30 s settle until the drop (30 s); **slow** = from the drop step to the return
 step; **after** = from the return step to the phase end. Slow and after are scored **from the step itself**, so a slow
 reaction counts. Paired by round.
 
@@ -70,7 +74,10 @@ reaction counts. Paired by round.
   difference at most +0.2 s). A round with no VeriQoS call data (call dropped or dump missing) counts as failed.
 - **Secondary, auto vs cakelow:** bulk goodput (mean Mbit/s over the whole after window) **at least 1.5x in all
   rounds but at most one**, and slow-line excess p95 RTT **at most 30 ms worse** (median paired difference).
-- **Compromise (cakemid):** descriptive. If it meets the same targets as VeriQoS, say so.
+- **Compromise (cakemid), no router QoS (off), VeriQoS + priority (prio):** descriptive. Report prio minus auto
+  and auto minus off per round.
+- With 4 rounds every round must count: if the hotspot-dip rule leaves one out, the result is "too few rounds,
+  describe only".
 - **Recovery (descriptive, headline numbers):** seconds from the drop until the call's RTT is back within 100 ms of the
   before median for 10 s; the same for the gateway's probe; seconds from the return until all traffic uses at least
   80% of the line for 5 s. "Never" within the window is shown as such.
@@ -120,15 +127,15 @@ call itself needs about half the line, so Teams may also lower its video quality
 
 ## Run
 
-Test page: preset **Line drops mid-call** (it fills in speed limit 17, safe-low 2.5 and line steps
-`0:20,120:3,240:20`; put in the safe-low from step 0), **5 rounds, 6 minutes per phase, 45 s not scored**: about 2 h.
-Terminal equivalent:
+Test page: preset **Line drops mid-call** (it fills in speed limit 17, safe-low 2.5, line steps `0:20,60:3,120:20`,
+**4 rounds, 2.5 minutes per phase, 30 s not scored**; put in the safe-low from step 0): 4 x 5 x 2.5 = **50 min**,
+plus about 5 min for step 0. Terminal equivalent:
 
 ```sh
-python3 tools/intent_ab.py --network linedrop --arms cake,cakemid,cakelow,auto \
-  --fixed 17,UP --fixed-low LOW,UP --line-steps 0:20,120:3,240:20 \
-  --rounds 5 --phase-s 360 --settle-s 45 --line "emulated line stepping 20/3/20 (wan_cap.sh)" \
-  --device call=<ip> --device bulk=<ip>
+python3 tools/intent_ab.py --network linedrop --arms off,cake,cakelow,auto,prio \
+  --fixed 17,UP --fixed-low LOW,UP --line-steps 0:20,60:3,120:20 \
+  --rounds 4 --phase-s 150 --settle-s 30 --line "emulated line stepping 20/3/20 (wan_cap.sh)" \
+  --device call=<ip> --device bulk=<ip> --prioritise call
 # needs passwordless sudo for tools/wan_cap.sh, or run as root
 python3 tools/intent_ab_report.py ~/veriqos-runs/intent-ab-linedrop-*
 ```
@@ -146,4 +153,5 @@ line is put back to 20 Mbit/s; turn it off with `sudo tools/wan_cap.sh off`.
   access-rate change".
 - Teams adapts its bitrate, so part of a bad line shows up as lower video quality instead of delay; the report keeps
   received bitrate, height and fps next to RTT.
-- One home, one call app, same devices as earlier tests, 5 rounds: describe the result, do not generalise.
+- One home, one call app, same devices as earlier tests, 4 short rounds: describe the result, do not generalise.
+- Short windows (30 s before, 60 s slow, 30 s after): enough to see the drop and the recovery, not long-term behaviour.

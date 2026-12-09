@@ -168,7 +168,9 @@ class TestTestPage(unittest.TestCase):
                     time.sleep(0.1)
             self.assertEqual(t.run["state"], "done", t.run.get("error"))
             phases = json.load(open(os.path.join(t.run["dir"], "phases.json")))
-            self.assertEqual(sorted(p["arm"] for p in phases), ["auto", "cake", "cakelow", "cakemid"])
+            self.assertEqual(sorted(p["arm"] for p in phases), ["auto", "cake", "cakelow", "off", "prio"])
+            prio = next(p for p in phases if p["arm"] == "prio")
+            self.assertIn("POST /intent", [r["step"] for r in prio["replies"]])   # priority on the call device
             self.assertTrue(all([x["mbit"] for x in p["line_steps"]][-2:] == [5.0, 10.0] for p in phases))
             self.assertIn("linedrop", t.state()["presets"])
         finally:

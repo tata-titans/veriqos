@@ -135,7 +135,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
         <option value="classifier">Classifier: off vs rules vs ML (automatic protection)</option>
         <option value="intent">"Prioritise my call": off vs on vs priority</option>
         <option value="full">4-arm: off vs CAKE only vs ML detection vs Prioritise my call</option>
-        <option value="linedrop">Line drops mid-call: plain CAKE (typed-in / compromise / safe-low) vs VeriQoS</option>
+        <option value="linedrop">Line drops mid-call: no router QoS / plain CAKE (typed-in, safe-low) / VeriQoS / VeriQoS + priority</option>
       </select></label>
       <label class="f">Call device (required)<select id="d-call" data-role="call"></select></label>
       <label class="f">Game device<select id="d-game" data-role="game"></select></label>
@@ -147,7 +147,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
       <label class="f">Speed limit up, Mbit/s<input type="number" id="fx-up" value="3" min="0.2" step="0.1"></label>
       <label class="f ld" hidden>Safe-low CAKE down, Mbit/s<input type="number" id="fl-down" value="2.5" min="0.5" step="0.1"></label>
       <label class="f ld" hidden>Safe-low CAKE up, Mbit/s<input type="number" id="fl-up" value="3" min="0.2" step="0.1"></label>
-      <label class="f ld" hidden>Line steps, second:Mbit/s<input type="text" id="line-steps" value="0:20,120:3,240:20" maxlength="60"></label>
+      <label class="f ld" hidden>Line steps, second:Mbit/s<input type="text" id="line-steps" value="0:20,60:3,120:20" maxlength="60"></label>
       <label class="f">Rounds<input type="number" id="rounds" value="6" min="1" max="12"></label>
       <label class="f">Minutes per phase<input type="number" id="phase-min" value="3" min="0.5" max="15" step="0.5"></label>
       <label class="f">Not scored at phase start, s<input type="number" id="settle" value="45" min="0" max="300"></label>
@@ -162,8 +162,8 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
       (VeriQoS's lowest limit must be below 3: min_down_mbit about 1, floor_of_start 0.05; the start checks it).
       "Speed limit" above = what a user would type into a router's QoS page (plain CAKE, never adjusted);
       "safe-low" = the highest plain CAKE limit that kept the call fine on the slow line (run
-      <code>tools/line_calibrate.py</code> first); the compromise arm uses the mean of the two. VeriQoS runs on
-      autorate. Use phases of 6 minutes.
+      <code>tools/line_calibrate.py</code> first). Also run: no router QoS, VeriQoS (autorate), and VeriQoS with
+      "Prioritise my call" on the call device. Defaults: 4 rounds, 2.5-minute phases, 30 s not scored (about 50 min).
     </div>
     <div class="note small">
       <b>Make VeriQoS the bottleneck first</b> (or priority has nothing to act on): on the gateway run
@@ -398,11 +398,11 @@ async function loadDevices() {
     sel.value = keep;
   }
 }
-const ARMS_N = {classifier: 3, intent: 3, full: 4, linedrop: 4};
+const ARMS_N = {classifier: 3, intent: 3, full: 4, linedrop: 5};
 function presetChanged() {
   const ld = $('preset').value === 'linedrop';
   document.querySelectorAll('.ld').forEach(el => { el.hidden = !ld; });
-  if (ld && +$('phase-min').value < 6) $('phase-min').value = 6;
+  if (ld) { $('phase-min').value = 2.5; $('rounds').value = 4; $('settle').value = 30; }   // 4 x 5 x 2.5 min = 50 min
   if (ld && $('fx-down').value === '8.5') $('fx-down').value = '17';   // typed-in limit for the 20 Mbit/s line
   if (!ld && $('fx-down').value === '17') $('fx-down').value = '8.5';
   eta();

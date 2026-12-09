@@ -14,7 +14,7 @@ candidate that passes. compromise = the mean of the typed-in and safe-low limits
 bottleneck queue builds (a large p95 = the queue sits in the emulated line, as it should).
 
   sudo tools/wan_cap.sh on 20
-  python3 tools/line_calibrate.py            # defaults: line 20 -> 3, typed-in 17,3, candidates 2.9 ... 2.0
+  python3 tools/line_calibrate.py            # defaults: line 20 -> 3, typed-in 17,3, candidates 2.7,2.5,2.2 (~5 min)
   -> ~/veriqos-runs/line-calibrate-<time>/calibration.json + .md; then use the printed --fixed-low on the Test page
 
 Needs passwordless sudo for tools/wan_cap.sh (or run as root). Everything printed is MEASURED. Leaves the gateway on
@@ -74,11 +74,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--api", default="http://127.0.0.1:8080")
     p.add_argument("--high", default="17,3", help="DOWN,UP: the typed-in limit (the 'cake' arm)")
-    p.add_argument("--candidates", default="2.9,2.7,2.5,2.3,2.0", help="safe-low DOWN candidates, Mbit/s")
+    p.add_argument("--candidates", default="2.7,2.5,2.2", help="safe-low DOWN candidates, Mbit/s")
     p.add_argument("--line-high", type=float, default=20.0)
     p.add_argument("--line-low", type=float, default=3.0)
-    p.add_argument("--settle-s", type=float, default=20.0)
-    p.add_argument("--measure-s", type=float, default=40.0)
+    p.add_argument("--settle-s", type=float, default=15.0)
+    p.add_argument("--measure-s", type=float, default=30.0)
     p.add_argument("--budget-ms", type=float, default=30.0)
     p.add_argument("--wan-cap", default=O.WAN_CAP)
     p.add_argument("--out")
