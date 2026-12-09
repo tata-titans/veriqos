@@ -83,6 +83,7 @@ class FakeGateway:
         self.auto_protect, self.classifier, self.auto = False, "rules", []
         self.live_toggle = True          # gateway can switch automatic protection live (4-arm test)
         self.floor_down, self.min_down = 1.0, 1.0   # GET /settings: VeriQoS's lowest limit, config min_down_mbit
+        self.flows = []                  # GET /flows "flows" (one-laptop test: the call laptop's flows)
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -113,7 +114,7 @@ class FakeGateway:
                                            "policy": {"experiment": gw.mode}, "checking_change": None,
                                            "auto_protected": gw.auto, "detector": {"auto_protect": gw.auto_protect}})
                 if path == "/flows":
-                    return self.send(200, {"classifier": {"mode": gw.classifier, "ml_available": True,
+                    return self.send(200, {"flows": gw.flows, "classifier": {"mode": gw.classifier, "ml_available": True,
                                                           "ml_model": {"file": "own_gw.json.gz", "realtime_min_conf": 0.9}}})
                 if path == "/devices":
                     devs = [{"addrs": [{"ip": ip}], "rate": {"down_mbit": mb, "up_mbit": 0.5}, "active": True,

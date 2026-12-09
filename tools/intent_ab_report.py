@@ -33,7 +33,8 @@ GUARD_RATIO = 0.75
 HELD_OK = 90.0
 PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off"), ("ml", "off"), ("ml", "rules"), ("rules", "off"),
          ("ml", "auto"), ("prio", "ml"),                    # last two: the 4-arm test (off / auto / ml / prio)
-         ("auto", "cake"), ("auto", "cakelow"), ("auto", "cakemid"), ("cake", "off")]   # line-drop test
+         ("auto", "cake"), ("auto", "cakelow"), ("auto", "cakemid"), ("cake", "off"),   # line-drop test
+         ("ml", "cake"), ("prio", "cake")]                                               # one-laptop test
 ALL_ARMS = ("off", "cake", "cakemid", "cakelow", "auto", "prio", "rules", "ml")   # rules / ml: classifier impact test
 # Line-drop test rule (docs/LINE_DROP_TEST.md, fixed 9 Dec 2026 before any data)
 # (revised 9 Dec 2026 after an outside review, still before any data: windows scored from the step, excess p95)
@@ -54,6 +55,17 @@ DIP_EXCESS_MS = 100.0
 DIP_QUEUE_MS = 20.0
 DIP_SHARE = 0.10
 DIP_MIN_S = 6
+# One-laptop test rule (docs/ONE_LAPTOP_TEST.md, fixed 9 Dec 2026 before any data): call and download on the SAME
+# laptop, nothing else on the network. Each VeriQoS setup against plain CAKE, round by round, on the call's own
+# WebRTC stats. A round is BETTER if at least one of these is better by its margin and none is worse by it:
+# RTT >= MIN_GAIN_MS lower, received video bitrate >= MIN_GAIN_RATIO x, frozen video >= ONE_FREEZE_S less.
+# WINS = better in all rounds but at most one (>= ONE_N_MIN rounds); LOSES = worse in all but at most one.
+ONE_N_MIN = 4
+ONE_FREEZE_S = 1.0
+ONE_RUNNING_PCT = 80.0     # a phase counts only if the laptop's download/upload ran >= 80% of its scored seconds
+ONE_RUNNING_MBIT = 0.2     # ...at >= 0.2 Mbit/s in that second
+ONE_QUIC_MBIT = 0.5        # a prio phase with >= 0.5 Mbit/s of QUIC (UDP 443) on the laptop: download was boosted too
+ONE_GUARD_RATIO = 0.5      # guardrail: the laptop's download/upload keeps >= 50% of what it had with plain CAKE
 ROLE_ORDER = ["call", "game", "stream", "bulk", "others"]
 
 
@@ -267,10 +279,20 @@ def probe_metrics(rows, t0, t1):
                     if j is not None:
                         js.append(j)
                 out["udp_jitter_ms"] = r(statistics.mean(js), 2) if js else None
-    dl = [x["value"] for x in win if x["kind"] == "dl" and x["value"] is not None]
-    if dl:
-        out["dl_med_mbit"] = r(statistics.median(dl), 2)
-        out["dl_p10_mbit"] = r(pct(dl, 10), 2)
+    for kind in ("dl", "ul"):
+        v = [x["value"] for x in win if x["kind"] == kind and x["value"] is not None]
+        if v:
+            out[f"{kind}_med_mbit"] = r(statistics.median(v), 2)
+            out[f"{kind}_p10_mbit"] = r(pct(v, 10), 2)
+            if t1 > t0:            # one-laptop test: was it really running? (one reading per second, or per upload)
+                secs = {int(x["t"]) for x in win if x["kind"] == kind and (x["value"] or 0) >= ONE_RUNNING_MBIT}
+                if kind == "ul":   # one reading per finished upload: it covered the seconds since the previous one
+                    ts = sorted(x["t"] for x in win if x["kind"] == kind and (x["value"] or 0) >= ONE_RUNNING_MBIT)
+                    prev = t0
+                    for t in ts:
+                        secs.update(range(int(max(prev, t - 30)), int(t) + 1))
+                        prev = t
+                out[f"{kind}_on_pct"] = r(min(100.0, 100.0 * len(secs) / max(1.0, t1 - t0)), 1)
     return out
 
 
@@ -404,6 +426,12 @@ def phase_metrics(run, ph):
         hits = [any(str(x).split(" ")[0] in ips for x in (s.get("auto_protected") or [])) for s in smp]
         if hits:
             m[f"{role}.auto_lane_pct"] = r(100.0 * sum(hits) / len(hits), 1)
+    lf = [s["laptop_flows"] for s in smp if s.get("laptop_flows")]
+    if lf:                                          # one-laptop test: the call laptop's traffic by protocol
+        m["call.quic_med_mbit"] = r(statistics.median(x["quic_kbps"] for x in lf) / 1000, 2)
+        tot = [x["udp_kbps"] + x["tcp_kbps"] for x in lf]
+        if sum(tot) > 0:
+            m["call.udp_share_pct"] = r(100.0 * sum(x["udp_kbps"] for x in lf) / sum(tot), 1)
     lim = [s["limits_mbit"]["down"] for s in smp if (s.get("limits_mbit") or {}).get("down") is not None]
     pol = [s.get("policy") or {} for s in smp]
     if lim and not any(p.get("experiment") == "none" for p in pol):
@@ -465,6 +493,12 @@ LABELS = {
     "hop_p95_ms": ("Wi-Fi hop to gateway, p95", "ms", "lower"),
     "dl_med_mbit": ("download on the device, median", "Mbit/s", "higher"),
     "dl_p10_mbit": ("download on the device, p10 (slow seconds)", "Mbit/s", "higher"),
+    "dl_on_pct": ("download running (in-browser)", "% of scored s", None),
+    "ul_med_mbit": ("upload from the device, median", "Mbit/s", "higher"),
+    "ul_p10_mbit": ("upload from the device, p10", "Mbit/s", "higher"),
+    "ul_on_pct": ("upload running (in-browser)", "% of scored s", None),
+    "quic_med_mbit": ("QUIC (UDP 443) traffic on the call laptop, median", "Mbit/s", None),
+    "udp_share_pct": ("share of the call laptop's traffic on UDP", "%", None),
     "gw_down_med_mbit": ("gateway-seen download, median", "Mbit/s", "higher"),
     "gw_down_p10_mbit": ("gateway-seen download, p10", "Mbit/s", "higher"),
     "gw_up_med_mbit": ("gateway-seen upload, median", "Mbit/s", None),
@@ -960,6 +994,110 @@ def report_line_drop(run, rows):
     return L, v, g
 
 
+# ---------------------------------------------------------------- one-laptop test (docs/ONE_LAPTOP_TEST.md)
+def is_same_device(run):
+    return bool(run["setup"].get("same_device"))
+
+
+def one_round(x, c):
+    """Phase metrics of a VeriQoS arm (x) and plain CAKE (c) in one round -> 'better' / 'worse' / 'same' / None."""
+    if not any(c.get(k) is not None for k in ("call.webrtc_rtt_ms", PRIMARY_VID, "call.webrtc_video_freeze_s")):
+        return None                                   # no call data in plain CAKE: the round cannot be judged
+    if not any(x.get(k) is not None for k in ("call.webrtc_rtt_ms", PRIMARY_VID, "call.webrtc_video_freeze_s")):
+        return "worse"                                # the call had data with plain CAKE but none here (dropped?)
+    good = bad = False
+    a, b = x.get("call.webrtc_rtt_ms"), c.get("call.webrtc_rtt_ms")
+    if a is not None and b is not None:
+        good |= a <= b - MIN_GAIN_MS
+        bad |= a >= b + MIN_GAIN_MS
+    a, b = x.get(PRIMARY_VID), c.get(PRIMARY_VID)
+    if a is not None and b:
+        good |= a >= MIN_GAIN_RATIO * b
+        bad |= a <= b / MIN_GAIN_RATIO
+    a, b = x.get("call.webrtc_video_freeze_s"), c.get("call.webrtc_video_freeze_s")
+    if a is not None and b is not None:
+        good |= a <= b - ONE_FREEZE_S
+        bad |= a >= b + ONE_FREEZE_S
+    return "better" if good and not bad else "worse" if bad and not good else "same"
+
+
+def one_spoiled(m, acts, arm):
+    """Why this phase cannot be used (or None): the laptop's download/upload was not running, or, in a prio phase,
+    the download/video went over QUIC (UDP) and so shared the call's priority."""
+    for act, kind in (("download", "dl"), ("upload", "ul")):
+        if act in acts and (m.get(f"call.{kind}_on_pct") or 0) < ONE_RUNNING_PCT:
+            return f"{act} ran only {m.get(f'call.{kind}_on_pct') or 0:g}% of the scored time"
+    if arm == "prio" and (m.get("call.quic_med_mbit") or 0) >= ONE_QUIC_MBIT:
+        return f"{m['call.quic_med_mbit']:g} Mbit/s of QUIC (UDP 443) on the laptop: it got priority too"
+    return None
+
+
+def report_same_device(run, rows):
+    s = run["setup"]
+    acts = s.get("activities") or []
+    arms = [a for a in ALL_ARMS if any(m["arm"] == a for m in rows)]
+    names = s.get("arm_names") or {}
+    by = {}
+    for m in rows:
+        by.setdefault(m["round"], {})[m["arm"]] = m
+    L = [f"One laptop: {', '.join(acts) or 'call'} on the same device, nothing else on the network. "
+         f"Shaping: {s.get('shaper')}. Line: {s.get('line')}.", ""]
+    bad = {(m["round"], m["arm"]): why for m in rows for why in [one_spoiled(m, acts, m["arm"])] if why}
+    for (rnd, arm), why in sorted(bad.items()):
+        L.append(f"- Left out: round {rnd}, {names.get(arm, arm)}: {why}.")
+    verdicts, guards = [], []
+    fixed = s.get("args", {}).get("fixed")
+    for arm in [a for a in ("ml", "prio", "auto") if a in arms]:
+        if "cake" not in arms:
+            verdicts.append(f"{arm}: NO 'cake' ARM, nothing to compare with")
+            continue
+        res = {}
+        for rnd, ph in sorted(by.items()):
+            if arm not in ph or "cake" not in ph or (rnd, arm) in bad or (rnd, "cake") in bad:
+                continue
+            o = one_round(ph[arm], ph["cake"])
+            if o:
+                res[rnd] = o
+        n, nb, nw = len(res), sum(v == "better" for v in res.values()), sum(v == "worse" for v in res.values())
+        if n < ONE_N_MIN:
+            head = f"TOO FEW ROUNDS ({n} < {ONE_N_MIN}): describe, do not conclude"
+        elif nb >= n - 1:
+            head = "WINS"
+        elif nw >= n - 1:
+            head = "LOSES"
+        else:
+            head = "NO CLEAR EFFECT"
+        per = ", ".join(f"r{k} {v}" for k, v in res.items()) or "no usable round"
+        verdicts.append(f"{names.get(arm, arm)} vs plain CAKE: {head} (better in {nb}, worse in {nw} of {n} rounds: {per})")
+        for act, kind in (("download", "dl"), ("upload", "ul")):
+            if act not in acts:
+                continue
+            key = f"call.{kind}_med_mbit"
+            rs = [ph[arm][key] / ph["cake"][key] for rnd, ph in by.items() if arm in ph and "cake" in ph
+                  and ph[arm].get(key) is not None and ph["cake"].get(key) and (rnd, arm) not in bad
+                  and (rnd, "cake") not in bad]
+            if rs:
+                rt = statistics.median(rs)
+                guards.append(f"{'PASS' if rt >= ONE_GUARD_RATIO else 'FAIL'}: {act} with {arm} = {rt * 100:.0f}% of "
+                              f"plain CAKE (median of {len(rs)} rounds; rule >= {ONE_GUARD_RATIO * 100:.0f}%)")
+            else:
+                guards.append(f"NO DATA: {act} speed with {arm} and plain CAKE in the same round")
+    q = [m for m in rows if (m.get("call.quic_med_mbit") or 0) >= ONE_QUIC_MBIT]
+    if q:
+        L.append(f"- WARNING: QUIC (UDP 443) traffic on the laptop in {len(q)} of {len(rows)} phases (e.g. "
+                 f"{q[0]['call.quic_med_mbit']:g} Mbit/s): turn QUIC off in Chrome (chrome://flags, 'Experimental "
+                 f"QUIC protocol' = Disabled). Prioritise my call boosts all of the laptop's UDP.")
+    v = "; ".join(verdicts) or "NO DATA"
+    g = "; ".join(guards) or "NO DATA: no download/upload speed from the laptop"
+    L += ["", f"**Primary (the call, each VeriQoS setup vs plain CAKE): {v}**  ", f"**Guardrail: {g}**", ""]
+    if not run["webrtc"]:
+        L.append("- WARNING: no WebRTC dump uploaded: the rule needs the call's own stats. Upload it on the Test page.")
+    if fixed and not any(p.get("line_steps") for p in run["phases"]):
+        L.append(f"Every shaped setup used the same fixed limit ({fixed} Mbit/s down,up), so only the protection "
+                 f"differs between plain CAKE and the VeriQoS setups.")
+    return L, v, g
+
+
 def report_run(run):
     s = run["setup"]
     scored = [p for p in run["phases"] if p["arm"] in ALL_ARMS and p.get("round", 0) >= 1]
@@ -979,7 +1117,11 @@ def report_run(run):
           f"(gateway clock), {len(rounds)} rounds, phases of {s['args']['phase_s']} s with the first "
           f"{s['args']['settle_s']} s not scored. Priority for: {', '.join(s['prioritise'])} "
           f"({', '.join(s['prio_hosts'])}). One setup, one session: describe it, do not generalise.", ""]
-    if is_line_drop(run):                  # line-drop test: verdicts per line window, not per phase
+    if is_same_device(run):                # one-laptop test: each VeriQoS setup vs plain CAKE, whole phases
+        Ld, v, g = report_same_device(run, rows)
+        L += Ld
+        cls = False
+    elif is_line_drop(run):                # line-drop test: verdicts per line window, not per phase
         Ld, v, g = report_line_drop(run, rows)
         L += Ld + ["", "### Whole phases (all three line windows together; for reference only)"]
     else:
@@ -1011,7 +1153,7 @@ def report_run(run):
              f"prio phases." + (" Not held: " + ", ".join(f"phase {m['phase']} ({m['intent_held_pct']}%, "
                                                          f"{m['intent_state']})" for m in notheld) +
                                 ". Results above include them (as assigned)." if notheld else ""))
-    if notheld:
+    if notheld and not is_same_device(run):
         ok_rows = [m for m in rows if not (m["arm"] == "prio" and m in notheld)]
         v2, _ = verdict(ok_rows)
         L.append(f"Same rule, only rounds where priority held: {v2}")
@@ -1053,9 +1195,10 @@ def write_report(runs, out=None):
     """Report for one or more run folders -> (markdown text, [(network, verdict, guardrail)]). Writes <out> (default
     <first run>/report.md) and <out stem>_phases.csv. Used by main() and by the dashboard's Test page (abtest.py)."""
     parts, summary, all_rows, verdicts, win_rows = [], [], [], [], []
-    drop = False
+    drop = one = False
     for d in runs:
         run = load_run(d)
+        one = one or is_same_device(run)
         txt, rows, v, g = report_run(run)
         if is_line_drop(run):
             drop = True
@@ -1089,6 +1232,18 @@ def write_report(runs, out=None):
                 f"{LOW_RTT_SLACK_MS:.0f} ms "
                 "worse.", "", "| Network | Slow line: VeriQoS vs fixed CAKE | Normal line: VeriQoS vs safe-low CAKE |",
                 "|---|---|---|"] + summary + [""]
+    if one:
+        head = ["# One laptop: call + download on the same device, real-network A/B results", "",
+                "All figures are MEASURED with a real call and the real internet. Rule fixed 9 Dec 2026 before any data "
+                "(docs/ONE_LAPTOP_TEST.md): each VeriQoS setup is compared with plain CAKE, round by round, on the "
+                "call's own WebRTC stats. A round is better if the call's RTT is at least "
+                f"{MIN_GAIN_MS:.0f} ms lower, OR its received video bitrate at least {(MIN_GAIN_RATIO - 1) * 100:.0f}% "
+                f"higher, OR its frozen video at least {ONE_FREEZE_S:g} s less, and none of the three is worse by the "
+                f"same margin. WINS = better in all rounds but at most one (at least {ONE_N_MIN} rounds). Rounds where "
+                f"the laptop's download/upload ran less than {ONE_RUNNING_PCT:.0f}% of the time, or (Prioritise my "
+                f"call) the download went over QUIC, are left out. Guardrail: the laptop's download/upload keeps "
+                f">= {ONE_GUARD_RATIO * 100:.0f}% of its plain-CAKE speed.", "",
+                "| Network | Primary verdict | Guardrail |", "|---|---|---|"] + summary + [""]
     out = out or os.path.join(runs[0], "report.md")
     with open(out, "w") as f:
         f.write("\n".join(head + parts) + "\n")

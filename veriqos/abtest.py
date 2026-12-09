@@ -36,15 +36,19 @@ ROLES = ("call", "game", "stream", "bulk")
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
            "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
-           "linedrop": ["off", "cake", "cakelow", "auto", "prio"]}   # line drops mid-call: no shaping, plain CAKE
+           "linedrop": ["off", "cake", "cakelow", "auto", "prio"],  # line drops mid-call: no shaping, plain CAKE
            # (typed-in, safe-low), VeriQoS, VeriQoS + Prioritise my call (docs/LINE_DROP_TEST.md)
+           "onelaptop": ["off", "cake", "ml", "prio"]}   # one laptop: call + download in the same browser, nothing
+           # else on the network (docs/ONE_LAPTOP_TEST.md); the page may pick any 2+ of ONE_LAPTOP_ARMS
+ONE_LAPTOP_ARMS = ("off", "cake", "auto", "ml", "prio")
+ONE_LAPTOP_ACTS = ("download", "upload", "youtube")   # besides the call; the page runs download/upload itself
 LINE_STEPS = "0:20,60:3,120:20"    # line-drop default (docs/LINE_DROP_TEST.md): 2.5-minute phases, 20 -> 3 -> 20
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
 MAX_PROBE_ROWS = 2000            # per batch
 MAX_UPLOAD = 40 * 2 ** 20        # a long call's webrtc-internals dump is a few MB
 MAX_UNPACKED = 400 * 2 ** 20     # a gzipped dump, unpacked
-PROBE_KINDS = ("http", "hop", "dl")
+PROBE_KINDS = ("http", "hop", "dl", "ul")   # ul = the one-laptop test's in-browser upload (Mbit/s)
 # "Also record as dataset": each role's device is recorded once per scored phase, as a dataset session
 REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download"}
 REC_APP = {"call": "meet", "game": "clash-royale", "stream": "youtube-chrome", "bulk": "browser-download"}
@@ -110,6 +114,18 @@ class AbTest:
         devices = {r: str(ip).strip() for r, ip in (body.get("devices") or {}).items() if r in ROLES and str(ip).strip()}
         if "call" not in devices:
             return 400, {"error": "pick the call device"}
+        one = preset == "onelaptop"
+        acts = []
+        if one:                       # only the call laptop is in the test; everything runs on it
+            devices = {"call": devices["call"]}
+            want = body.get("arms") or arms
+            if not isinstance(want, list) or any(x not in ONE_LAPTOP_ARMS for x in want) or len(set(want)) < 2:
+                return 400, {"error": f"pick at least 2 setups from {', '.join(ONE_LAPTOP_ARMS)}"}
+            arms = [x for x in ONE_LAPTOP_ARMS if x in want]
+            acts = [x for x in ONE_LAPTOP_ACTS if x in (body.get("activities") or [])]
+            if not acts:
+                return 400, {"error": "pick at least one thing to run on the call laptop besides the call "
+                                      "(download, upload or YouTube)"}
         if len(set(devices.values())) != len(devices):
             return 400, {"error": "each role needs its own device"}
         try:
@@ -124,7 +140,13 @@ class AbTest:
         fixed = str(body.get("fixed") or "").strip() or None
         fixed_low = str(body.get("fixed_low") or "").strip() or None
         fixed_mid = str(body.get("fixed_mid") or "").strip() or None
-        steps = (str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else None
+        steps = ((str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else
+                 (str(body.get("line_steps") or "").strip() or None) if one else None)
+        if one and ("cake" in arms or not steps) and not O.parse_fixed(fixed):
+            return 400, {"error": "give the speed limit (down,up): the plain CAKE setup"
+                                  + ("" if steps else " and, with a constant line, every VeriQoS setup") + " uses it"}
+        if one and steps and "auto" not in arms and "ml" not in arms and "prio" not in arms:
+            return 400, {"error": "a changing line needs at least one VeriQoS setup (it follows the line)"}
         try:
             O.parse_fixed(fixed)
             O.parse_fixed(fixed_low)
@@ -138,7 +160,8 @@ class AbTest:
             prioritise="call", arms=",".join(arms), arms_list=arms, rounds=rounds, phase_s=phase_s,
             settle_s=settle_s, idle_s=0, warmup_s=warmup_s, poll_s=POLL_S, show_arms=False, fixed=fixed,
             fixed_low=fixed_low, fixed_mid=fixed_mid, line_steps=steps, wan_cap=self.wan_cap,
-            line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None)
+            line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None,
+            same_device=one, activities=["call"] + acts)
         api = O.Api(self.api_url, timeout=10)
         roles = O.parse_devices(a.device)
         try:
@@ -148,7 +171,7 @@ class AbTest:
         if not stop:                      # line-drop test: limits given, wan_cap.sh works (sets the normal line)
             O.default_mid(a)
             stop += O.check_line_drop(a, arms)
-            if not stop and O.line_drop(arms):
+            if not stop and (O.line_drop(arms) or steps):
                 try:
                     stop += O.check_floor(api.get("/settings"), a, arms)
                 except OSError as e:
@@ -156,6 +179,10 @@ class AbTest:
         if stop:
             return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}
         record = bool(body.get("record", True)) and self.datarec is not None and not getattr(self.datarec, "error", None)
+        if one and record:            # a device-level recording would label the laptop's download as "video call"
+            record = False
+            warn.append("dataset recording is off for the one-laptop test: the laptop runs a call AND a download, "
+                        "so a per-device label would be wrong")
         apps = {r: slug(((body.get("apps") or {}).get(r) or REC_APP[r]), 32) for r in devices}
         names = {r: " ".join(str((body.get("names") or {}).get(r) or "").split())[:40] for r in devices}
         name = f"test-{network}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -164,7 +191,7 @@ class AbTest:
         run = {"dir": out, "name": name, "args": a, "arms": arms, "roles": devices, "preset": preset,
                "started": self.clock(), "state": "starting", "warnings": warn, "runner": None, "report": None,
                "stop": threading.Event(), "n_phases": rounds * len(arms), "record": record, "apps": apps, "names": names,
-               "rec": [], "rec_live": {}}
+               "rec": [], "rec_live": {}, "activities": acts}
         with self.lock:
             self.run, self.writers, self.obs, self.log_lines = run, {}, {}, []
         self.thread = threading.Thread(target=self._work, args=(run, api, info, warn, roles), daemon=True)
@@ -406,7 +433,7 @@ class AbTest:
             self._own(out)
             self._own(os.path.splitext(out)[0] + "_phases.csv")
             keep = ("**Primary", "**Guardrail", "Secondary", "Call in the priority lane", "Game in the priority lane", "Guardrail, false alarms",
-                    "- WARNING", "Priority held")
+                    "- WARNING", "Priority held", "- Left out")
             lines = [ln.strip().replace("**", "") for ln in text.splitlines() if ln.strip().startswith(keep)
                      and "in 0 of 0 " not in ln]
             with self.lock:
@@ -510,7 +537,7 @@ class AbTest:
                          if ln.strip().startswith(("**Primary", "**Guardrail"))][:4]
         except OSError:
             pass
-        arms = [a for a in ("off", "rules", "ml", "auto", "prio") if any(r["arm"] == a for r in rows)]
+        arms = [a for a in ("off", "cake", "rules", "ml", "auto", "prio") if any(r["arm"] == a for r in rows)]
         return 200, {"name": name, "arms": arms, "rows": rows, "setup": setup, "notes": notes, "report": lines}
 
     def history(self):
@@ -544,7 +571,11 @@ class AbTest:
                       "probe_seen": {k: {"age_s": round(now - v["t"], 1), "rows": v["rows"]}
                                      for k, v in (run.get("probe_seen") or {}).items()},
                       "rated": sorted(self.obs), "record": run.get("record", False),
-                      "recorded": sum(1 for x in run.get("rec", []) if x.get("recording"))}
+                      "recorded": sum(1 for x in run.get("rec", []) if x.get("recording")),
+                      "activities": run.get("activities") or []}
+                lf = ((r.last_row or {}).get("laptop_flows") if r else None)
+                if lf and run["state"] == "running":     # one-laptop test: show it live, never the arm
+                    st["laptop"] = {"quic_mbit": round(lf["quic_kbps"] / 1000, 2)}   # not the UDP/TCP split: blind
                 if cur:
                     el = now - cur["t_switch"]
                     st["phase"] = {"phase": cur["phase"], "round": cur["round"],
