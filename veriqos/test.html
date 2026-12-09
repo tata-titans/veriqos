@@ -69,6 +69,13 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 th { color: var(--ink2); font-weight: 600; font-size: 12px; }
 pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6px 0 0; max-height: 220px; overflow: auto; }
 #msg, #rmsg, #umsg { min-height: 18px; margin-top: 8px; }
+table.hist td { vertical-align: top; min-width: 90px; }
+table.hist td:nth-child(2) { min-width: 150px; }
+table.hist td:nth-child(3), table.hist td:nth-child(4), table.hist td:nth-child(6) { min-width: 170px; }
+table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; font-weight: 700; color: var(--accent); }
+.pill { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 9px; font-size: 11px; background: var(--chip); }
+.pill.k-real { background: rgba(19, 138, 94, .18); } .pill.k-lab { background: rgba(42, 120, 214, .18); }
+.pill.k-offline { background: rgba(183, 121, 31, .18); }
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
@@ -106,6 +113,9 @@ pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6p
     </div>
     <div id="me-role-hint" class="small warn" style="margin-top:8px"></div>
     <div class="btns" id="dl-btns" style="margin-top:12px" hidden>
+      <span class="small" id="dl-stress" hidden style="flex-basis:100%"><b>Stress test (optional):</b> also run a 4-stream
+        download on this call laptop, so the call has to share its own device's fair share. Start it after the call is
+        up and keep it running all test; say so in the run notes.</span>
       <button class="act go" id="dl-go">Start download</button>
       <button class="act badbtn" id="dl-stop" hidden>Stop download</button>
       <label class="f" style="flex:1; min-width:220px">Download from<input type="text" id="dl-url" value="https://speed.cloudflare.com/__down?bytes=250000000"></label>
@@ -124,6 +134,7 @@ pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6p
       <label class="f">Test<select id="preset">
         <option value="classifier">Classifier: off vs rules vs ML (automatic protection)</option>
         <option value="intent">"Prioritise my call": off vs on vs priority</option>
+        <option value="full">4-arm: off vs CAKE only vs ML detection vs Prioritise my call</option>
       </select></label>
       <label class="f">Call device (required)<select id="d-call" data-role="call"></select></label>
       <label class="f">Game device<select id="d-game" data-role="game"></select></label>
@@ -182,6 +193,19 @@ pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6p
     <div class="tablewrap"><table>
       <thead><tr><th>Run</th><th>Main result</th><th></th></tr></thead>
       <tbody id="runs"><tr><td colspan="3" class="muted">No runs yet</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <!-- 6. every test so far -->
+  <section class="card" id="hist-card">
+    <h2>Tests so far <span class="muted small" id="hist-upd"></span></h2>
+    <p class="small muted" style="margin:-4px 0 10px">One line per test we ran and analysed. <b>real</b> = our devices on
+      this gateway, <b>lab</b> = emulated line on a laptop, <b>offline</b> = recorded traffic replayed through the
+      classifier. Same devices throughout, so these are not proof for other homes.</p>
+    <div class="tablewrap"><table class="hist">
+      <thead><tr><th>Date</th><th>Test</th><th>VeriQoS vs normal router</th><th>Detection</th>
+        <th>Prioritise my call</th><th>What went wrong</th></tr></thead>
+      <tbody id="hist"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
     </table></div>
   </section>
 </main>
@@ -283,7 +307,10 @@ function ensureWorker() {
     const m = ev.data;
     if (m.live === 'http') setLive('l-main', m.lost ? 'lost' : Math.round(m.ms) + ' ms');
     if (m.live === 'hop') setLive('l-hop', m.lost ? 'lost' : Math.round(m.ms) + ' ms');
-    if (m.live === 'dl') setLive('l-main', m.stopped ? 'stopped' : m.mbit.toFixed(1) + ' Mbit/s');
+    if (m.live === 'dl') {
+      const t = m.stopped ? 'stopped' : m.mbit.toFixed(1) + ' Mbit/s';
+      if (myRole === 'bulk') setLive('l-main', t); else $('dl-go').textContent = 'Downloading: ' + t;
+    }
     if ('sent' in m) { lastSend = {ok: m.sent, t: Date.now(), why: m.why}; drawSend(); }
     if (m.dlerr) $('me-role-hint').textContent = 'Download problem: ' + m.dlerr + ' (retrying; try another URL if it keeps failing)';
   };
@@ -302,10 +329,11 @@ async function keepAwake() {
   try { if (navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.onrelease = () => { wake = null; }; } } catch (e) {}
 }
 function pickRole(role) {
-  if (dlOn && role !== 'bulk') stopDownload();
+  if (dlOn && role !== 'bulk' && role !== 'call') stopDownload();
   myRole = role; store.set('vq-test-role', role);
   document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.role === role));
-  $('dl-btns').hidden = role !== 'bulk';
+  $('dl-btns').hidden = role !== 'bulk' && role !== 'call';     // call: optional stress download
+  $('dl-stress').hidden = role !== 'call';
   $('live').hidden = role === 'watch';
   $('l-main').querySelector('span').textContent = role === 'bulk' ? 'Download speed (this browser)' :
       role === 'call' ? 'Delay to the internet now' : 'Delay to the internet';
@@ -320,7 +348,7 @@ function startDownload() {
 }
 function stopDownload() {
   if (worker) worker.postMessage({cmd: 'dl-stop'});
-  dlOn = false; $('dl-go').hidden = false; $('dl-stop').hidden = true;
+  dlOn = false; $('dl-go').hidden = false; $('dl-stop').hidden = true; $('dl-go').textContent = 'Start download';
 }
 function drawMe() {
   const you = st && st.you;
@@ -531,6 +559,19 @@ $('up-go').onclick = upload;
 document.addEventListener('visibilitychange', () => { if (!document.hidden && myRole && myRole !== 'watch') keepAwake(); });
 eta();
 poll().then(() => { loadDevices(); if (myRole && ROLE_NAME[myRole]) pickRole(myRole); });
+loadHistory();
+async function loadHistory() {
+  try {
+    const d = await (await fetch('/abtest/history', {cache: 'no-store'})).json();
+    $('hist-upd').textContent = d.updated ? '· updated ' + d.updated : '';
+    $('hist').innerHTML = (d.rows || []).map(r =>
+      '<tr><td>' + esc(r.date) + '<br><span class="pill k-' + esc(r.kind) + '">' + esc(r.kind) + '</span></td>' +
+      '<td><b>' + esc(r.test) + '</b><br><span class="verdict">' + esc(r.verdict) + '</span><br><span class="small muted">' +
+      esc(r.setup) + '</span></td>' +
+      ['vs_off', 'detection', 'priority', 'wrong'].map(k => '<td class="small">' + esc(r[k]) + '</td>').join('') +
+      '</tr>').join('') || '<tr><td colspan="6" class="muted">No tests yet</td></tr>';
+  } catch (e) { $('hist').innerHTML = '<tr><td colspan="6" class="muted">Could not load the test history</td></tr>'; }
+}
 setInterval(poll, 1000);
 setInterval(loadDevices, 15000);
 </script>

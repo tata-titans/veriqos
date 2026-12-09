@@ -352,6 +352,21 @@ class ClassifierReleaseTests(unittest.TestCase):
         code, res = c.api_classifier({"mode": "rules"})                  # without release: nothing changes
         self.assertEqual((code, res["released"]), (200, []))
 
+    def test_auto_protect_switches_live_without_mode(self):
+        """4-arm test: automatic protection on/off per arm, live; the classifier mode is kept when not given."""
+        import flowwatch as FW
+        c = fake_ctl()
+        c.watch = FW.FlowWatch("lo", c.lan, tempfile.mkdtemp())
+        c.cfg["detect"]["auto_protect"] = False
+        code, res = c.api_classifier({"auto_protect": True, "who": "intent_ab"})
+        self.assertEqual((code, res["auto_protect"]), (200, True))
+        self.assertTrue(c.cfg["detect"]["auto_protect"])
+        self.assertEqual(c.watch.mode, "rules")
+        code, res = c.api_classifier({"auto_protect": False, "release": True})
+        self.assertEqual((code, res["auto_protect"]), (200, False))
+        code, res = c.api_classifier({"auto_protect": "yes"})
+        self.assertEqual(code, 400)
+
 
 class ControllerLedgerTests(unittest.TestCase):
     def test_manual_request_kept_then_expired_with_scope(self):

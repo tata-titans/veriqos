@@ -1300,14 +1300,18 @@ class Controller:
                      "note": "header fields only (sizes, timing, direction, protocol); no payload is read"}
 
     def api_classifier(self, body):
-        """Switch the live classifier: {"mode": "rules"} or {"mode": "ml"} (EXPERIMENTAL).
+        """Switch the live classifier: {"mode": "rules"} or {"mode": "ml"} (EXPERIMENTAL); "mode" may be left out.
+        {"auto_protect": true|false} switches automatic protection on/off live (config file unchanged).
         {"release": true} also takes every AUTOMATIC protection away and restarts every flow's decision, so the
         classifier now in charge earns protection on its own (the classifier impact test switches arms this way;
         without it a flow protected under one classifier stays protected until it ends). User intents are kept."""
         if not self.watch:
             return 404, {"error": "detector is off (config: detect.enabled)"}
-        mode = str(body.get("mode", ""))
+        ap = body.get("auto_protect")
+        if ap is not None and not isinstance(ap, bool):
+            return 400, {"error": "auto_protect must be true or false"}
         old = self.watch.mode
+        mode = str(body.get("mode") or old)
         ok, err = self.watch.set_mode(mode)
         if not ok:
             return 400, {"error": err}
@@ -1315,6 +1319,13 @@ class Controller:
             self.decide("classifier", f"{old} -> {mode}",
                         f"{time.strftime('%H:%M:%S')} classifier switched from {old} to {mode} by "
                         f"{str(body.get('who', 'api'))[:20]}; each flow's decision restarts")
+        if ap is not None and ap != bool(self.cfg["detect"].get("auto_protect")):
+            # 4-arm test (Test page): automatic protection on in the ml arm, off in the auto / prio arms, in ONE run.
+            # Live only: the config file is not changed, a restart goes back to the config's value.
+            self.cfg["detect"]["auto_protect"] = ap
+            self.decide("auto_protect", "on" if ap else "off",
+                        f"{time.strftime('%H:%M:%S')} automatic protection switched {'on' if ap else 'off'} by "
+                        f"{str(body.get('who', 'api'))[:20]} (live; config file unchanged)")
         released = []
         if body.get("release") is True:
             released = [self.rule_txt(r) for r in self.auto]
@@ -1329,7 +1340,8 @@ class Controller:
                 self.auto = []
                 self.decide("auto_release", ", ".join(released) + f" released: classifier {mode} starts fresh")
             self.watch.restart_decisions()
-        return 200, {"status": "saved", "classifier": self.watch.classifier_status(), "released": released}
+        return 200, {"status": "saved", "classifier": self.watch.classifier_status(), "released": released,
+                     "auto_protect": bool(self.cfg["detect"].get("auto_protect"))}
 
     def api_correct(self, body):
         if not self.watch:
@@ -1963,6 +1975,8 @@ def make_handler(ctl):
                     self.reply(404, {"error": "no report for this run yet"})
             if u.path == "/abtest/compare":              # the dashboard's Comparison graphs (finished runs only)
                 return self.reply(*t.compare(name))
+            if u.path == "/abtest/history":              # the Test page's "Tests so far" table
+                return self.reply(*t.history())
             return self.reply(404, {"error": "not found"})
 
         def abtest_post(self):

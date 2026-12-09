@@ -62,6 +62,14 @@ class AbTestRun(unittest.TestCase):
         self.assertIn("automatic protection", r["error"])
         self.assertEqual(self.t.probe(CALL, {"role": "call", "rows": []})[0], 409)   # nothing running
 
+    def test_history_and_four_arm_preset(self):
+        code, h = self.t.history()
+        self.assertEqual(code, 200)
+        self.assertTrue(h["rows"] and all({"date", "kind", "test", "vs_off", "detection", "priority", "wrong",
+                                           "verdict"} <= set(r) for r in h["rows"]))
+        self.assertEqual(abtest.PRESETS["full"], ["off", "auto", "ml", "prio"])
+        self.assertIn("full", self.t.state()["presets"])
+
     def test_whole_run_blind_state_reports_and_zip(self):
         self.gw.auto_protect = True
         code, r = self.t.start(self.body())

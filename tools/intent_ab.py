@@ -12,6 +12,9 @@ between settings ("arms") on a timer and records what the gateway saw:
   ml    VeriQoS on + automatic protection, ML classifier            (POST /classifier {"mode": "ml", "release": true})
 The rules/ml arms are the classifier impact test (docs/IMPACT_TEST_PLAN.md): --arms off,rules,ml, with
 detect.auto_protect = true. Each switch releases the previous arm's automatic protections, so nothing carries over.
+4-arm test (--arms off,auto,ml,prio; the Test page's "full" preset): classifier and priority arms in one run. The
+arms switch automatic protection live (POST /classifier {"auto_protect": true|false}): on in ml, off in auto/prio
+(and off), and it is put back as it was when the run ends. Needs a gateway with that API (preflight checks it).
 
 With --fixed D,U the "auto" and "prio" arms use a FIXED CAKE limit (POST /experiment {"mode": "fixed"}) instead of
 autorate. Set it below the line's real speed so the queue forms in CAKE, where priority can act; with autorate
@@ -35,6 +38,12 @@ ARMS = {"off": "VeriQoS off (normal queues)", "auto": "VeriQoS on, no priority",
         "prio": "VeriQoS on + Prioritise my call",
         "rules": "VeriQoS on + automatic protection (rules)", "ml": "VeriQoS on + automatic protection (ML)"}
 CLASSIFIER_ARMS = ("rules", "ml")
+
+
+def mixed(arms):
+    """4-arm test: classifier arms (automatic protection on) and auto/prio arms (off) in one run. The arms switch
+    automatic protection live (POST /classifier {"auto_protect": ...}), so the config's value does not matter."""
+    return any(a in CLASSIFIER_ARMS for a in arms) and any(a in ("auto", "prio") for a in arms)
 OBS_COLS = ["phase", "planned_start", "call_quality_1to5", "call_freeze_or_robot_voice", "youtube_quality",
             "youtube_buffering", "game_lag_1to5", "notes"]
 
@@ -144,6 +153,7 @@ class Runner:
         self.stop = None            # optional threading.Event: the dashboard's Stop button (veriqos/abtest.py)
         self.current = None         # the phase running now: {"phase", "round", "arm", "t_switch", "phase_s", "settle_s"}
         self.on_phase = None        # optional callback(event "start"/"end", phase, round, phase_s): dataset recording
+        self.auto_protect_before = None   # 4-arm test: the gateway's automatic protection before the run
 
     # -- helpers
     def gw_now(self):
@@ -171,6 +181,9 @@ class Runner:
         steps = []
         if arm == "off":
             steps.append(("POST /experiment none",) + self.api.retry("POST", "/experiment", {"mode": "none"}))
+            if mixed(getattr(self.a, "arms_list", [])):
+                steps.append(("POST /classifier auto_protect off",) + self.api.retry(
+                    "POST", "/classifier", {"auto_protect": False, "release": True, "who": "intent_ab"}))
         else:
             if self.fixed:
                 body = {"mode": "fixed", "down_mbit": self.fixed[0], "up_mbit": self.fixed[1]}
@@ -178,8 +191,13 @@ class Runner:
                 body = {"mode": "auto"}
             steps.append((f"POST /experiment {body['mode']}",) + self.api.retry("POST", "/experiment", body))
             if arm in CLASSIFIER_ARMS:
-                steps.append((f"POST /classifier {arm}",) + self.api.retry(
-                    "POST", "/classifier", {"mode": arm, "release": True, "who": "intent_ab"}))
+                body = {"mode": arm, "release": True, "who": "intent_ab"}
+                if mixed(getattr(self.a, "arms_list", [])):
+                    body["auto_protect"] = True
+                steps.append((f"POST /classifier {arm}",) + self.api.retry("POST", "/classifier", body))
+            elif mixed(getattr(self.a, "arms_list", [])):        # 4-arm test: no automatic protection in the auto / prio arms
+                steps.append(("POST /classifier auto_protect off",) + self.api.retry(
+                    "POST", "/classifier", {"auto_protect": False, "release": True, "who": "intent_ab"}))
             if arm == "prio":
                 minutes = min(120, math.ceil(self.a.phase_s / 60) + 1)
                 steps.append(("POST /intent",) + self.api.retry(
@@ -274,7 +292,10 @@ class Runner:
     def cleanup(self):
         steps = [("DELETE", "/intent", None), ("POST", "/experiment", {"mode": "auto"})]
         if any(x in CLASSIFIER_ARMS for x in getattr(self.a, "arms_list", [])):   # back to the default classifier
-            steps.append(("POST", "/classifier", {"mode": "rules", "release": True, "who": "intent_ab"}))
+            body = {"mode": "rules", "release": True, "who": "intent_ab"}
+            if getattr(self, "auto_protect_before", None) is not None:          # 4-arm test: as it was before
+                body["auto_protect"] = self.auto_protect_before
+            steps.append(("POST", "/classifier", body))
         for m, p, b in steps:
             try:
                 self.api.retry(m, p, b, tries=10)
@@ -292,7 +313,16 @@ def preflight(api, roles, prio_roles, allow_auto_protect=False, arms=("off", "au
     devs = api.get("/devices").get("devices", [])
     auto_on = bool(st.get("detector") and st["detector"].get("auto_protect"))
     if any(a in CLASSIFIER_ARMS for a in arms):
-        if not auto_on:
+        if mixed(arms):
+            # needs a gateway that can switch automatic protection live (no side effect: same value sent back)
+            try:
+                code, rep = api.call("POST", "/classifier", {"auto_protect": auto_on, "who": "intent_ab"})
+            except OSError as e:
+                code, rep = 0, {"error": str(e)}
+            if code != 200 or "auto_protect" not in (rep or {}):
+                stop.append("this gateway cannot switch automatic protection live (needed by the 4-arm test): "
+                            "update VeriQoS (git pull main) and restart it")
+        elif not auto_on:
             stop.append("the rules/ml arms need automatic protection: set detect.auto_protect true in the config "
                         "and restart VeriQoS")
         if "ml" in arms:
@@ -305,8 +335,6 @@ def preflight(api, roles, prio_roles, allow_auto_protect=False, arms=("off", "au
             else:
                 warn.append(f"ML model: {(cl.get('ml_model') or {}).get('file')}, call/game votes need confidence "
                             f">= {(cl.get('ml_model') or {}).get('realtime_min_conf')}")
-        if any(a in ("auto", "prio") for a in arms):
-            stop.append("do not mix auto/prio arms with rules/ml arms: auto_protect would protect in 'auto' too")
     elif auto_on and not allow_auto_protect:
         stop.append("auto_protect is ON: the 'auto' arm would also protect the call. Set detect.auto_protect "
                     "false in the config (or pass --allow-auto-protect and say so in the results).")
@@ -375,6 +403,11 @@ def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
     """Run folder, Runner, setup.json. -> (runner, setup). Shared with the dashboard's Test page (abtest.py)."""
     os.makedirs(out, exist_ok=False)
     run = Runner(a, api, out, log=log)
+    if mixed(arms):                     # 4-arm test: put automatic protection back as it was when the run ends
+        try:
+            run.auto_protect_before = bool((api.get("/status").get("detector") or {}).get("auto_protect"))
+        except OSError:
+            run.auto_protect_before = None
     off_ms, rtt_ms = run.measure_offset()
     n_phases = a.rounds * len(arms)
     total = a.idle_s + a.warmup_s + n_phases * a.phase_s

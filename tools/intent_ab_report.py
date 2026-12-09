@@ -31,7 +31,8 @@ MIN_GAIN_RATIO = 1.15
 QUEUED_OK_PCT = 20.0
 GUARD_RATIO = 0.75
 HELD_OK = 90.0
-PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off"), ("ml", "off"), ("ml", "rules"), ("rules", "off")]
+PAIRS = [("prio", "auto"), ("auto", "off"), ("prio", "off"), ("ml", "off"), ("ml", "rules"), ("rules", "off"),
+         ("ml", "auto"), ("prio", "ml")]                     # last two: the 4-arm test (off / auto / ml / prio)
 ALL_ARMS = ("off", "auto", "prio", "rules", "ml")      # rules / ml: automatic protection, classifier impact test
 ROLE_ORDER = ["call", "game", "stream", "bulk", "others"]
 
@@ -617,6 +618,12 @@ def report_run(run):
         if "rules" in arms:
             v2, _ = verdict(rows, a="ml", b="rules")
             L.append(f"Secondary (the call, ml vs rules; NO CLEAR EFFECT is expected when both protect the call): {v2}")
+        if "auto" in arms:                 # 4-arm test: what each layer adds on top of CAKE alone
+            L.append(f"Secondary (does ML detection add over CAKE only? the call, ml vs auto): "
+                     f"{verdict(rows, a='ml', b='auto')[0]}  ")
+        if "auto" in arms and "prio" in arms:
+            L.append(f"Secondary (does Prioritise my call add over CAKE only? the call, prio vs auto): "
+                     f"{verdict(rows, a='prio', b='auto')[0]}  ")
         L += lane_checks(rows, arms) + [""]
     shaper, line = s.get("shaper", "autorate"), s.get("line", "real")
     L.append(f"Shaper in the auto/prio arms: {shaper}. WAN line: {line}.")
