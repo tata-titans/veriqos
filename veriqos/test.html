@@ -135,7 +135,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
         <option value="classifier">Classifier: off vs rules vs ML (automatic protection)</option>
         <option value="intent">"Prioritise my call": off vs on vs priority</option>
         <option value="full">4-arm: off vs CAKE only vs ML detection vs Prioritise my call</option>
-        <option value="linedrop">Line drops mid-call: off vs plain CAKE (typed-in speed) vs plain CAKE (safe-low) vs VeriQoS</option>
+        <option value="linedrop">Line drops mid-call: plain CAKE (typed-in / compromise / safe-low) vs VeriQoS</option>
       </select></label>
       <label class="f">Call device (required)<select id="d-call" data-role="call"></select></label>
       <label class="f">Game device<select id="d-game" data-role="game"></select></label>
@@ -145,7 +145,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
     <div class="form">
       <label class="f">Speed limit down, Mbit/s<input type="number" id="fx-down" value="8.5" min="0.5" step="0.5"></label>
       <label class="f">Speed limit up, Mbit/s<input type="number" id="fx-up" value="3" min="0.2" step="0.1"></label>
-      <label class="f ld" hidden>Safe-low CAKE down, Mbit/s<input type="number" id="fl-down" value="4" min="0.5" step="0.5"></label>
+      <label class="f ld" hidden>Safe-low CAKE down, Mbit/s<input type="number" id="fl-down" value="4.5" min="0.5" step="0.1"></label>
       <label class="f ld" hidden>Safe-low CAKE up, Mbit/s<input type="number" id="fl-up" value="3" min="0.2" step="0.1"></label>
       <label class="f ld" hidden>Line steps, second:Mbit/s<input type="text" id="line-steps" value="0:10,120:5,240:10" maxlength="60"></label>
       <label class="f">Rounds<input type="number" id="rounds" value="6" min="1" max="12"></label>
@@ -160,7 +160,9 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
       <b>Line drops mid-call</b> (docs/LINE_DROP_TEST.md): turn the emulated line on first with
       <code>sudo tools/wan_cap.sh on 10</code>. Every phase the gateway itself steps it 10 &rarr; 5 &rarr; 10 Mbit/s.
       "Speed limit" above = what a user would type into a router's QoS page (plain CAKE, never adjusted);
-      "safe-low" = a plain CAKE limit below the slow line. VeriQoS runs on autorate. Use phases of 6 minutes.
+      "safe-low" = the highest plain CAKE limit that kept the call fine on the slow line (run
+      <code>tools/line_calibrate.py</code> first); the compromise arm uses the mean of the two. VeriQoS runs on
+      autorate. Use phases of 6 minutes.
     </div>
     <div class="note small">
       <b>Make VeriQoS the bottleneck first</b> (or priority has nothing to act on): on the gateway run

@@ -36,7 +36,7 @@ ROLES = ("call", "game", "stream", "bulk")
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
            "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
-           "linedrop": ["off", "cake", "cakelow", "auto"]}   # line drops mid-call: plain CAKE vs VeriQoS
+           "linedrop": ["cake", "cakemid", "cakelow", "auto"]}   # line drops mid-call: plain CAKE vs VeriQoS
 LINE_STEPS = "0:10,120:5,240:10"   # line-drop default (docs/LINE_DROP_TEST.md): 6-minute phases
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
@@ -122,10 +122,12 @@ class AbTest:
             return 400, {"error": f"rounds 1-12, phase {MIN_PHASE_S}-900 s, settle shorter than the phase, warm-up <= 600 s"}
         fixed = str(body.get("fixed") or "").strip() or None
         fixed_low = str(body.get("fixed_low") or "").strip() or None
+        fixed_mid = str(body.get("fixed_mid") or "").strip() or None
         steps = (str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else None
         try:
             O.parse_fixed(fixed)
             O.parse_fixed(fixed_low)
+            O.parse_fixed(fixed_mid)
             O.parse_steps(steps, phase_s)
         except SystemExit as e:
             return 400, {"error": str(e)}
@@ -134,7 +136,7 @@ class AbTest:
             network=network, api=self.api_url, device=[f"{r}={ip}" for r, ip in devices.items()],
             prioritise="call", arms=",".join(arms), arms_list=arms, rounds=rounds, phase_s=phase_s,
             settle_s=settle_s, idle_s=0, warmup_s=warmup_s, poll_s=POLL_S, show_arms=False, fixed=fixed,
-            fixed_low=fixed_low, line_steps=steps, wan_cap=self.wan_cap,
+            fixed_low=fixed_low, fixed_mid=fixed_mid, line_steps=steps, wan_cap=self.wan_cap,
             line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None)
         api = O.Api(self.api_url, timeout=10)
         roles = O.parse_devices(a.device)
@@ -143,6 +145,7 @@ class AbTest:
         except OSError as e:
             return 503, {"error": f"the gateway's own API did not answer: {e}"}
         if not stop:                      # line-drop test: limits given, wan_cap.sh works (sets the normal line)
+            O.default_mid(a)
             stop += O.check_line_drop(a, arms)
         if stop:
             return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}

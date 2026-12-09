@@ -10,8 +10,10 @@ Four jobs, in plain words:
                       can keep calls fast (instead of in the ISP's buffer).
   3. Intent         - "prioritise this device's call for N minutes". Puts the
                       device's real-time (UDP) traffic in CAKE's Video lane,
-                      which CAKE itself caps at half of the line, so downloads
-                      never stop. Auto-expires.
+                      where CAKE gives it priority only up to 50% of the line
+                      (above that it gets a lower sharing weight, not a hard
+                      cap); the bulk-floor guard checks that others keep their
+                      share. Auto-expires.
   4. Self-checker   - every policy change (from a user, an operator, or a
                       future AI module) is measured for a few seconds.
                       If delay got worse, or CAKE starts dropping the

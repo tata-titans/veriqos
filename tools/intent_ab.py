@@ -37,9 +37,11 @@ import argparse, csv, json, math, os, subprocess, sys, time, urllib.error, urlli
 ARMS = {"off": "VeriQoS off (normal queues)", "auto": "VeriQoS on, no priority",
         "prio": "VeriQoS on + Prioritise my call",
         "rules": "VeriQoS on + automatic protection (rules)", "ml": "VeriQoS on + automatic protection (ML)",
-        "cake": "Plain CAKE, fixed limit (typed-in speed)", "cakelow": "Plain CAKE, safe low limit"}
+        "cake": "Plain CAKE, fixed limit (typed-in speed)", "cakemid": "Plain CAKE, compromise limit",
+        "cakelow": "Plain CAKE, safe low limit"}
 CLASSIFIER_ARMS = ("rules", "ml")
-CAKE_ARMS = ("cake", "cakelow")      # line-drop test (docs/LINE_DROP_TEST.md): plain CAKE baselines, no VeriQoS control
+CAKE_ARMS = ("cake", "cakemid", "cakelow")
+TC_SNAP_S = 30.0                     # line-drop test: save 'tc -s qdisc' this often (and at every step)      # line-drop test (docs/LINE_DROP_TEST.md): plain CAKE baselines, no VeriQoS control
 WAN_CAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wan_cap.sh")
 
 
@@ -142,6 +144,15 @@ def wan_cap_rate(path, mbit):
         return False, str(e)[:200]
 
 
+def default_mid(a):
+    """Compromise arm, rule fixed before data: the mean of the typed-in and the safe-low limit (each direction),
+    unless --fixed-mid is given."""
+    hi, lo = parse_fixed(a.fixed), parse_fixed(getattr(a, "fixed_low", None))
+    if not getattr(a, "fixed_mid", None) and hi and lo:
+        a.fixed_mid = f"{round((hi[0] + lo[0]) / 2, 2):g},{round((hi[1] + lo[1]) / 2, 2):g}"
+    return a.fixed_mid
+
+
 def check_line_drop(a, arms):
     """Line-drop test settings -> list of problems that stop the run. With line steps it also sets the emulated
     line to its first speed (harmless: the normal speed), which proves wan_cap.sh works before the apps start."""
@@ -150,7 +161,10 @@ def check_line_drop(a, arms):
     if "cake" in arms and not fixed:
         stop.append("the 'cake' arm needs --fixed DOWN,UP (the speed a user would type in, e.g. 8.5,3)")
     if "cakelow" in arms and not low:
-        stop.append("the 'cakelow' arm needs --fixed-low DOWN,UP (a limit safe for the slow line, e.g. 4,3)")
+        stop.append("the 'cakelow' arm needs --fixed-low DOWN,UP (a limit safe for the slow line, e.g. 4.5,3; "
+                    "pick it with tools/line_calibrate.py)")
+    if "cakemid" in arms and not parse_fixed(getattr(a, "fixed_mid", None)):
+        stop.append("the 'cakemid' arm needs --fixed-mid DOWN,UP (the compromise: the mean of --fixed and --fixed-low)")
     if line_drop(arms) and any(x in CLASSIFIER_ARMS for x in arms):
         stop.append("do not mix the plain-CAKE arms with the rules/ml arms")
     steps = parse_steps(getattr(a, "line_steps", None), a.phase_s)
@@ -166,7 +180,7 @@ def check_line_drop(a, arms):
     return stop
 
 
-def arm_names(fixed, fixed_low=None, drop=False):
+def arm_names(fixed, fixed_low=None, drop=False, fixed_mid=None):
     if drop:
         out = dict(ARMS)
         out["auto"], out["prio"] = "VeriQoS on (autorate), no priority", "VeriQoS on (autorate) + Prioritise my call"
@@ -174,6 +188,8 @@ def arm_names(fixed, fixed_low=None, drop=False):
             out["cake"] = f"Plain CAKE fixed {fixed[0]:g}/{fixed[1]:g} Mbit/s"
         if fixed_low:
             out["cakelow"] = f"Plain CAKE safe-low {fixed_low[0]:g}/{fixed_low[1]:g} Mbit/s"
+        if fixed_mid:
+            out["cakemid"] = f"Plain CAKE compromise {fixed_mid[0]:g}/{fixed_mid[1]:g} Mbit/s"
         return out
     if not fixed:
         return dict(ARMS)
@@ -223,6 +239,8 @@ class Runner:
         self.offset = 0.0           # gateway clock - this clock (s); 0 when this runs on the gateway
         self.fixed = parse_fixed(a.fixed)
         self.fixed_low = parse_fixed(getattr(a, "fixed_low", None))
+        self.fixed_mid = parse_fixed(getattr(a, "fixed_mid", None))
+        self.tc_cmd = ["tc", "-s", "qdisc", "show"]   # where the queue really is: saved during line-drop phases
         self.steps = parse_steps(getattr(a, "line_steps", None))
         self.wan_cap = getattr(a, "wan_cap", None) or WAN_CAP
         self.line_now = None        # emulated line speed set last (Mbit/s)
@@ -259,11 +277,22 @@ class Runner:
             self.line_now = mbit
         return ok, msg
 
+    def tc_snapshot(self, idx, note):
+        """Line-drop test: append 'tc -s qdisc show' (every qdisc's backlog, drops, rate) to tc_<phase>.txt, so the
+        report can show where packets queued: the emulated line's netem, or CAKE."""
+        try:
+            p = subprocess.run(self.tc_cmd, capture_output=True, text=True, timeout=5)
+            txt = p.stdout if p.returncode == 0 else f"ERROR {p.returncode}: {p.stderr.strip()[:200]}"
+        except (OSError, subprocess.SubprocessError) as e:
+            txt = f"ERROR: {e}"
+        with open(os.path.join(self.out, f"tc_{idx:02d}.txt"), "a") as f:
+            f.write(f"### t={self.gw_now():.2f} {note} line={self.line_now}\n{txt}\n")
+
     def set_arm(self, arm):
         """-> list of API replies (kept in phases.json as proof of what was asked and answered)."""
         steps = []
         if arm in CAKE_ARMS:                     # plain CAKE: fixed limit, no autorate, nothing self-checked
-            lim = self.fixed if arm == "cake" else self.fixed_low
+            lim = {"cake": self.fixed, "cakemid": self.fixed_mid, "cakelow": self.fixed_low}[arm]
             body = {"mode": "fixed", "down_mbit": lim[0], "up_mbit": lim[1]}
             steps.append((f"POST /experiment fixed ({arm})",) + self.api.retry("POST", "/experiment", body))
             steps.append(("POST /classifier auto_protect off",) + self.api.retry(
@@ -347,11 +376,17 @@ class Runner:
         self._hook("start", idx, rnd, phase_s, label)
         todo = [] if label else list(self.steps)     # line-drop test: the line's speed steps inside scored phases
         done = []
+        next_snap = t_switch + TC_SNAP_S / 2
         while self.gw_now() < t_switch + phase_s:
             if self.stop is not None and self.stop.is_set():
                 break
+            if self.steps and not label and self.gw_now() >= next_snap:
+                self.tc_snapshot(idx, "periodic")
+                next_snap += TC_SNAP_S
             while todo and self.gw_now() >= t_switch + todo[0][0]:
                 at, mbit = todo.pop(0)
+                if at > 0:
+                    self.tc_snapshot(idx, f"just before the step to {mbit:g}")
                 t = self.gw_now()
                 ok, msg = (True, "already at this speed") if (at == 0 and self.line_now == mbit) else self.set_line(mbit)
                 done.append({"at_s": at, "mbit": mbit, "t": round(t, 2), "ok": ok, "msg": msg})
@@ -480,6 +515,8 @@ def main():
     p.add_argument("--fixed", help="DOWN,UP Mbit/s: auto/prio arms use this fixed CAKE limit instead of autorate "
                    "(line-drop test: the 'cake' arm's limit; auto/prio then stay on autorate)")
     p.add_argument("--fixed-low", help="DOWN,UP Mbit/s: the 'cakelow' arm's limit (line-drop test)")
+    p.add_argument("--fixed-mid", help="DOWN,UP Mbit/s: the 'cakemid' arm's limit (line-drop test compromise; "
+                   "default: the mean of --fixed and --fixed-low)")
     p.add_argument("--line-steps", help="line-drop test: emulated line speed during every scored phase, "
                    "SECOND:MBIT,... e.g. 0:10,120:5,240:10 (needs 'sudo tools/wan_cap.sh on 10' first)")
     p.add_argument("--wan-cap", default=WAN_CAP, help="path of wan_cap.sh")
@@ -502,6 +539,7 @@ def main():
         info, stop, warn = preflight(api, roles, prio_roles if "prio" in arms else [], a.allow_auto_protect, arms)
     except OSError as e:
         sys.exit(f"gateway API {a.api} not reachable: {e}\nIs VeriQoS running (router/veriqos-router.sh status)?")
+    default_mid(a)
     stop += check_line_drop(a, arms)
     for w in warn:
         print("WARNING:", w)
@@ -530,7 +568,7 @@ def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
     setup = {"tool": "intent_ab/1", "network": a.network, "args": {k: v for k, v in vars(a).items()
                                                                    if isinstance(v, (str, int, float, bool, list, type(None)))},
              "roles": roles, "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms,
-             "arm_names": arm_names(run.fixed, run.fixed_low, line_drop(arms)),
+             "arm_names": arm_names(run.fixed, run.fixed_low, line_drop(arms), run.fixed_mid),
              "shaper": ("autorate (plain-CAKE arms: fixed)" if line_drop(arms) else
                         f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
              "line_steps": [[at, mb] for at, mb in run.steps] or None,

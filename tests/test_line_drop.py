@@ -33,8 +33,8 @@ def fake_wan_cap(log_path, fail=False):
 class TestOrchestrator(unittest.TestCase):
     def args(self, gw, out, wan, extra=()):
         return ["intent_ab.py", "--network", "drop", "--api", gw.url, "--device", "call=10.42.0.23",
-                "--device", "bulk=10.42.0.12", "--arms", "off,cake,cakelow,auto", "--fixed", "8.5,3",
-                "--fixed-low", "4,3", "--line-steps", "0:10,1.2:5,2.2:10", "--wan-cap", wan,
+                "--device", "bulk=10.42.0.12", "--arms", "off,cake,cakemid,cakelow,auto", "--fixed", "8.5,3",
+                "--fixed-low", "4.5,3", "--line-steps", "0:10,1.2:5,2.2:10", "--wan-cap", wan,
                 "--rounds", "1", "--phase-s", "3", "--settle-s", "1", "--idle-s", "0", "--warmup-s", "0",
                 "--poll-s", "0.2", "--yes", "--out", out] + list(extra)
 
@@ -49,7 +49,8 @@ class TestOrchestrator(unittest.TestCase):
         gw.srv.shutdown()
         exp = [c[2] for c in gw.calls if c[:2] == ("POST", "/experiment")]
         self.assertIn({"mode": "fixed", "down_mbit": 8.5, "up_mbit": 3.0}, exp)      # plain CAKE, typed-in speed
-        self.assertIn({"mode": "fixed", "down_mbit": 4.0, "up_mbit": 3.0}, exp)      # plain CAKE, safe-low
+        self.assertIn({"mode": "fixed", "down_mbit": 4.5, "up_mbit": 3.0}, exp)      # plain CAKE, safe-low
+        self.assertIn({"mode": "fixed", "down_mbit": 6.5, "up_mbit": 3.0}, exp)      # compromise = the mean
         self.assertIn({"mode": "auto"}, exp)                    # VeriQoS stays on autorate despite --fixed
         self.assertIn({"mode": "none"}, exp)
         self.assertEqual(exp[-1], {"mode": "auto"})
@@ -57,7 +58,7 @@ class TestOrchestrator(unittest.TestCase):
         self.assertGreaterEqual(sum(1 for b in cls if b.get("auto_protect") is False), 4)   # every arm: off
         self.assertTrue(cls[-1]["auto_protect"] and gw.auto_protect)                        # restored
         phases = json.load(open(os.path.join(out, "phases.json")))
-        self.assertEqual(sorted(p["arm"] for p in phases), ["auto", "cake", "cakelow", "off"])
+        self.assertEqual(sorted(p["arm"] for p in phases), ["auto", "cake", "cakelow", "cakemid", "off"])
         for p in phases:
             st = p["line_steps"]
             self.assertEqual([x["mbit"] for x in st if x["at_s"] > 0], [5.0, 10.0])
@@ -68,11 +69,16 @@ class TestOrchestrator(unittest.TestCase):
         calls = open(log).read().split()
         self.assertEqual(calls[:2], ["rate", "10"])            # preflight sets the normal line first
         self.assertEqual(calls[-2:], ["rate", "10"])           # cleanup leaves the line at its normal speed
-        self.assertEqual(calls.count("5"), 4)                  # one drop per phase
+        self.assertEqual(calls.count("5"), 5)                  # one drop per phase
+        for p in phases:                                       # where the queue is: tc snapshots every phase
+            snap = open(os.path.join(out, f"tc_{p['phase']:02d}.txt")).read()
+            self.assertIn("just before the step to 5", snap)
+            self.assertIn("just before the step to 10", snap)
         setup = json.load(open(os.path.join(out, "setup.json")))
         self.assertEqual(setup["line_steps"], [[0.0, 10.0], [1.2, 5.0], [2.2, 10.0]])
         self.assertIn("8.5/3", setup["arm_names"]["cake"])
-        self.assertIn("4/3", setup["arm_names"]["cakelow"])
+        self.assertIn("4.5/3", setup["arm_names"]["cakelow"])
+        self.assertIn("6.5/3", setup["arm_names"]["cakemid"])
         self.assertIn("autorate", setup["arm_names"]["auto"])
 
     def test_stops_when_wan_cap_fails_or_limits_missing(self):
@@ -121,7 +127,7 @@ class TestTestPage(unittest.TestCase):
                     time.sleep(0.1)
             self.assertEqual(t.run["state"], "done", t.run.get("error"))
             phases = json.load(open(os.path.join(t.run["dir"], "phases.json")))
-            self.assertEqual(sorted(p["arm"] for p in phases), ["auto", "cake", "cakelow", "off"])
+            self.assertEqual(sorted(p["arm"] for p in phases), ["auto", "cake", "cakelow", "cakemid"])
             self.assertTrue(all([x["mbit"] for x in p["line_steps"]][-2:] == [5.0, 10.0] for p in phases))
             self.assertIn("linedrop", t.state()["presets"])
         finally:
@@ -141,6 +147,8 @@ def call_rtt(arm, sec):
         return 215.0
     if arm in ("off", "cake"):
         return 215.0 + min(1000.0, 60.0 * (sec - 120))
+    if arm == "cakemid":
+        return 215.0 + min(400.0, 20.0 * (sec - 120))
     if arm == "auto":
         return 600.0 if sec < 126 else 220.0
     return 216.0
@@ -153,14 +161,14 @@ def line_down(arm, sec):
         return 3.9
     if arm == "auto":
         return 4.4 if slow else (6.0 if 240 <= sec < 244 else 9.4)
-    return 5.0 if slow else {"cake": 8.4, "off": 9.9}[arm]
+    return 5.0 if slow else {"cake": 8.4, "cakemid": 6.4, "off": 9.9}[arm]
 
 
-def synth_drop_run(rounds=5, arms=("off", "cake", "cakelow", "auto"), with_dump=True):
+def synth_drop_run(rounds=5, arms=("off", "cake", "cakemid", "cakelow", "auto"), with_dump=True):
     d = tempfile.mkdtemp()
     setup = {"network": "drop-synthetic", "args": {"phase_s": PHASE, "settle_s": SETTLE}, "prioritise": ["call"],
              "prio_hosts": ["10.42.0.23"], "warnings": [], "line": "emulated", "shaper": "autorate",
-             "arm_names": O.arm_names((8.5, 3), (4, 3), True), "line_steps": [list(x) for x in STEPS],
+             "arm_names": O.arm_names((8.5, 3), (4, 3), True, (6.25, 3)), "line_steps": [list(x) for x in STEPS],
              "roles": {"call": ["10.42.0.23"], "bulk": ["10.42.0.12"]}}
     phases, samples, rtt = [], [], []
     t, idx = T0, 0
@@ -199,8 +207,8 @@ class TestReport(unittest.TestCase):
     def test_windows(self):
         ph = {"t_switch": 0.0, "t_score_from": 45.0, "t_end": 360.0,
               "line_steps": [{"at_s": a, "mbit": m, "t": float(a)} for a, m in STEPS]}
-        self.assertEqual(R.line_windows(ph), [("before", 10.0, 0.0, 45.0, 120.0), ("slow", 5.0, 120.0, 135.0, 240.0),
-                                              ("after", 10.0, 240.0, 255.0, 360.0)])
+        self.assertEqual(R.line_windows(ph), [("before", 10.0, 0.0, 45.0, 120.0), ("slow", 5.0, 120.0, 120.0, 240.0),
+                                              ("after", 10.0, 240.0, 240.0, 360.0)])
 
     def test_held_from(self):
         ser = [(float(k), 900.0 if k < 7 else 220.0) for k in range(60)]
@@ -215,7 +223,9 @@ class TestReport(unittest.TestCase):
         self.assertTrue(g.startswith("VERIQOS USES THE LINE BETTER THAN SAFE-LOW CAKE"), g)
         self.assertIn("Recovery after each step", txt)
         wr, rec = R.line_drop_rows(R.load_run(d))
-        self.assertEqual(len(wr), 20 * 3)
+        self.assertEqual(len(wr), 25 * 3)
+        slow_auto = [m for m in wr if m["arm"] == "auto" and m["window"] == "slow"]
+        self.assertTrue(all(0 <= m["call.excess_p95_ms"] <= 40 for m in slow_auto))   # scored from the step
         auto = [m for m in rec if m["arm"] == "auto"]
         cake = [m for m in rec if m["arm"] == "cake"]
         self.assertTrue(all(5 <= m["call.recover_call_s"] <= 7 and not m["call.recover_call_never"] for m in auto))
@@ -255,9 +265,31 @@ class TestReport(unittest.TestCase):
         md = open(out).read()
         self.assertTrue(md.startswith("# Line drops mid-call"))
         rows = list(csv.DictReader(open(out[:-3] + "_windows.csv")))
-        self.assertEqual(len(rows), 60 + 20)
+        self.assertEqual(len(rows), 75 + 25)
         self.assertEqual({r["window"] for r in rows}, {"before", "slow", "after", "recovery"})
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCalibrate(unittest.TestCase):
+    def test_choose_highest_passing_candidate_and_mean(self):
+        import line_calibrate as C
+        res = [{"line": "normal", "setting": "typed-in", "rtt_med_ms": 50.0, "rtt_p95_ms": 60.0},
+               {"line": "slow", "setting": "candidate 4.8", "rtt_med_ms": 300.0, "rtt_p95_ms": 700.0},
+               {"line": "slow", "setting": "candidate 4.5", "rtt_med_ms": 55.0, "rtt_p95_ms": 75.0},
+               {"line": "slow", "setting": "candidate 4", "rtt_med_ms": 52.0, "rtt_p95_ms": 61.0}]
+        ref, low, mid, passes = C.choose(res, (8.5, 3.0), [4.8, 4.5, 4.0], 30.0)
+        self.assertEqual((ref, low, mid), (50.0, (4.5, 3.0), (6.5, 3.0)))
+        self.assertEqual(passes, [(4.8, False), (4.5, True), (4.0, True)])
+        _, low, mid, _ = C.choose(res[:2], (8.5, 3.0), [4.8], 30.0)
+        self.assertEqual((low, mid), (None, None))
+
+    def test_plan_order(self):
+        import line_calibrate as C
+        a = mock.Mock(high="8.5,3", candidates="4,4.8,4.5", line_high=10.0, line_low=5.0)
+        _, cands, steps = C.plan(a)
+        self.assertEqual(cands, [4.8, 4.5, 4.0])
+        self.assertEqual([x[2] for x in steps], ["off", "typed-in", "off", "candidate 4.8", "candidate 4.5",
+                                                 "candidate 4", "typed-in"])
