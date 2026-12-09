@@ -69,4 +69,5 @@ VeriQoS fixed at 0.85 (down) or 0.85 (up) below a 1 Mbit/s emulated line, call +
 | 1 Mbit/s download, 8-stream download | 5376 ms, 12% loss | 3721 ms, 5% loss | 3151 ms, 2.5% loss |
 
 Upload shaping sits before the bottleneck, so VeriQoS fully controls it. Download: same ingress limit as above. In the
-download run with priority the bulk-floor guard briefly switched the priority off once at the start (then it held).
+download run with priority the bulk-floor guard switched the priority off at 4 s (the call wanted ~half the limit);
+the log then shows a "commit" at 6 s, so whether priority was active for the rest of the run is not certain.
