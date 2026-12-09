@@ -181,6 +181,15 @@ SCENARIOS = {
         "events": [(0, "game"), (5, "download"), (25, "wan 1 0.5"), (55, "wan 10 3")],
         "household": True, "video": True, "video_kbit": 360, "video_fps": 15, "video_size": 1000,
     },
+    "line1": {
+        "about": ("Steady 1 Mbit/s line (the planned gateway demo): VeriQoS fixed at 0.85 / 2.5 Mbit/s like the Test "
+                  "page's fixed limit. Video call (360 kbit/s down) + game from 0 s; a PC starts a big download "
+                  "(8 streams) at 5 s. With vs without 'prioritise my call'"),
+        "plan": (1, 3), "duration": 60,
+        "modes": ["fifo", "veriqos_low", "veriqos_intent_low"],
+        "events": [(0, "fixed 0.85 2.5"), (0, "game"), (1, "intent"), (5, "download")],
+        "household": True, "video": True, "video_kbit": 360, "video_fps": 15, "video_size": 1000,
+    },
     # ---- LIVE: real internet (lab.sh live-up). Real HTTPS download from Cloudflare, call = ICMP echo to 1.1.1.1
     # ---- every 20 ms. Only the line cap is EMULATED (line/line.py: in the VM, or on the line laptop with --line URL).
     "live_drop": {
@@ -400,6 +409,15 @@ def one_run(sc_name, sc, mode, rundir):
             _, d, u = what.split()
             lab("wan", d, u, env=env)
             capacity.append((round(time.time() - t0, 3), float(d)))
+        elif what.startswith("fixed"):     # fixed limit, as the Test page sets it (VeriQoS modes only)
+            if mode.startswith("veriqos"):
+                _, d, u = what.split()
+                events[-1]["response"] = api("POST", "/experiment", {"mode": "fixed", "down_mbit": float(d),
+                                                                     "up_mbit": float(u), "who": "lab"}).strip()[:200]
+        elif what == "intent":            # (re)apply the call's priority: starting a fixed experiment cancels it
+            if mode.startswith("veriqos_intent"):
+                events[-1]["response"] = api("POST", "/intent", {"hosts": [CALL4, "fd00:1::10"], "minutes": 60,
+                                                                 "who": "user"}).strip()[:200]
         elif what == "spike":          # short delay hiccup on the ISP line, speed unchanged
             q = ["rate", f"{sc['plan'][0]}mbit", "limit", "1000"]
             wtc = ["ip", "netns", "exec", "vq-wan", "tc", "qdisc", "change", "dev", "w-in", "root", "netem"]
