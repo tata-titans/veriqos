@@ -35,7 +35,10 @@ import intent_ab_report as R       # noqa: E402
 ROLES = ("call", "game", "stream", "bulk")
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
-           "full": ["off", "auto", "ml", "prio"]}   # 4-arm: off / CAKE only / ML detection / Prioritise my call
+           "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
+           "linedrop": ["off", "cake", "cakelow", "auto", "prio"]}   # line drops mid-call: no shaping, plain CAKE
+           # (typed-in, safe-low), VeriQoS, VeriQoS + Prioritise my call (docs/LINE_DROP_TEST.md)
+LINE_STEPS = "0:20,60:3,120:20"    # line-drop default (docs/LINE_DROP_TEST.md): 2.5-minute phases, 20 -> 3 -> 20
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
 MAX_PROBE_ROWS = 2000            # per batch
@@ -61,6 +64,7 @@ class AbTest:
         self.base, self.api_url, self.uid, self.gid = base_dir, api_url, uid, gid
         self.datarec, self.aliases = datarec, aliases      # dataset recorder (datarec.py); aliases() -> {ip: name}
         self.error, self.clock = error, clock
+        self.wan_cap = O.WAN_CAP     # line-drop test: tools/wan_cap.sh (the controller runs as root)
         self.lock = threading.Lock()
         self.run = None              # {"dir", "name", "runner", "args", "arms", "roles", "started", "state", ...}
         self.thread = None
@@ -118,8 +122,14 @@ class AbTest:
         if not (1 <= rounds <= 12 and MIN_PHASE_S <= phase_s <= 900 and 0 <= settle_s < phase_s and 0 <= warmup_s <= 600):
             return 400, {"error": f"rounds 1-12, phase {MIN_PHASE_S}-900 s, settle shorter than the phase, warm-up <= 600 s"}
         fixed = str(body.get("fixed") or "").strip() or None
+        fixed_low = str(body.get("fixed_low") or "").strip() or None
+        fixed_mid = str(body.get("fixed_mid") or "").strip() or None
+        steps = (str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else None
         try:
             O.parse_fixed(fixed)
+            O.parse_fixed(fixed_low)
+            O.parse_fixed(fixed_mid)
+            O.parse_steps(steps, phase_s)
         except SystemExit as e:
             return 400, {"error": str(e)}
         network = slug(body.get("network") or "lab")
@@ -127,6 +137,7 @@ class AbTest:
             network=network, api=self.api_url, device=[f"{r}={ip}" for r, ip in devices.items()],
             prioritise="call", arms=",".join(arms), arms_list=arms, rounds=rounds, phase_s=phase_s,
             settle_s=settle_s, idle_s=0, warmup_s=warmup_s, poll_s=POLL_S, show_arms=False, fixed=fixed,
+            fixed_low=fixed_low, fixed_mid=fixed_mid, line_steps=steps, wan_cap=self.wan_cap,
             line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None)
         api = O.Api(self.api_url, timeout=10)
         roles = O.parse_devices(a.device)
@@ -134,6 +145,14 @@ class AbTest:
             info, stop, warn = O.preflight(api, roles, ["call"] if "prio" in arms else [], False, arms)
         except OSError as e:
             return 503, {"error": f"the gateway's own API did not answer: {e}"}
+        if not stop:                      # line-drop test: limits given, wan_cap.sh works (sets the normal line)
+            O.default_mid(a)
+            stop += O.check_line_drop(a, arms)
+            if not stop and O.line_drop(arms):
+                try:
+                    stop += O.check_floor(api.get("/settings"), a, arms)
+                except OSError as e:
+                    stop.append(f"could not read the gateway's limits (GET /settings): {e}")
         if stop:
             return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}
         record = bool(body.get("record", True)) and self.datarec is not None and not getattr(self.datarec, "error", None)
