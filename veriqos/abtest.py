@@ -32,12 +32,17 @@ if TOOLS not in sys.path:
 import intent_ab as O              # noqa: E402
 import intent_ab_report as R       # noqa: E402
 
-ROLES = ("call", "game", "stream", "bulk")
+ROLES = ("call", "game", "stream", "bulk", "stream2", "stream3")   # stream2/3: the Evaluator's "3 TVs" test
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
            "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
-           "linedrop": ["off", "cake", "cakelow", "auto", "prio"]}   # line drops mid-call: no shaping, plain CAKE
+           "linedrop": ["off", "cake", "cakelow", "auto", "prio"],   # line drops mid-call: no shaping, plain CAKE
            # (typed-in, safe-low), VeriQoS, VeriQoS + Prioritise my call (docs/LINE_DROP_TEST.md)
+           # Evaluator page (veriqos/evaluator.py, docs/EVALUATOR.md): the brief's three scenarios. The page picks a
+           # subset ("arms" in the start body); normal router (off) and VeriQoS (auto) are always in it.
+           "ev_call": ["off", "auto", "prio"], "ev_drop": ["off", "cake", "auto", "prio"],
+           "ev_home": ["off", "auto", "prio"]}
+EV_PRESETS = ("ev_call", "ev_drop", "ev_home")
 LINE_STEPS = "0:20,60:3,120:20"    # line-drop default (docs/LINE_DROP_TEST.md): 2.5-minute phases, 20 -> 3 -> 20
 RATE_FIELDS = {"call_quality_1to5": "1-5", "call_freeze_or_robot_voice": "yn", "youtube_quality": "1-5",
                "youtube_buffering": "yn", "game_lag_1to5": "1-5", "notes": "text"}
@@ -46,8 +51,10 @@ MAX_UPLOAD = 40 * 2 ** 20        # a long call's webrtc-internals dump is a few 
 MAX_UNPACKED = 400 * 2 ** 20     # a gzipped dump, unpacked
 PROBE_KINDS = ("http", "hop", "dl")
 # "Also record as dataset": each role's device is recorded once per scored phase, as a dataset session
-REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download"}
-REC_APP = {"call": "meet", "game": "clash-royale", "stream": "youtube-chrome", "bulk": "browser-download"}
+REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download",
+                "stream2": "streaming", "stream3": "streaming"}
+REC_APP = {"call": "meet", "game": "clash-royale", "stream": "youtube-chrome", "bulk": "browser-download",
+           "stream2": "youtube-chrome", "stream3": "youtube-chrome"}
 REC_COLS = ["recording", "run", "phase", "round", "role", "device", "use_case", "app", "start", "status", "arm"]
 MIN_PHASE_S = 30                 # tests lower these two
 POLL_S = 2.0
@@ -107,6 +114,11 @@ class AbTest:
         if preset not in PRESETS:
             return 400, {"error": f"preset must be one of {', '.join(PRESETS)}"}
         arms = list(PRESETS[preset])
+        if preset in EV_PRESETS:          # the Evaluator page: a subset of the preset's arms, in the preset's order
+            want = body.get("arms") or ["off", "auto"]
+            if not isinstance(want, list) or any(x not in arms for x in want) or not {"off", "auto"} <= set(want):
+                return 400, {"error": f"arms: a subset of {', '.join(arms)} with off and auto"}
+            arms = [x for x in arms if x in want]
         devices = {r: str(ip).strip() for r, ip in (body.get("devices") or {}).items() if r in ROLES and str(ip).strip()}
         if "call" not in devices:
             return 400, {"error": "pick the call device"}
@@ -124,7 +136,8 @@ class AbTest:
         fixed = str(body.get("fixed") or "").strip() or None
         fixed_low = str(body.get("fixed_low") or "").strip() or None
         fixed_mid = str(body.get("fixed_mid") or "").strip() or None
-        steps = (str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else None
+        steps = (str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else \
+            (str(body.get("line_steps") or "").strip() or None)    # Evaluator: a constant cap "0:10" or a drop
         try:
             O.parse_fixed(fixed)
             O.parse_fixed(fixed_low)
@@ -148,9 +161,9 @@ class AbTest:
         if not stop:                      # line-drop test: limits given, wan_cap.sh works (sets the normal line)
             O.default_mid(a)
             stop += O.check_line_drop(a, arms)
-            if not stop and O.line_drop(arms):
+            if not stop and (O.line_drop(arms) or steps):
                 try:
-                    stop += O.check_floor(api.get("/settings"), a, arms)
+                    stop += O.check_floor(api.get("/settings"), a, arms, force=bool(steps))
                 except OSError as e:
                     stop.append(f"could not read the gateway's limits (GET /settings): {e}")
         if stop:

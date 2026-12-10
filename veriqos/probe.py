@@ -110,6 +110,8 @@ def run_call(a):
 
     th = threading.Thread(target=receiver, daemon=True)
     th.start()
+    if getattr(a, "live", None):            # the Evaluator page's live chart: one flushed summary line per second
+        threading.Thread(target=live_summary, args=(a.live, sent, got, time.time(), stop), daemon=True).start()
     seq, nxt = 0, time.time()
     while nxt < stop:
         now = time.time()
@@ -188,6 +190,36 @@ def run_video(a):
     print(f"video probe: got {len(rows)} of ~{expected} packets", file=sys.stderr)
 
 
+def live_summary(path, sent, got, t_start, stop, wait_s=1.0):
+    """Every second, for the packets SENT in the second before last (replies had wait_s to arrive): how many were
+    sent and answered, and the round trip's median / p95 / max (ms). Read by the Evaluator page while the test runs;
+    the full per-packet file (--out) is still written at the end and is what every reported number comes from."""
+    with open(path, "w") as f:
+        f.write(f"# t0={t_start:.6f}\n" "t,sent,recv,med_ms,p95_ms,max_ms\n")
+        f.flush()
+        b0, seq = t_start, 0
+        while True:
+            if time.time() < b0 + 1.0 + wait_s:
+                if b0 >= stop:
+                    return
+                time.sleep(0.2)
+                continue
+            rtts, n = [], 0
+            while seq in sent and sent[seq] < b0 + 1.0:
+                n += 1
+                r = got.get(seq)
+                if r:
+                    rtts.append((r[1] - sent[seq]) * 1000)
+                seq += 1
+            rtts.sort()
+            if n:
+                q = lambda p: rtts[min(len(rtts) - 1, int(p * (len(rtts) - 1) + 0.5))]
+                f.write(f"{b0 - t_start + 0.5:.1f},{n},{len(rtts)},"
+                        + (f"{q(0.5):.2f},{q(0.95):.2f},{rtts[-1]:.2f}" if rtts else ",,") + "\n")
+                f.flush()
+            b0 += 1.0
+
+
 def run_counter(a):
     base = f"/sys/class/net/{a.dev}/statistics/"
     stop = time.time() + a.duration
@@ -201,6 +233,7 @@ def run_counter(a):
                 time.sleep(nxt - now)
             with open(base + "rx_bytes") as r, open(base + "tx_bytes") as t:
                 w.writerow([f"{time.time():.6f}", r.read().strip(), t.read().strip()])
+            f.flush()                        # read live by the Evaluator page
             nxt += a.interval
 
 
@@ -448,6 +481,7 @@ def main():
     c.add_argument("--interval", type=float, default=0.02)
     c.add_argument("--size", type=int, default=172)
     c.add_argument("--duration", type=float, required=True); c.add_argument("--out", required=True)
+    c.add_argument("--live", help="also write a per-second summary here while running (Evaluator page)")
     vs = sub.add_parser("vserver"); vs.add_argument("--port", type=int, default=9100)
     v = sub.add_parser("video")
     v.add_argument("--dst", required=True); v.add_argument("--src")

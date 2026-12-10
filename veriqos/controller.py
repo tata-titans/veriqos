@@ -45,6 +45,7 @@ import queueview
 import recordingview
 import datarec
 import abtest
+import evaluator
 import clientprobe
 import qtelemetry
 import runctx
@@ -320,6 +321,7 @@ class Controller:
         self.watch = None                    # live detector (FlowWatch) if enabled
         self.datarec = None                  # dataset recording from the dashboard (datarec.py), taps the detector
         self.abtest = None                   # the A/B test run from the dashboard's Test page (abtest.py)
+        self.evaluator = None                # the Evaluator page: the brief's three tests, LAB and REAL (evaluator.py)
         self.state_dir = a.state_dir
         os.makedirs(self.state_dir, exist_ok=True)
         self.policy = {"autorate": True}
@@ -1858,6 +1860,8 @@ class Controller:
         own_api = f"http://{'127.0.0.1' if bind in ('0.0.0.0', '', '::') else bind}:{int(self.cfg.get('api_port', 8080))}"
         self.abtest = abtest.AbTest(os.path.join(os.path.dirname(folder), "veriqos-runs"), own_api, uid, gid,
                                     datarec=self.datarec, aliases=self.device_names)
+        self.evaluator = evaluator.Evaluator(os.path.join(os.path.dirname(folder), "veriqos-runs"), self.abtest,
+                                             uid, gid)
         if self.cfg.get("inventory", {}).get("enabled", True) and not RUNNER.remote:
             inv = self.cfg.get("inventory", {})
             self.inventory = Inventory(self.cfg["lan_dev"], self.lan, self.state_dir, RUNNER,
@@ -2051,6 +2055,14 @@ def make_handler(ctl):
                 return self.reply(code, dict(terminal, dashboard=dash, you=you))   # the page picks "this device"
             if u.path.startswith("/abtest"):             # the Test page (abtest.py): own lock, outside ctl.lock
                 return self.abtest_get(u)
+            if u.path == "/evaluate" or u.path.startswith("/eval/"):   # the Evaluator page: own lock
+                ev = getattr(ctl, "evaluator", None)
+                if not ev:
+                    return self.reply(503, {"error": "the controller is starting"})
+                code, ctype, data, fname = ev.http_get(u.path, urllib.parse.parse_qs(u.query))
+                if ctype == "application/json":
+                    return self.reply(code, json.loads(data))
+                return self.send_bytes(data, ctype, fname)
             if u.path == "/queue-state":
                 host = urllib.parse.parse_qs(u.query).get("host", [None])[0]
                 return self.reply(*queueview.inspect(ctl, RUNNER, host))
@@ -2134,6 +2146,12 @@ def make_handler(ctl):
         def do_POST(self):
             if self.path.startswith("/abtest/"):          # own body limits (probe batches, file upload), own lock
                 return self.abtest_post()
+            if self.path in ("/eval/start", "/eval/stop"):  # the Evaluator page: own lock
+                ev = getattr(ctl, "evaluator", None)
+                b = self.body()
+                if not ev or b is None:
+                    return self.reply(503 if not ev else 400, {"error": "the controller is starting" if not ev else "bad JSON"})
+                return self.reply(*ev.http_post(self.path, b))
             b = self.body()
             if b is None:
                 return self.reply(400, {"error": "bad JSON"})
