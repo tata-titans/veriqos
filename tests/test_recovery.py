@@ -114,5 +114,38 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(note and "line delivers" in note)
 
 
+class FastAbortTests(unittest.TestCase):
+    """12 Dec, cg20-5a: Prioritise (phase 4) and an automatic protection (phase 3) were rolled back 0.2 s after they
+    were applied, with after_ms 0.0: the fast-abort check used the last 1 s of delay, which was still from BEFORE the
+    change (a delay spike at the phase switch). Only delay measured after the change may roll it back."""
+    def setUp(self):
+        self.p = mock.patch.object(CT, "tc", return_value=(True, "")); self.p.start()
+        self.c = make(20, 3, 1.0, 0.9)
+
+    def tearDown(self):
+        self.p.stop()
+
+    def pending_at(self, t):
+        c = self.c
+        c.pending = {"who": "test", "desc": "prioritise", "snap": c.snapshot(), "t": t, "before": 8.0,
+                     "lane": None, "rids": [], "busy": True}
+
+    def test_spike_before_the_change_does_not_roll_it_back(self):
+        c, t = self.c, 1000.0
+        for i in range(5):                        # 1 s of +60 ms delay, all BEFORE the change
+            c.health.append((t - 0.9 + i * 0.2, 60.0))
+        self.pending_at(t)
+        c.verify(t + 0.2)
+        self.assertIsNotNone(c.pending, "rolled back on delay measured before the change")
+
+    def test_real_harm_after_the_change_still_rolls_back_fast(self):
+        c, t = self.c, 1000.0
+        self.pending_at(t)
+        for i in range(1, 7):                     # 1.2 s of +60 ms delay AFTER the change
+            c.health.append((t + i * 0.2, 60.0))
+        c.verify(t + 1.2)
+        self.assertIsNone(c.pending, "a change that really adds 50 ms must still be undone within ~1 s")
+
+
 if __name__ == "__main__":
     unittest.main()

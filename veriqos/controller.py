@@ -1177,8 +1177,12 @@ class Controller:
                                      for d in self.dirs.values()):
             p["busy"] = True
         busy = p.get("busy", False)
-        recent = [h for t, h in self.health if t >= now - 1.0 + 1e-6]
-        fast_abort = busy and len(recent) >= 5 and min(recent) > p["before"] + FAST_ABORT_MS
+        # Only delay measured AFTER the change counts. Before 12 Dec the last 1 s could still hold ticks from before
+        # the change, so a change applied right after a delay spike was "fast-aborted" 0.2 s later with nothing
+        # measured (cloud-game run cg20-5a: Prioritise and an automatic protection rolled back, after_ms 0.0).
+        recent = [h for t, h in self.health if t >= max(now - 1.0, p["t"]) + 1e-6]
+        fast_abort = (busy and now >= p["t"] + 1.0 and len(recent) >= 5
+                      and min(recent) > p["before"] + FAST_ABORT_MS)
         if now < p["t"] + VERIFY_S and not fast_abort:
             return
         after = self.typical(p["t"] + 0.5, now + 1)

@@ -27,13 +27,20 @@ in gateway mode (ICMP speed checker, so no burst server; floor 1 Mbit/s).
    line queue is gone no cut goes below that. The hold follows the arrival rate, so if the line gets slower still, the
    hold falls with it.
 
+3. **Self-checker: judge a change only on delay measured after it.** The quick "abort" (delay 30 ms worse than
+   before, within the first second) looked at the last 1 s of delay samples, which could still be from *before* the
+   change. On 12 Dec Prioritise (phase 4) and two automatic protections of the game (phases 3 and 7) were rolled back
+   0.2 s after they were applied, with `after_ms 0.0`: nothing had been measured yet. Now the quick abort needs at
+   least 1 s and 5 samples taken after the change. Real harm still rolls back within ~1.2 s.
+
 Constants: `ARRIVAL_JUMP_RATIO 1.3`, `ARRIVAL_JUMP_TO 0.90`, `ARRIVAL_CLEAR_S 2`, `STUCK_HOLD 0.90`,
 `STUCK_MEMORY_S 30`. Cost: one extra `tc -s qdisc` read per second.
 
 ## Evidence
-- Offline: `tests/test_recovery.py` (7 tests: climbs back from 1 to >= 11 Mbit/s within 3 s despite burst bumps;
+- Offline: `tests/test_recovery.py` (9 tests; the 2 self-checker tests check that a spike before the change no longer
+  rolls it back and that real harm after the change still does; the 7 recovery tests: climbs back from 1 to >= 11 Mbit/s within 3 s despite burst bumps;
   no jump while the line is queued; a normal download is not jumped; the slow phase holds >= 90% of the line instead
-  of the floor; the hold expires; the hold follows a slower line; upload unchanged). All 225 tests in the repo pass.
+  of the floor; the hold expires; the hold follows a slower line; upload unchanged). All 227 tests in `tests/` pass.
 - Lab (`run_experiment.py cloudgame_short`, sandbox VM, 1 run per line; it stops every process after ~45 s, so the
   slow phase is only 8 s): 8 Mbit/s UDP stream that never slows down + 4-stream download on one host,
   line 20 -> 5 -> 20, VeriQoS in gateway mode (`configs/lab-realmode-lowfloor.json`).
@@ -54,6 +61,14 @@ Constants: `ARRIVAL_JUMP_RATIO 1.3`, `ARRIVAL_JUMP_TO 0.90`, `ARRIVAL_CLEAR_S 2`
   download shaping can fix that delay; this fix only stops VeriQoS making it worse and gets it back up after.
 - The arrival rate counts everything leaving through the download queue's interface. On a router where home devices
   talk to each other through that same interface, local traffic would count as "arrived from the line".
+- **Not changed, flagged:** the call-lane guard (`intent_guard`) switches protection off when the priority lane loses
+  2% twice or 10% once. On 12 Dec, at the 20 -> 5 drop the game alone needed more than the line, the lane lost packets
+  and the guard switched automatic protection off ~13 s after the drop, then paused it for 60 s, so the ML setup
+  "lost" the game for the rest of the phase. That is the guard doing its job when the game cannot fit. With a slow
+  line the game fits in (10 or 12 Mbit/s), it should not fire; if it still fires at the drop in the rerun, the next
+  fix is to ignore lane loss for ~10 s after a "line slower" cut.
+- Prioritise phase 7 on 12 Dec rolled back after the full 5 s check with 6% lane loss. That phase started with CAKE's
+  queue still full from the stuck phase before it, so it is a knock-on of the recovery bug, not a separate one.
 - `cake_drop_pct` on the dashboard divides drops by (enqueued + drops), so it under-reports drops (45% shown where ~90%
   were dropped on 12 Dec). Not changed here.
 - 2 lab runs per arm and one gateway run: a direction, not a measured win. The gateway rerun decides.
