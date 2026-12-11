@@ -138,6 +138,19 @@ TRAIN_WIRE_EXTRA = 42      # UDP + IPv4 + Ethernet header bytes the line also ca
 TRAIN_JUMP_RATIO = 1.3     # if the line looks >= 30% faster than our limit (in 2 checks in a row)...
 TRAIN_JUMP_TO = 0.90       # ...jump the limit to 90% of the measured speed (the delay checks still watch it)
 TRAIN_MAX_OF_PLAN = 1.10   # a burst reading above 110% of the plan speed is impossible (VM timer glitch): ignore it
+# Line-recovery fix (12 Dec 2026, cloud-game test cg20-5a): with no burst server (ICMP mode, the real gateway) the limit
+# could only climb back after a line drop in +2..5% steps, and every short delay bump from a game's video burst undid
+# them, so it sat at 1-2 Mbit/s for a whole minute on a 20 Mbit/s line. CAKE's own counters show what the line really
+# delivered: its per-class "sent_bytes" are counted when a packet ARRIVES (enqueue), dropped packets included. On the
+# download side every byte arriving at our queue came through the internet line, so that rate is a lower bound of the
+# line speed (measured: 13-15 Mbit/s arrived while our limit was 1.0-1.2 and the line delay was normal).
+ARRIVAL_EVERY_S = 1.0      # read the download arrival rate once a second (one tc call)
+ARRIVAL_JUMP_RATIO = 1.3   # traffic arriving at >= 1.3x our limit in 2 readings in a row, with the line delay normal...
+ARRIVAL_JUMP_TO = 0.90     # ...means our limit, not the line, is the bottleneck: jump to 90% of what arrived
+ARRIVAL_CLEAR_S = 2.0      # "line delay normal" = median delay rise of the last 2 s below MILD_MS (one burst bump is fine)
+STUCK_HOLD = 0.90          # cuts proved useless (the queue sits upstream, fed by traffic that does not slow down):
+STUCK_MEMORY_S = 30.0      # until 30 s after the line queue is gone, no cut below 90% of what the line still delivers. Cutting lower only drops the
+                           # stuck traffic's packets in our queue (45-70% game packet loss on 12 Dec); delay is no better
 JUMP_VERIFY_S = 3.0        # for 3 s after a jump: if the delay is high and less than 60% of the new limit
 JUMP_WRONG_FILL = 0.60     # really gets through, the line did NOT get faster - treat it as "line slower" at once
 SLOW_CHECK_MAX_S = 1.5     # every "line slower" cut is checked: a fresh burst is requested at once, and if it shows
@@ -267,6 +280,10 @@ class Direction:
         self.t_down = -1e9                   # last time autorate lowered the limit
         self.calm_since = None               # since when the line has been quiet and clear (idle recovery)
         self.next_recover = 0.0
+        self.arrivals = deque(maxlen=6)      # (time, kbit/s arriving at our queue) - download only, see ARRIVAL_*
+        self.arr_prev = None                 # (time, CAKE enqueue byte counter)
+        self.dhist = deque()                 # (time, delay rise ms) of the last ARRIVAL_CLEAR_S
+        self.useless_t = -1e9                # last time cuts proved useless (STUCK_*)
 
     def tx_bytes(self):
         if RUNNER.remote:                    # split mode: the counter lives on the router
@@ -562,6 +579,9 @@ class Controller:
             else:
                 d.base_ms = min(lowest, d.base_ms + BASELINE_RISE_MS)
             d.delta_ms = owd - d.base_ms
+            d.dhist.append((now, d.delta_ms))
+            while d.dhist and d.dhist[0][0] < now - ARRIVAL_CLEAR_S:
+                d.dhist.popleft()
         try:
             b = d.tx_bytes()
         except (OSError, ValueError) as e:   # split mode: router did not answer in time -> keep the limit, try next tick
@@ -575,6 +595,8 @@ class Controller:
         d.ach_hist.append((now, achieved))
         while d.ach_hist and d.ach_hist[0][0] < now - PEAK_WINDOW_S:
             d.ach_hist.popleft()
+        if d.name == "down" and self.policy.get("autorate"):
+            self.read_arrival(d, now)
         action = None
         if self.policy.get("autorate") and owds and now - self.t_start >= WARMUP_S:
             action = self.autorate(d, now, achieved, load)
@@ -592,13 +614,17 @@ class Controller:
         """Every speed cut goes through here, so useless cuts can be detected and undone.
         A cut because the line itself got slower starts a fresh count: the queue left in the ISP
         box takes a moment to drain, and 'restoring' the old limit then would be the worst move."""
+        new = max(new, self.stuck_floor(d, now))   # recovery fix: no strangling while cuts are known useless
+        if new >= d.rate_kbit * (1 - MIN_CHANGE):
+            return "nochange", d.rate_kbit
         if line_slower:
             d.cuts.clear()
             return ("ok" if d.set_rate(new) else "nochange"), new
         while d.cuts and d.cuts[0][0] < now - USELESS_WINDOW_S:
             d.cuts.popleft()
         if len(d.cuts) >= USELESS_CUTS - 1 and d.delta_ms >= max(BLOAT_MS, 0.8 * d.cuts[0][1]):
-            restore = d.cuts[0][2]
+            d.useless_t = now
+            restore = max(d.cuts[0][2], self.stuck_floor(d, now))
             d.cuts.clear()
             d.no_cut_until = now + CUT_PAUSE_S
             d.set_rate(restore, bound_max=max(d.max_kbit, restore))
@@ -606,6 +632,34 @@ class Controller:
             return "useless", restore
         d.cuts.append((now, d.delta_ms, d.rate_kbit))
         return ("ok" if d.set_rate(new) else "nochange"), new
+
+    def read_arrival(self, d, now):
+        """Download only, once a second: the rate at which traffic ARRIVES at our CAKE queue (CAKE's per-class byte
+        counters are updated at enqueue, dropped packets included). Everything arriving there came through the
+        internet line, so this is what the line delivered - a lower bound of its speed, independent of our limit."""
+        if d.arr_prev and now - d.arr_prev[0] < ARRIVAL_EVERY_S:
+            return
+        tins = self.cake_tins(d.dev)
+        if not tins:
+            d.arr_prev = None
+            return
+        b = sum(t.get("sent_bytes", 0) for t in tins)
+        if d.arr_prev and b >= d.arr_prev[1] and now > d.arr_prev[0]:
+            d.arrivals.append((now, (b - d.arr_prev[1]) * 8 / 1000 / (now - d.arr_prev[0]), d.rate_kbit))
+        d.arr_prev = (now, b)
+
+    def arrived(self, d, now, n=2):
+        """The last n arrival readings (kbit/s) from the last n+0.5 s, or [] if there are fewer."""
+        v = [k for t, k, _ in d.arrivals if now - t <= n * ARRIVAL_EVERY_S + 0.5][-n:]
+        return v if len(v) == n else []
+
+    def stuck_floor(self, d, now):
+        """While cuts are known to be useless (STUCK_MEMORY_S since the last proof), the limit stays at >= 90% of what
+        the line still delivers. 0 when not in such a period or without a fresh reading (download only)."""
+        if now - d.useless_t > STUCK_MEMORY_S:
+            return 0
+        v = self.arrived(d, now, n=1)
+        return min(d.max_kbit, STUCK_HOLD * v[0]) if v else 0
 
     def process_trains(self, now):
         """Turn finished bursts into a line-speed estimate: (packets - 1) x size / spread in time.
@@ -638,6 +692,8 @@ class Controller:
         """Decide the speed limit for one direction. Returns a short note if it changed.
         CTRL-02: remembers when the limit went down, and if nothing else happened, lets an idle line climb back."""
         old = d.rate_kbit
+        if now - d.useless_t <= STUCK_MEMORY_S and d.delta_ms > BLOAT_MS:
+            d.useless_t = now                 # recovery fix: the hold lasts while the line stays queued (+30 s)
         note = self._autorate(d, now, achieved, load)
         if d.rate_kbit < old:
             d.t_down, d.calm_since = now, None
@@ -704,6 +760,22 @@ class Controller:
                     d.knee_kbit, d.cooldown, d.step, d.no_cut_until = None, 0.0, PROBE_PAST_KNEE, 0.0
                     return (f"line looks faster (bursts measure {est/1000:.0f} Mbit/s): "
                             f"jump {old/1000:.1f} -> {d.rate_kbit/1000:.1f} Mbit/s")
+        # (0b) Download only, no burst server needed: more traffic ARRIVES at our queue than our limit lets through
+        #      (>= 1.3x, two seconds in a row) while the line delay is normal. The line demonstrably carried it, so our
+        #      limit is the bottleneck: jump to 90% of what arrived instead of creeping up 2-5% at a time.
+        if d.name == "down" and now >= d.hold_until and old < d.max_kbit * (1 - MIN_CHANGE):
+            arr = self.arrived(d, now)
+            calm = [x for _, x in d.dhist]
+            if (arr and min(arr) >= ARRIVAL_JUMP_RATIO * old and calm and statistics.median(calm) < MILD_MS
+                    and d.delta_ms < BLOAT_MS):
+                if d.set_rate(min(d.max_kbit, ARRIVAL_JUMP_TO * min(arr))):
+                    d.probe = None
+                    d.jump_t = now                    # the delay checks verify it like a burst-check jump
+                    d.knee_kbit, d.cooldown, d.step, d.no_cut_until = None, 0.0, PROBE_PAST_KNEE, 0.0
+                    d.cuts.clear()
+                    d.useless_t = -1e9
+                    return (f"line delivers more than our limit ({min(arr)/1000:.1f} Mbit/s arrived, delay normal): "
+                            f"jump {old/1000:.1f} -> {d.rate_kbit/1000:.1f} Mbit/s")
         if d.knee_kbit is not None and now - d.knee_t > KNEE_MEMORY_S:
             d.knee_kbit = None
         if now < d.no_cut_until:
@@ -722,7 +794,7 @@ class Controller:
                 line_dropped = d.delta_ms > BLOAT_MS and load < 0.9
                 if d.delta_ms > MILD_MS and not line_dropped:
                     self.set_knee(d, old, now, keep_higher=False)   # direct evidence: this probe was too fast
-                    d.set_rate(d.probe["from"] * PROBE_UNDO)
+                    d.set_rate(max(d.probe["from"] * PROBE_UNDO, self.stuck_floor(d, now)))
                     d.probe, d.step = None, PROBE_FIRST
                     d.cooldown = min(COOLDOWN_MAX_S, max(1.0, d.cooldown * 2))
                     d.next_probe = now + d.cooldown
@@ -806,7 +878,7 @@ class Controller:
             self.set_knee(d, old, now)
             d.step = PROBE_FIRST
             d.hold_until = now + HOLD_MILD_S
-            if d.set_rate(old * BACK_OFF_MILD):
+            if old * BACK_OFF_MILD >= self.stuck_floor(d, now) and d.set_rate(old * BACK_OFF_MILD):
                 return f"small queue: ease off 3% ({old/1000:.1f} -> {d.rate_kbit/1000:.1f} Mbit/s)"
             return None
         # (d) Line clear and our limit is being used: probe upwards (never above the measured line speed,
