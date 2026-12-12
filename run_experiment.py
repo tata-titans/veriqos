@@ -39,7 +39,7 @@ CONFIGS = os.path.join(HERE, "configs")
 AUTORATE_DIR = os.environ.get("CAKE_AUTORATE_DIR", os.path.join(HERE, "third_party", "cake-autorate"))
 IPERF3 = os.environ.get("IPERF3", "iperf3")
 # controller config per VeriQoS mode (all modes not listed use configs/lab.json)
-MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json",
+MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json", "veriqos_icmp_low": "lab-realmode-lowfloor.json",
                "veriqos_low": "lab-lowfloor.json", "veriqos_intent_low": "lab-lowfloor.json"}
 # Ground truth for the classifier test: server port -> what the traffic really is.
 # (Ports are only used to grade the classifier; the classifier itself never looks at them.)
@@ -180,6 +180,23 @@ SCENARIOS = {
         "modes": ["fifo", "veriqos", "veriqos_low", "veriqos_intent_low"],
         "events": [(0, "game"), (5, "download"), (25, "wan 1 0.5"), (55, "wan 10 3")],
         "household": True, "video": True, "video_kbit": 360, "video_fps": 15, "video_size": 1000,
+    },
+    "cloudgame": {
+        "about": ("Cloud game + download on ONE laptop (12 Dec gateway test cg20-5a, emulated): 20/3 Mbit/s plan; an "
+                  "8 Mbit/s UDP video stream to the laptop that does NOT slow down (worst case: a real cloud game adapts "
+                  "somewhat) from 0 s; the same laptop downloads (4 TCP streams) from 3 s; the line drops to 5 Mbit/s at "
+                  "20 s and comes back to 20 at 40 s. VeriQoS as on the gateway: ICMP speed checker (no burst server), "
+                  "floor 1 Mbit/s. Question: does the limit get back up after the line returns?"),
+        "plan": (20, 3), "duration": 70,
+        "modes": ["cake_static", "veriqos_icmp_low"],
+        "events": [(0, "cloudgame"), (3, "sync"), (20, "wan 5 3"), (40, "wan 20 3")],
+    },
+    "cloudgame_short": {
+        "about": ("Same as cloudgame, squeezed for sandboxes that stop every process after ~45 s: game stream from 0 s, "
+                  "laptop download from 1 s, line 20 -> 5 at 8 s, back to 20 at 16 s, end at 32 s"),
+        "plan": (20, 3), "duration": 32,
+        "modes": ["cake_static", "veriqos_icmp_low"],
+        "events": [(0, "cloudgame"), (1, "sync"), (8, "wan 5 3"), (16, "wan 20 3")],
     },
     "line1": {
         "about": ("Steady 1 Mbit/s line (the planned gateway demo): VeriQoS fixed at 0.85 / 2.5 Mbit/s like the Test "
@@ -371,6 +388,10 @@ def one_run(sc_name, sc, mode, rundir):
                                        "--kbit", str(prm["video_kbit"]), "--fps", str(prm["video_fps"]),
                                        "--size", str(prm["video_size"]), "--duration", str(D - t - 1),
                                        "--out", os.path.join(rundir, "video.csv")]))
+        elif what == "cloudgame":          # cloud-game stand-in: unresponsive 8 Mbit/s UDP video down to the laptop
+            extra.append(bg("vq-home", ["iperf3", "-c", SRV4, "-B", CALL4, "-p", "5203", "-u", "-R", "-b", "8M",
+                                        "-l", "1200", "-t", str(D - t - 1), "-i", "1", "-J"],
+                            out=os.path.join(rundir, "iperf3_game.json")))
         elif what == "kill-controller":    # simulate a crash: no clean shutdown, no goodbye
             if ctrl and ctrl.poll() is None:
                 subprocess.run(["pkill", "-9", "-f", CTRL])

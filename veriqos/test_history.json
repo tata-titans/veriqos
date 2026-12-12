@@ -1,6 +1,6 @@
 {
   "_about": "Every test run so far, for the Test page's 'Tests so far' table. Edit this file when a new run is analysed. kind: real = real devices on the gateway; lab = network-namespace lab, emulated line; offline = recorded traffic replayed through the classifier. Same devices throughout: results are not proof for other homes.",
-  "updated": "2026-12-09",
+  "updated": "2026-12-12",
   "rows": [
     {"date": "5 Dec", "kind": "real", "test": "Classifier: off / rules / ML",
      "setup": "Hotspot, limit 8.5/3, 4 devices",
@@ -50,6 +50,20 @@
      "detection": "-",
      "priority": "Upload: no extra gain (call already at 30 ms). Download: 3.7 -> 3.2 s",
      "wrong": "Download at 1 Mbit/s cannot be made smooth by shaping after the bottleneck",
-     "verdict": "upload pass, download partial"}
+     "verdict": "upload pass, download partial"},
+    {"date": "12 Dec", "kind": "real", "test": "Cloud game + download on one laptop, line 20 -> 5 -> 20",
+     "setup": "Gateway, Xbox Cloud in Chrome + 4-stream download on the same laptop; plain CAKE 17 vs VeriQoS (no priority / ML / Prioritise); 2 rounds x 3 min",
+     "vs_off": "No 'off' setup. vs plain CAKE: after the line came back, CAKE recovered at once; VeriQoS stayed at 1-2 Mbit/s (game 400-500 vs 2300 kbit/s)",
+     "detection": "ML had the game in the priority lane only before the drop (~20% of samples)",
+     "priority": "Prioritise rolled back by the self-checker in both phases",
+     "wrong": "Autorate walked to the 1 Mbit/s floor in the slow minute and did not climb back (bug, fixed in the line-recovery PR). Only 2 rounds, round 1 game stats lost, game changed mid-run. In the slow minute no setup helped: the game kept the line's own buffer full",
+     "verdict": "no verdict (too few rounds); bug found"},
+    {"date": "12 Dec", "kind": "lab", "test": "Cloud game stand-in, line 20 -> 5 -> 20 (32 s)",
+     "setup": "Lab (sandbox VM), 8 Mbit/s UDP stream that never slows down + 4-stream download on one host; VeriQoS in gateway mode (ICMP, floor 1); old code vs line-recovery fix, 2 runs each",
+     "vs_off": "First 6 s after the line came back: old limit 4.0-6.0, game 1.7-2.3 Mbit/s, download 2.4-3.1; fix limit up to 19.8, game 3.5-5.5, download 4.6-6.5",
+     "detection": "-",
+     "priority": "-",
+     "wrong": "Slow phase only 8 s (sandbox stops every process after ~45 s), so the long walk to the floor seen on the gateway is not reproduced; same 1.9 s delay in the slow phase for every setup",
+     "verdict": "fix recovers faster (2 of 2 runs)"}
   ]
 }
