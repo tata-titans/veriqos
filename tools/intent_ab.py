@@ -73,9 +73,16 @@ def parse_steps(text, phase_s=None):
 
 
 def mixed(arms):
-    """4-arm test: classifier arms (automatic protection on) and auto/prio arms (off) in one run. The arms switch
-    automatic protection live (POST /classifier {"auto_protect": ...}), so the config's value does not matter."""
-    return any(a in CLASSIFIER_ARMS for a in arms) and any(a in ("auto", "prio") for a in arms)
+    """4-arm test: classifier arms (automatic protection on) and auto/prio (or plain-CAKE) arms (off) in one run. The
+    arms switch automatic protection live (POST /classifier {"auto_protect": ...}), so the config's value does not
+    matter."""
+    return any(a in CLASSIFIER_ARMS for a in arms) and any(a in ("auto", "prio") + CAKE_ARMS for a in arms)
+
+
+def same_device(a):
+    """One-laptop test (docs/ONE_LAPTOP_TEST.md): the call and the download/upload run on the SAME laptop. Plain CAKE
+    and automatic protection may then share a run, and the line may stay constant (no --line-steps)."""
+    return bool(getattr(a, "same_device", False))
 OBS_COLS = ["phase", "planned_start", "call_quality_1to5", "call_freeze_or_robot_voice", "youtube_quality",
             "youtube_buffering", "game_lag_1to5", "notes"]
 
@@ -168,7 +175,7 @@ def check_line_drop(a, arms):
                     "pick it with tools/line_calibrate.py)")
     if "cakemid" in arms and not parse_fixed(getattr(a, "fixed_mid", None)):
         stop.append("the 'cakemid' arm needs --fixed-mid DOWN,UP (the compromise: the mean of --fixed and --fixed-low)")
-    if line_drop(arms) and any(x in CLASSIFIER_ARMS for x in arms):
+    if line_drop(arms) and any(x in CLASSIFIER_ARMS for x in arms) and not same_device(a):
         stop.append("do not mix the plain-CAKE arms with the rules/ml arms")
     steps = parse_steps(getattr(a, "line_steps", None), a.phase_s)
     if steps:
@@ -178,23 +185,23 @@ def check_line_drop(a, arms):
         if not ok:
             stop.append(f"cannot set the emulated line ({msg or 'no output'}): turn it on first with "
                         f"'sudo tools/wan_cap.sh on {steps[0][1]:g}'")
-    elif line_drop(arms):
+    elif line_drop(arms) and not same_device(a):
         stop.append("the line-drop test needs --line-steps (e.g. 0:10,120:5,240:10) and the emulated line on")
     return stop
 
 
-def check_floor(settings, a, arms):
+def check_floor(settings, a, arms, force=False):
     """Line-drop test, from the gateway's GET /settings -> list of problems that stop the run. VeriQoS never shapes
     below its floor (the higher of min_*_mbit and floor_of_start x the start limit), so a floor above the slow line
     makes it act like fixed CAKE there; a fixed CAKE limit below min_*_mbit would be raised to it without notice."""
     stop = []
     steps = parse_steps(getattr(a, "line_steps", None), a.phase_s)
-    if not steps or not line_drop(arms):
+    if not steps or not (line_drop(arms) or same_device(a) or force):   # force: the Evaluator page's line steps
         return stop
     low_line = min(m for _, m in steps)
     floor = (settings.get("floor_mbit") or {}).get("down")
     cfg_min = (settings.get("min_mbit") or {}).get("down")
-    if "auto" in arms and floor is not None and floor > FLOOR_MARGIN * low_line:
+    if any(x in arms for x in ("auto", "prio", "ml", "rules")) and floor is not None and floor > FLOOR_MARGIN * low_line:
         stop.append(f"VeriQoS's lowest download limit is {floor:g} Mbit/s, above {FLOOR_MARGIN:g} x the slow line "
                     f"({low_line:g}): set min_down_mbit to about {max(0.5, round(low_line / 3, 1)):g} and "
                     f"floor_of_start to 0.05 in the gateway config, then restart VeriQoS")
@@ -227,6 +234,16 @@ def arm_names(fixed, fixed_low=None, drop=False, fixed_mid=None):
             "ml": f"VeriQoS {lim} + automatic protection (ML)"}
 
 
+def same_device_names(fixed, steps):
+    """One-laptop test: constant line = every shaped arm at the same fixed limit (so only protection differs);
+    changing line = plain CAKE at the typed-in limit, VeriQoS arms on autorate."""
+    lim = f"{fixed[0]:g}/{fixed[1]:g} Mbit/s" if fixed else "?"
+    vq = "VeriQoS (autorate)" if steps else f"VeriQoS fixed {lim}"
+    return {"off": ARMS["off"], "cake": f"Plain CAKE fixed {lim}", "auto": f"{vq}, no priority",
+            "ml": f"{vq} + automatic protection (ML)", "rules": f"{vq} + automatic protection (rules)",
+            "prio": f"{vq} + Prioritise my call"}
+
+
 def parse_devices(items):
     roles = {}
     for it in items:
@@ -235,6 +252,63 @@ def parse_devices(items):
         role, ips = it.split("=", 1)
         roles[role.strip()] = [x.strip() for x in ips.split(",") if x.strip()]
     return roles
+
+
+QUIC_PORT = 443          # UDP to remote port 443 = QUIC (HTTP/3): a browser download, not a call (header fields only)
+QUIC_MIN_KBPS = 300      # ...counted when the flow carries at least this much
+
+
+def laptop_flows(flows, ips):
+    """One-laptop test: the call laptop's traffic by protocol, from the detector's flow list (GET /flows; header
+    fields only). "quic" = UDP flows to remote port 443 carrying >= QUIC_MIN_KBPS: a download or video over HTTP/3.
+    "Prioritise my call" puts ALL of the laptop's UDP in the priority lane, so such a flow would get priority too."""
+    out = {"udp_kbps": 0.0, "tcp_kbps": 0.0, "quic_kbps": 0.0, "n_quic": 0}
+    for f in flows:
+        if f.get("home") not in ips:
+            continue
+        k = float(f.get("kbit_s") or 0.0)
+        if f.get("proto") == "udp":
+            out["udp_kbps"] += k
+            if f.get("remote_port") == QUIC_PORT and k >= QUIC_MIN_KBPS:
+                out["quic_kbps"] += k
+                out["n_quic"] += 1
+        elif f.get("proto") == "tcp":
+            out["tcp_kbps"] += k
+    return {k: round(v, 1) for k, v in out.items()}
+
+
+GAME_MIN_KBPS = 300.0     # a UDP flow this busy on a player's device is taken as the game's stream
+DL_MIN_KBPS = 1000.0      # TCP this busy on a player's device = its background download is running
+
+
+def player_view(flows, ips):
+    """Cloud game test: laptop_flows() plus what the detector says each player's device is doing (header fields
+    only): "game" = the busiest UDP flow (the game's stream) with its label and confidence, "dl" = the label carrying
+    most of the device's TCP, "labels" = kbit/s per label. Shown live on /cloudgame; the report counts how often
+    the game was called a game and the download a download."""
+    out = laptop_flows(flows, ips)
+    labels, udp, tcp = {}, [], {}
+    for f in flows:
+        if f.get("home") not in ips:
+            continue
+        k = float(f.get("kbit_s") or 0.0)
+        lab = str(f.get("shown_label") or f.get("label") or "unknown")
+        labels[lab] = labels.get(lab, 0.0) + k
+        if f.get("proto") == "udp":
+            udp.append(f)
+        elif f.get("proto") == "tcp":
+            tcp[lab] = tcp.get(lab, 0.0) + k
+    out["labels"] = {k: round(v, 1) for k, v in labels.items()}
+    g = max(udp, key=lambda f: float(f.get("kbit_s") or 0.0), default=None)
+    if g is not None and float(g.get("kbit_s") or 0.0) >= GAME_MIN_KBPS:
+        ml = g.get("shown_ml") or g.get("ml") or {}
+        conf = ml.get("conf") if isinstance(ml, dict) and ml.get("conf") is not None else g.get("shown_confidence")
+        out["game"] = {"label": str(g.get("shown_label") or g.get("label") or "unknown"),
+                       "conf": round(float(conf), 2) if isinstance(conf, (int, float)) else None,
+                       "kbps": round(float(g.get("kbit_s") or 0.0), 1)}
+    if sum(tcp.values()) >= DL_MIN_KBPS:
+        out["dl"] = max(tcp.items(), key=lambda kv: kv[1])[0]
+    return out
 
 
 def role_rates(devices, roles):
@@ -275,6 +349,8 @@ class Runner:
         self.current = None         # the phase running now: {"phase", "round", "arm", "t_switch", "phase_s", "settle_s"}
         self.on_phase = None        # optional callback(event "start"/"end", phase, round, phase_s): dataset recording
         self.auto_protect_before = None   # 4-arm test: the gateway's automatic protection before the run
+        self.last_row = None        # the last poll (the Test page shows the one-laptop QUIC warning from it)
+        self.players = list(getattr(a, "players", None) or [])   # two-player cloud game test (docs/CLOUD_GAME_2P_TEST.md)
 
     # -- helpers
     def gw_now(self):
@@ -350,7 +426,7 @@ class Runner:
                 steps.append(("POST /classifier auto_protect off",) + self.api.retry(
                     "POST", "/classifier", {"auto_protect": False, "release": True, "who": "intent_ab"}))
         else:
-            if self.fixed and not line_drop(getattr(self.a, "arms_list", [])):
+            if self.fixed and not self.steps:      # line steps (line-drop / changing one-laptop): autorate
                 body = {"mode": "fixed", "down_mbit": self.fixed[0], "up_mbit": self.fixed[1]}
             else:
                 body = {"mode": "auto"}
@@ -386,6 +462,16 @@ class Runner:
             row["policy"] = st.get("policy")
         except OSError as e:
             row["status_error"] = str(e)[:120]
+        if same_device(self.a):
+            try:
+                fl = self.api.get("/flows").get("flows", [])
+                if self.players:            # two-player cloud game test: each player's device on its own
+                    row["player_flows"] = {p: player_view(fl, self.roles.get(p, [])) for p in self.players}
+                else:
+                    row["laptop_flows"] = laptop_flows(fl, self.roles.get("call", []))
+            except OSError as e:
+                row["flows_error"] = str(e)[:120]
+        self.last_row = row
         self.samples.write(json.dumps(row) + "\n")
         self.samples.flush()
         return row
@@ -574,10 +660,15 @@ def main():
     p.add_argument("--wan-cap", default=WAN_CAP, help="path of wan_cap.sh")
     p.add_argument("--line", default="real", help="what the WAN line was, for the report, e.g. "
                    "'real iPhone hotspot' or 'emulated 10 Mbit/s cap (tools/wan_cap.sh)'")
+    p.add_argument("--same-device", action="store_true", help="one-laptop test (docs/ONE_LAPTOP_TEST.md): the call "
+                   "and the download run on the call laptop; arms e.g. off,cake,ml,prio; --line-steps optional")
+    p.add_argument("--activities", default="call,download", help="one-laptop test: what ran on the call laptop "
+                   "(call,download,upload,youtube), for the report")
     p.add_argument("--allow-auto-protect", action="store_true")
     p.add_argument("--yes", action="store_true", help="do not wait for Enter at the prompts")
     p.add_argument("--out")
     a = p.parse_args()
+    a.activities = [x.strip() for x in a.activities.split(",") if x.strip()] if a.same_device else []
     arms = [x.strip() for x in a.arms.split(",") if x.strip()]
     a.arms_list = arms
     if any(x not in ARMS for x in arms) or not arms:
@@ -622,8 +713,14 @@ def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
     setup = {"tool": "intent_ab/1", "network": a.network, "args": {k: v for k, v in vars(a).items()
                                                                    if isinstance(v, (str, int, float, bool, list, type(None)))},
              "roles": roles, "prioritise": prio_roles, "prio_hosts": run.prio_hosts, "arms": arms,
-             "arm_names": arm_names(run.fixed, run.fixed_low, line_drop(arms), run.fixed_mid),
-             "shaper": ("autorate (plain-CAKE arms: fixed)" if line_drop(arms) else
+             "arm_names": (same_device_names(run.fixed, run.steps) if same_device(a) else
+                           arm_names(run.fixed, run.fixed_low, line_drop(arms), run.fixed_mid)),
+             "same_device": same_device(a), "activities": list(getattr(a, "activities", None) or []),
+             "players": list(getattr(a, "players", None) or []),
+             "player_activities": dict(getattr(a, "player_activities", None) or {}),
+             "shaper": (("autorate (plain-CAKE arm: fixed)" if run.steps else
+                         f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s in every shaped arm") if same_device(a) and run.fixed
+                        else "autorate (plain-CAKE arms: fixed)" if line_drop(arms) else
                         f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s" if run.fixed else "autorate"), "line": a.line,
              "line_steps": [[at, mb] for at, mb in run.steps] or None,
              "gateway_info": info, "clock_offset_ms": off_ms, "clock_rtt_ms": rtt_ms,

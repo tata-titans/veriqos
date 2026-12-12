@@ -16,6 +16,7 @@
   sudo python3 run_experiment.py crash      the controller is killed mid-test: with vs without the fail-safe watchdog
   sudo python3 run_experiment.py drop6      the speed-drop test with the call and download over IPv6
   sudo python3 run_experiment.py h2h        busy evening: cake-autorate (open-source rival) vs VeriQoS
+  sudo python3 run_experiment.py call_dl    a big download starts during a video call, steady line (Evaluator Test 1)
   sudo python3 run_experiment.py realmode   speed drop, VeriQoS in REAL-ROUTER mode (ICMP reflector + nftables)
   -- live mode: REAL INTERNET (see LIVE.md) --
   sudo python3 run_experiment.py live_drop  real download + call; the line cap (EMULATED) drops 20 -> 8 -> 20
@@ -39,7 +40,7 @@ CONFIGS = os.path.join(HERE, "configs")
 AUTORATE_DIR = os.environ.get("CAKE_AUTORATE_DIR", os.path.join(HERE, "third_party", "cake-autorate"))
 IPERF3 = os.environ.get("IPERF3", "iperf3")
 # controller config per VeriQoS mode (all modes not listed use configs/lab.json)
-MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json",
+MODE_CONFIG = {"veriqos_icmp": "lab-realmode.json", "veriqos_icmp_low": "lab-realmode-lowfloor.json",
                "veriqos_low": "lab-lowfloor.json", "veriqos_intent_low": "lab-lowfloor.json"}
 # Ground truth for the classifier test: server port -> what the traffic really is.
 # (Ports are only used to grade the classifier; the classifier itself never looks at them.)
@@ -59,6 +60,14 @@ SCENARIOS = {
         "plan": (100, 20), "duration": 80,
         "modes": ["fifo", "cake_static", "cake_low", "veriqos"],
         "events": [(10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
+    },
+    "call_dl": {   # the brief's first illustrative scenario (Evaluator page, Test 1)
+        "about": ("Video call running (voice + 2.5 Mbit/s video); a big download (8 streams, like an ISO image) starts "
+                  "at 10 s on a steady 100/20 Mbit/s line. Does the call's delay stay low?"),
+        "plan": (100, 20), "duration": 60,
+        "modes": ["fifo", "cake_static", "veriqos"],
+        "events": [(10, "download")],
+        "video": True,
     },
     "household": {
         "about": ("Busy evening at home: work call + online game from 0 s; 3 TVs stream 3 Mbit/s video from 5 s; "
@@ -180,6 +189,23 @@ SCENARIOS = {
         "modes": ["fifo", "veriqos", "veriqos_low", "veriqos_intent_low"],
         "events": [(0, "game"), (5, "download"), (25, "wan 1 0.5"), (55, "wan 10 3")],
         "household": True, "video": True, "video_kbit": 360, "video_fps": 15, "video_size": 1000,
+    },
+    "cloudgame": {
+        "about": ("Cloud game + download on ONE laptop (12 Dec gateway test cg20-5a, emulated): 20/3 Mbit/s plan; an "
+                  "8 Mbit/s UDP video stream to the laptop that does NOT slow down (worst case: a real cloud game adapts "
+                  "somewhat) from 0 s; the same laptop downloads (4 TCP streams) from 3 s; the line drops to 5 Mbit/s at "
+                  "20 s and comes back to 20 at 40 s. VeriQoS as on the gateway: ICMP speed checker (no burst server), "
+                  "floor 1 Mbit/s. Question: does the limit get back up after the line returns?"),
+        "plan": (20, 3), "duration": 70,
+        "modes": ["cake_static", "veriqos_icmp_low"],
+        "events": [(0, "cloudgame"), (3, "sync"), (20, "wan 5 3"), (40, "wan 20 3")],
+    },
+    "cloudgame_short": {
+        "about": ("Same as cloudgame, squeezed for sandboxes that stop every process after ~45 s: game stream from 0 s, "
+                  "laptop download from 1 s, line 20 -> 5 at 8 s, back to 20 at 16 s, end at 32 s"),
+        "plan": (20, 3), "duration": 32,
+        "modes": ["cake_static", "veriqos_icmp_low"],
+        "events": [(0, "cloudgame"), (1, "sync"), (8, "wan 5 3"), (16, "wan 20 3")],
     },
     "line1": {
         "about": ("Steady 1 Mbit/s line (the planned gateway demo): VeriQoS fixed at 0.85 / 2.5 Mbit/s like the Test "
@@ -348,7 +374,7 @@ def one_run(sc_name, sc, mode, rundir):
             bg("vq-home", ["python3", PROBE, "call", "--dst", SRV6 if sc.get("ipv6") else SRV4,
                            "--src", CALL6 if sc.get("ipv6") else CALL4, "--duration", str(D),
                            "--interval", str(prm["voice_interval"]), "--size", str(prm["voice_size"]),
-                           "--out", os.path.join(rundir, "call.csv")])]
+                           "--out", os.path.join(rundir, "call.csv"), "--live", os.path.join(rundir, "call_live.csv")])]
     if sc.get("video") and not sc.get("video_at"):
         meas.append(bg("vq-home", ["python3", PROBE, "video", "--dst", SRV4, "--src", CALL4,
                                    "--kbit", str(prm["video_kbit"]), "--fps", str(prm["video_fps"]),
@@ -371,6 +397,10 @@ def one_run(sc_name, sc, mode, rundir):
                                        "--kbit", str(prm["video_kbit"]), "--fps", str(prm["video_fps"]),
                                        "--size", str(prm["video_size"]), "--duration", str(D - t - 1),
                                        "--out", os.path.join(rundir, "video.csv")]))
+        elif what == "cloudgame":          # cloud-game stand-in: unresponsive 8 Mbit/s UDP video down to the laptop
+            extra.append(bg("vq-home", ["iperf3", "-c", SRV4, "-B", CALL4, "-p", "5203", "-u", "-R", "-b", "8M",
+                                        "-l", "1200", "-t", str(D - t - 1), "-i", "1", "-J"],
+                            out=os.path.join(rundir, "iperf3_game.json")))
         elif what == "kill-controller":    # simulate a crash: no clean shutdown, no goodbye
             if ctrl and ctrl.poll() is None:
                 subprocess.run(["pkill", "-9", "-f", CTRL])
@@ -393,7 +423,8 @@ def one_run(sc_name, sc, mode, rundir):
         elif what == "game" and sc.get("household"):   # games console: 60 small packets a second, both ways
             extra.append(bg("vq-home", ["python3", PROBE, "call", "--dst", SRV4, "--src", GAME4, "--port", "9001",
                                         "--interval", f"{1 / GAME_HZ:.4f}", "--size", str(GAME_SIZE),
-                                        "--duration", str(D - t), "--out", os.path.join(rundir, "game.csv")]))
+                                        "--duration", str(D - t), "--out", os.path.join(rundir, "game.csv"),
+                                        "--live", os.path.join(rundir, "game_live.csv")]))
         elif what == "tvs":            # three TVs, each fetching a 4 s video chunk every 4 s
             for i, ip in enumerate(TV4, 1):
                 extra.append(bg("vq-home", ["python3", PROBE, "tv", "--dst", SRV4, "--src", ip,

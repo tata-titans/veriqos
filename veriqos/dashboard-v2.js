@@ -523,8 +523,8 @@ function setupControls() {
 }
 
 // ---------------------------------------------------------------- comparison (baseline vs VeriQoS, from A/B test runs)
-const ARM = {off: ["Off", "--ink2"], rules: ["Rules", "--down"], ml: ["ML", "--good"], auto: ["Auto", "--down"], prio: ["+ priority", "--up"]};
-const ARM_LONG = {off: "VeriQoS off (normal router queue)", rules: "VeriQoS, rules classifier", ml: "VeriQoS, ML classifier",
+const ARM = {off: ["Off", "--ink2"], cake: ["Plain CAKE", "--warn"], rules: ["Rules", "--down"], ml: ["ML", "--good"], auto: ["Auto", "--down"], prio: ["+ priority", "--up"]};
+const ARM_LONG = {off: "VeriQoS off (normal router queue)", cake: "Plain CAKE, fixed limit (no VeriQoS)", rules: "VeriQoS, rules classifier", ml: "VeriQoS, ML classifier",
   auto: "VeriQoS, automatic protection", prio: "VeriQoS + 'prioritise my call'"};
 // [column, title, unit, lower is better?, what it is, 1 = in the main grid (the rest fold under "More metrics")]
 const CMP = [

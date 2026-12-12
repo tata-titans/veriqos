@@ -417,6 +417,30 @@ def report_live(root, runs_by_mode):
                        full_mbit=plan, low_mbit=low, extra_md=note)
 
 
+def report_call_dl(root, runs_by_mode):
+    """The brief's first scenario (Evaluator page, Test 1): a big download starts during a video call, steady line."""
+    any_run = next(iter(runs_by_mode.values()))[0]
+    D = any_run["meta"]["duration"]
+    t_dl = event_time(any_run, "download") or 10
+    metrics = [
+        ("Call extra delay p95, before the download (ms)", lambda r: added_p95(r, 2, t_dl), "{:.0f}"),
+        ("Call extra delay p95, during the download (ms)", lambda r: added_p95(r, t_dl + 5, D - 2), "{:.0f}"),
+        ("Call packets >15 ms late, during the download (%)", lambda r: late_pct(r, t_dl + 5, D - 2), "{:.1f}"),
+        ("Call packets lost (%)", lambda r: loss_pct(r, t_dl, D), "{:.1f}"),
+        ("Video-call packets, delay p95 during the download (ms)", lambda r: video_p95(r, t_dl + 5, D - 2), "{:.0f}"),
+        ("Video-call packets lost (%)", video_loss, "{:.1f}"),
+        ("Download (Mbit/s)", lambda r: mbit(r, t_dl + 5, D - 2), "{:.1f}"),
+        ("Controller CPU (% of 1 core)", lambda r: r.get("cpu"), "{:.1f}"),
+    ]
+    return table_report(root, runs_by_mode, metrics, "a big download starts during a video call", any_run, extra_md=[
+        "'Extra delay' = call delay minus the line's normal delay (lowest 1% of call delays in that run, about the "
+        "20 ms round trip of the emulated line).\n",
+        f"The download starts at {t_dl:.0f} s; 'during the download' counts from {t_dl + 5:.0f} s (TCP has ramped up) "
+        "until 2 s before the end.\n"],
+        fig=lambda: fig_timeline(runs_by_mode, os.path.join(root, "timeline.png"),
+                                 "A work call when a big download starts (steady line)"))
+
+
 def report_drop(root, runs_by_mode, extra_metrics=(), title=None, drop_ev="wan 20", back_ev="wan 100",
                 full_mbit=None, low_mbit=20, extra_md=()):
     any_run = next(iter(runs_by_mode.values()))[0]
@@ -1114,7 +1138,7 @@ def main():
     if not runs_by_mode:
         sys.exit("no finished runs found in " + root)
     sc = next(iter(runs_by_mode.values()))[0]["meta"]["scenario"]
-    hdr, rows, md = {"drop": report_drop, "rollback": report_rollback, "intent": report_intent,
+    hdr, rows, md = {"drop": report_drop, "call_dl": report_call_dl, "rollback": report_rollback, "intent": report_intent,
                      "guard": report_guard, "greedy": report_greedy, "idle": report_idle,
                      "classify": report_classify, "greedy_up": report_greedy_up,
                      "household": report_household, "detect": report_intent, "detect_late": report_intent, "crash": report_crash,

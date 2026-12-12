@@ -324,13 +324,19 @@ class DatasetRecorder:
         now = self.clock()
         with self.lock:
             active = [s.public(now) for s in self.active.values()]
-            recent = [dict(p) for p in self.recent[:200]]
+            recent = [dict(p) for p in self.recent[:200]]      # the table shows the newest 200
+            every = [dict(p) for p in self.recent]             # the totals count every saved session
             gaps = {ip: round(t + QUIET_GAP_S - now, 1) for ip, t in self.last_end.items() if t + QUIET_GAP_S > now}
-        good = [p for p in recent if p["result"] == "ok"]
-        totals = {"all": dict.fromkeys(TARGET_SESSIONS, 0), "lockbox": dict.fromkeys(TARGET_SESSIONS, 0)}
+        good = [p for p in every if p["result"] == "ok"]
+        totals = {"all": dict.fromkeys(TARGET_SESSIONS, 0), "lockbox": dict.fromkeys(TARGET_SESSIONS, 0),
+                  "seconds": dict.fromkeys(TARGET_SESSIONS, 0.0)}   # recorded time per label (the page shows hours)
         for p in good:
             if p["label"] in totals["all"]:
                 totals["all"][p["label"]] += 1
+                try:
+                    totals["seconds"][p["label"]] += max(0.0, float(p["end"]) - float(p["start"]))
+                except (TypeError, ValueError):
+                    pass
                 if p["lockbox"]:
                     totals["lockbox"][p["label"]] += 1
         return {"available": not self.error, "error": self.error, "last_error": self.last_error, "dir": self.dir, "active": active,

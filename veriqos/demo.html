@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriQoS demo tests</title>
+<style>
+:root {
+  --bg: #f6f6f3; --card: #ffffff; --ink: #141413; --ink2: #5c5b57; --line: #e4e3df;
+  --accent: #2a78d6; --good: #138a5e; --warn: #b7791f; --bad: #c93b3b; --chip: #efeee9;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151514; --card: #1e1e1c; --ink: #f2f1ec; --ink2: #a3a29c; --line: #34332f;
+          --accent: #6aa6f0; --good: #3dbb8a; --warn: #e0a640; --bad: #f07070; --chip: #2a2a27; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+header h1 { font-size: 18px; margin: 0; }
+header .site { color: var(--ink2); }
+header .site { margin-left: auto; }
+.appnav { display: inline-flex; gap: 3px; padding: 3px; background: var(--chip); border-radius: 10px; max-width: 100%; overflow-x: auto; }
+.appnav a { padding: 6px 14px; border-radius: 8px; color: var(--ink2); text-decoration: none; font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+.appnav a:hover { color: var(--ink); }
+.appnav a[aria-current=page] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+a { color: var(--accent); }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 8px; }
+.muted { color: var(--ink2); } .small { font-size: 12px; }
+.ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px 14px; margin-bottom: 12px; }
+label.f { display: grid; gap: 4px; font-size: 12px; color: var(--ink2); }
+select, input[type=text], input[type=number] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; min-width: 0; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
+.roles button { font: inherit; text-align: left; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; display: grid; gap: 2px; min-height: 64px; }
+.roles button:hover { border-color: var(--accent); }
+.roles button.on { border: 2px solid var(--accent); padding: 11px; }
+.roles button b { font-size: 15px; }
+.roles button span { font-size: 12px; color: var(--ink2); }
+button.act { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+a.act { text-decoration: none; display: inline-block; }
+button.act.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.act.badbtn { color: var(--bad); }
+button.act:disabled { opacity: .45; cursor: not-allowed; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.headline { font-size: 20px; font-weight: 650; }
+.clock { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.bar { height: 8px; background: var(--chip); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+.bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .5s; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; white-space: nowrap; }
+.tag.scored { color: var(--good); } .tag.settle { color: var(--warn); }
+.live { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-top: 12px; }
+.live div { background: var(--chip); border-radius: 8px; padding: 8px 10px; }
+.live b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.note { background: var(--chip); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+code { background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; display: grid; gap: 4px; min-width: 0; }
+legend { font-size: 12px; color: var(--ink2); padding: 0 4px; }
+.olgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+.rate { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px 14px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font: inherit; min-width: 40px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+ul.lines { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+ul.lines li { padding: 8px 10px; background: var(--chip); border-radius: 8px; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--ink2); font-weight: 600; font-size: 12px; }
+pre.log { white-space: pre-wrap; font-size: 12px; color: var(--ink2); margin: 6px 0 0; max-height: 220px; overflow: auto; }
+#msg, #rmsg, #umsg { min-height: 18px; margin-top: 8px; }
+table.hist td { vertical-align: top; min-width: 90px; }
+table.hist td:nth-child(2) { min-width: 150px; }
+table.hist td:nth-child(3), table.hist td:nth-child(4), table.hist td:nth-child(6) { min-width: 170px; }
+table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; font-weight: 700; color: var(--accent); }
+.pill { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 9px; font-size: 11px; background: var(--chip); }
+.pill.k-real { background: rgba(19, 138, 94, .18); } .pill.k-lab { background: rgba(42, 120, 214, .18); }
+.pill.k-offline { background: rgba(183, 121, 31, .18); }
+.alerts { border: 2px solid var(--bad); }
+.alerts ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 16px; font-weight: 600; color: var(--bad); }
+.players, .lobby { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin: 10px 0; }
+.pl { background: var(--chip); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.demo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+a.tcard { display: grid; gap: 8px; align-content: start; padding: 18px 20px; border-radius: 16px; border: 1px solid var(--line);
+  background: var(--glass, var(--card)); color: var(--ink); text-decoration: none; min-height: 210px; transition: border-color .15s, transform .15s; }
+a.tcard:hover, a.tcard:focus-visible { border-color: var(--accent); transform: translateY(-2px); }
+a.tcard .num { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+a.tcard h3 { margin: 0; font-size: 20px; }
+a.tcard p { margin: 0; color: var(--ink2); font-size: 13.5px; }
+a.tcard .vs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+a.tcard .go { margin-top: auto; font-weight: 650; color: var(--accent); }
+.intro { color: var(--ink2); margin: 0; max-width: 900px; }
+</style>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body class="has-side">
+<aside class="side">
+  <h1>VeriQoS</h1>
+  <nav class="appnav" aria-label="Pages"><a href="/" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a><a href="/demo" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx='12' cy='12' r='9'/><path d='M10 8.5v7l6-3.5z'/></svg></span>Demo test</a></nav>
+</aside>
+<header>
+  <span class="site">Demo test: the case brief's three scenarios and cloud gaming, normal router vs VeriQoS</span>
+</header>
+<main>
+  <section class="card">
+    <h2>Pick a test</h2>
+    <p class="intro small">Each test runs the same traffic with a normal router and with VeriQoS, round by round, and
+      shows the comparison when it ends. Tests 1 to 3 are the case brief's scenarios (LAB = emulated line, REAL =
+      devices on VeriQoS-Lab). Test 4 is real cloud gaming on the gateway.</p>
+  </section>
+  <div class="demo">
+    <a class="tcard" href="/evaluate?test=t1">
+      <span class="num">Test 1 · brief</span>
+      <h3>Download starts during a video call</h3>
+      <p>A big download starts mid-call. A normal router lets the queue grow and the call stutters; VeriQoS keeps the
+        call's delay low and the download still runs.</p>
+      <div class="vs"><span class="tag">Normal router</span><span class="tag">VeriQoS</span><span class="tag">LAB + REAL</span></div>
+      <span class="go">Open test →</span>
+    </a>
+    <a class="tcard" href="/evaluate?test=t2">
+      <span class="num">Test 2 · brief</span>
+      <h3>Internet speed drops mid-call</h3>
+      <p>The line falls from fast to slow during a call. VeriQoS notices the drop and lowers its limit, instead of
+        letting a large queue build.</p>
+      <div class="vs"><span class="tag">Normal router</span><span class="tag">Plain CAKE</span><span class="tag">VeriQoS</span><span class="tag">LAB + REAL</span></div>
+      <span class="go">Open test →</span>
+    </a>
+    <a class="tcard" href="/evaluate?test=t3">
+      <span class="num">Test 3 · brief</span>
+      <h3>Three TVs stream while a game needs low lag</h3>
+      <p>Three video streams fill the line while a game plays. VeriQoS keeps the game responsive and shares the rest
+        fairly between the TVs.</p>
+      <div class="vs"><span class="tag">Normal router</span><span class="tag">VeriQoS</span><span class="tag">LAB + REAL</span></div>
+      <span class="go">Open test →</span>
+    </a>
+    <a class="tcard" href="/cloudgame">
+      <span class="num">Test 4 · real devices</span>
+      <h3>Cloud gaming while the line drops</h3>
+      <p>Each player streams a cloud game with a download running beside it, while the line drops 50 → 10 → 50 Mbit/s.
+        Shows game lag, frozen picture and what VeriQoS detects on each device.</p>
+      <div class="vs"><span class="tag">No QoS</span><span class="tag">Plain CAKE</span><span class="tag">VeriQoS</span><span class="tag">VeriQoS + ML</span></div>
+      <span class="go">Open test →</span>
+    </a>
+  </div>
+</main>
+</body>
+</html>

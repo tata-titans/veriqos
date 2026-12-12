@@ -1,0 +1,12 @@
+{
+  "_about": "Lab, VeriQoS as on the gateway laptop (12 Dec cloud-game test): ICMP timestamp reflector (no own echo server, no speed bursts), nftables marking, and a low floor (min_down 1, floor_of_start 0.05) so it can follow a 20 -> 5 drop.",
+  "name": "lab-realmode-lowfloor",
+  "plan_down_mbit": 100, "plan_up_mbit": 20,
+  "min_down_mbit": 1.0, "min_up_mbit": 0.9, "floor_of_start": 0.05,
+  "down_dev": "lan0", "up_dev": "wan0", "lan_dev": "lan0",
+  "lan_prefixes": ["10.0.1.0/24", "fd00:1::/64"],
+  "probe": {"mode": "icmp", "reflectors": ["198.51.100.10"]},
+  "marker": "nft",
+  "detect": {"enabled": true, "auto_protect": false},
+  "state_dir": "/run/veriqos"
+}
