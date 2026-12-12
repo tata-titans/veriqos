@@ -66,11 +66,11 @@ ONE_RUNNING_PCT = 80.0     # a phase counts only if the laptop's download/upload
 ONE_RUNNING_MBIT = 0.2     # ...at >= 0.2 Mbit/s in that second
 ONE_QUIC_MBIT = 0.5        # a prio phase with >= 0.5 Mbit/s of QUIC (UDP 443) on the laptop: download was boosted too
 ONE_GUARD_RATIO = 0.5      # guardrail: the laptop's download/upload keeps >= 50% of what it had with plain CAKE
-ROLE_ORDER = ["call", "p1", "p2", "game", "stream", "bulk", "others"]
+ROLE_ORDER = ["call", "p1", "p2", "p3", "p4", "game", "stream", "stream2", "stream3", "bulk", "others"]
 # Two-player cloud game test (docs/CLOUD_GAME_2P_TEST.md, fixed 12 Dec 2026 before any data): two devices, each
 # playing a cloud game (WebRTC in Chrome) with a background download. The one-laptop rule above, applied to each
 # player's game in each round: every (round, player) is one comparison of a VeriQoS setup with plain CAKE.
-PLAYER_NAME = {"p1": "Player 1", "p2": "Player 2"}
+PLAYER_NAME = {"p1": "Player 1", "p2": "Player 2", "p3": "Player 3", "p4": "Player 4"}
 HIDDEN_WARN_PCT = 10.0     # a player's test page hidden for >= 10% of a phase's scored time: warned (not left out)
 
 
@@ -464,6 +464,13 @@ def phase_metrics(run, ph):
         tot = [x["udp_kbps"] + x["tcp_kbps"] for x in pf]
         if sum(tot) > 0:
             m[f"{p}.udp_share_pct"] = r(100.0 * sum(x["udp_kbps"] for x in pf) / sum(tot), 1)
+        gm = [x["game"]["label"] for x in pf if x.get("game")]     # what the detector called the game's stream
+        if gm:
+            m[f"{p}.game_seen_pct"] = r(100.0 * sum(lab == "interactive" for lab in gm) / len(gm), 1)
+            m[f"{p}.game_rt_pct"] = r(100.0 * sum(lab in ("interactive", "video_call") for lab in gm) / len(gm), 1)
+        dl = [x["dl"] for x in pf if x.get("dl")]
+        if dl:
+            m[f"{p}.dl_seen_pct"] = r(100.0 * sum(lab == "bulk" for lab in dl) / len(dl), 1)
     lim = [s["limits_mbit"]["down"] for s in smp if (s.get("limits_mbit") or {}).get("down") is not None]
     pol = [s.get("policy") or {} for s in smp]
     if lim and not any(p.get("experiment") == "none" for p in pol):
@@ -537,6 +544,9 @@ LABELS = {
     "ul_on_pct": ("upload running (in-browser)", "% of scored s", None),
     "quic_med_mbit": ("QUIC (UDP 443) traffic on the call laptop, median", "Mbit/s", None),
     "page_hidden_pct": ("test page hidden (Chrome may slow it)", "% of scored time", "lower"),
+    "game_seen_pct": ("game detected as a game", "% of samples", "higher"),
+    "game_rt_pct": ("game detected as real-time (game or call)", "% of samples", "higher"),
+    "dl_seen_pct": ("download detected as a download", "% of samples", "higher"),
     "udp_share_pct": ("share of the call laptop's traffic on UDP", "%", None),
     "gw_down_med_mbit": ("gateway-seen download, median", "Mbit/s", "higher"),
     "gw_down_p10_mbit": ("gateway-seen download, p10", "Mbit/s", "higher"),

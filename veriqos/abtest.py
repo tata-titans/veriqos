@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import statistics
 import threading
 import time
 import types
@@ -53,8 +54,8 @@ ONE_LAPTOP_ACTS = ("download", "upload", "youtube")   # besides the call; the pa
 LINE_STEPS = "0:20,60:3,120:20"    # line-drop default (docs/LINE_DROP_TEST.md): 2.5-minute phases, 20 -> 3 -> 20
 # Two-player cloud game test (docs/CLOUD_GAME_2P_TEST.md): Player 1 and Player 2 each play a cloud game in Chrome
 # (WebRTC) while their /cloudgame page runs a background download; the line steps 50 -> 10 -> 50 in every phase.
-PLAYERS = ("p1", "p2")
-PLAYER_NAME = {"p1": "Player 1", "p2": "Player 2"}
+PLAYERS = ("p1", "p2", "p3", "p4")          # the page shows Player 1 and adds more with "Add player"
+PLAYER_NAME = {"p1": "Player 1", "p2": "Player 2", "p3": "Player 3", "p4": "Player 4"}
 CG_ARMS = ("off", "cake", "auto", "ml")       # no router QoS, plain CAKE (fixed), VeriQoS autorate, + automatic protection
 CG_ACTS = ("download", "youtube")             # besides the game; the page runs the download itself
 CG_STEPS = "0:50,60:10,120:50"
@@ -99,6 +100,7 @@ class AbTest:
         self.writers = {}            # role -> csv file handle (probe-<role>-web.csv)
         self.obs = {}                # phase -> {field: value}
         self.log_lines = []
+        self._cmp_cache, self._cmp_lock = {}, threading.Lock()   # cloud game comparisons (dumps are slow to read)
         self.lobby = {}              # cloud game test: player -> {"ip", "acts", "t"}: devices that joined on /cloudgame
 
     # ---------------------------------------------------------------- files
@@ -149,17 +151,16 @@ class AbTest:
                 lobby = {p: dict(v) for p, v in self.lobby.items()}
             devices = {p: devices.get(p) or (lobby.get(p) or {}).get("ip") for p in PLAYERS}
             devices = {p: ip for p, ip in devices.items() if ip}
-            miss = [PLAYER_NAME[p] for p in PLAYERS if p not in devices]
-            if miss:
-                return 400, {"error": f"{' and '.join(miss)} has not joined: open http://10.42.0.1:8080/cloudgame on "
-                                      f"that device and tap {' / '.join(miss)}"}
+            if not devices:
+                return 400, {"error": "no player has joined yet: open http://10.42.0.1:8080/cloudgame on each gaming "
+                                      "device and tap its Player button"}
             want = body.get("arms") or arms
             if not isinstance(want, list) or any(x not in CG_ARMS for x in want) or "cake" not in want \
                     or not any(x in ("auto", "ml") for x in want):
                 return 400, {"error": "keep Plain CAKE and at least one VeriQoS setup (VeriQoS is compared with plain CAKE)"}
             arms = [x for x in CG_ARMS if x in want]
             given = body.get("player_activities") or {}
-            for p in PLAYERS:
+            for p in devices:
                 got = given.get(p) if isinstance(given.get(p), list) else (lobby.get(p) or {}).get("acts") or []
                 pacts[p] = ["game"] + [x for x in CG_ACTS if x in got]
         elif "call" not in devices:
@@ -214,7 +215,7 @@ class AbTest:
             fixed_low=fixed_low, fixed_mid=fixed_mid, line_steps=steps, wan_cap=self.wan_cap,
             line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None,
             same_device=one or cg, activities=["call"] + acts if one else [],
-            players=list(PLAYERS) if cg else [], player_activities=pacts)
+            players=list(devices) if cg else [], player_activities=pacts)
         api = O.Api(self.api_url, timeout=10)
         roles = O.parse_devices(a.device)
         try:
@@ -251,7 +252,7 @@ class AbTest:
                "stop": threading.Event(), "n_phases": rounds * len(arms), "record": record, "apps": apps, "names": names,
                "rec": [], "rec_live": {}, "activities": acts,
                # cloud game test: players, their activities, live download/page checks, uploaded dumps
-               "players": list(PLAYERS) if cg else [], "player_acts": pacts, "dl_seen": {}, "page": {},
+               "players": list(devices) if cg else [], "player_acts": pacts, "dl_seen": {}, "page": {},
                "checks": [], "dumps": {}}
         with self.lock:
             self.run, self.writers, self.obs, self.log_lines = run, {}, {}, []
@@ -343,15 +344,15 @@ class AbTest:
                 f.write(json.dumps(row) + "\n")
         except OSError:
             pass
-        self._log(f"phase {idx} start check: " + ("; ".join(probs) if probs else "both players' downloads running"))
+        self._log(f"phase {idx} start check: " + ("; ".join(probs) if probs else "every player's download running"))
 
     def join(self, ip, body):
-        """Cloud game page: this device is Player 1 or Player 2 (body {"role": p1|p2|"leave", "activities": [...]})."""
+        """Cloud game page: this device is Player 1..4 (body {"role": p1..p4|"leave", "activities": [...]})."""
         if not ip:
             return 400, {"error": "this device is not on VeriQoS-Lab (the gateway sees no home address)"}
         role = body.get("role")
         if role not in PLAYERS + ("leave",):
-            return 400, {"error": "role must be p1, p2 or leave"}
+            return 400, {"error": "role must be p1, p2, p3, p4 or leave"}
         acts = [x for x in CG_ACTS if x in (body.get("activities") or [])]
         with self.lock:
             for p in [p for p, v in self.lobby.items() if v["ip"] == ip and p != role]:
@@ -542,12 +543,33 @@ class AbTest:
                 w.writerow(row)
         self._own(path)
 
-    def upload(self, role, data, tag=None):
+    def _past_run(self, name):
+        """A finished cloud game run on disk, for a late dump from the Results list: a stand-in run dict."""
+        if not name or "/" in name or name.startswith(".") or not name.startswith("test-"):
+            return None
+        d = os.path.join(self.base, name)
+        try:
+            with open(os.path.join(d, "setup.json")) as f:
+                players = json.load(f).get("players") or []
+        except (OSError, ValueError, AttributeError):
+            return None
+        if not players:
+            return None
+        return {"dir": d, "name": name, "state": "done", "players": list(players), "dumps": {}, "past": True}
+
+    def upload(self, role, data, tag=None, run_name=None):
         """The call's chrome://webrtc-internals dump (raw bytes). Cloud game test: each player's dump of each round,
-        kept side by side as webrtc-<player>-<tag>.txt (a dump holds only the last ~16 minutes)."""
+        kept side by side as webrtc-<player>-<tag>.txt (a dump holds only the last ~16 minutes). run_name: a
+        finished cloud game run from the Results list (its report and comparison are rebuilt)."""
         run = self._run_for_writes()
+        if run_name and not (run and run["name"] == run_name):
+            run = self._past_run(run_name)
+            if not run:
+                return 404, {"error": "no such cloud game run"}
         if not run:
             return 409, {"error": "no test yet"}
+        if run_name and run.get("state") in ("starting", "running"):
+            return 409, {"error": "this test is still running: upload its game stats when it ends"}
         if role not in ROLES:
             return 400, {"error": f"role must be one of {', '.join(ROLES)}"}
         if not data or len(data) > MAX_UPLOAD:
@@ -561,13 +583,18 @@ class AbTest:
             except zlib.error:
                 return 400, {"error": "the compressed dump is damaged: download it again"}
         try:
-            json.loads(data.decode("utf-8", "replace"))
+            doc = json.loads(data.decode("utf-8", "replace"))
         except ValueError:
             return 400, {"error": "not a webrtc-internals dump (expected the JSON file from 'Create dump')"}
+        if run.get("players") and isinstance(doc, dict) and not any(
+                (pc or {}).get("stats") for pc in (doc.get("PeerConnections") or {}).values()):
+            return 400, {"error": "this dump holds no game connection (empty stats): save it again from the "
+                                  "chrome://webrtc-internals window while the game's tab is still open"}
+        del doc
         name = f"webrtc-{role}.txt"
         if run.get("players"):
             if role not in run["players"]:
-                return 400, {"error": "this test's dumps come from Player 1 or Player 2"}
+                return 400, {"error": "this test's players are " + ", ".join(PLAYER_NAME.get(p, p) for p in run["players"])}
             tag = slug(tag or time.strftime("%H%M%S"), 16)
             name = f"webrtc-{role}-{tag}.txt"
             if os.path.exists(os.path.join(run["dir"], name)):     # the same round twice: keep both
@@ -577,14 +604,17 @@ class AbTest:
         with open(path, "wb") as f:
             f.write(data)
         self._own(path)
-        if run.get("players"):
+        if run.get("players") and not run.get("past"):
             with self.lock:
                 run["dumps"].setdefault(role, []).append({"tag": tag, "file": name, "kb": len(data) // 1024,
                                                           "t": round(self.clock(), 1)})
         self._log(f"WebRTC dump saved for {PLAYER_NAME.get(role, role)} as {name} ({len(data) // 1024} KB)")
         if run["state"] in ("done", "stopped"):
             self.build_report(run)
-        return 200, {"status": "saved", "bytes": len(data)}
+            with self._cmp_lock:
+                self._cmp_cache.pop(run["name"], None)
+        return 200, {"status": "saved", "bytes": len(data), "file": name,
+                     "report": (run.get("report") or {}).get("lines") or []}
 
     # ---------------------------------------------------------------- results
     def build_report(self, run):
@@ -608,7 +638,8 @@ class AbTest:
     def runs(self):
         out = []
         try:
-            names = sorted((n for n in os.listdir(self.base) if n.startswith(("test-", "intent-ab-"))), reverse=True)
+            names = sorted((n for n in os.listdir(self.base) if n.startswith(("test-", "intent-ab-"))),
+                           key=lambda n: (n[-15:], n), reverse=True)      # newest first: names end in YYYYMMDD-HHMMSS
         except OSError:
             names = []
         for n in names[:20]:
@@ -621,7 +652,15 @@ class AbTest:
                         if ln.startswith("**Primary"):
                             head = ln.strip().replace("**", "")
                             break
-            out.append({"name": n, "report": os.path.exists(rep), "primary": head})
+            row = {"name": n, "report": os.path.exists(rep), "primary": head}
+            try:                           # the cloud game page lists its own runs with name, players and start time
+                with open(os.path.join(d, "setup.json")) as f:
+                    su = json.load(f)
+                row.update(network=su.get("network"), started=su.get("started_local"),
+                           players=su.get("players") or [], arms=su.get("arms") or [])
+            except (OSError, ValueError, AttributeError):
+                pass
+            out.append(row)
         return out
 
     def zip_bytes(self, name):
@@ -701,7 +740,64 @@ class AbTest:
         except OSError:
             pass
         arms = [a for a in ("off", "cake", "rules", "ml", "auto", "prio") if any(r["arm"] == a for r in rows)]
-        return 200, {"name": name, "arms": arms, "rows": rows, "setup": setup, "notes": notes, "report": lines}
+        out = {"name": name, "arms": arms, "rows": rows, "setup": setup, "notes": notes, "report": lines}
+        try:
+            with open(os.path.join(d, "setup.json")) as f:
+                s = json.load(f)
+        except (OSError, ValueError):
+            s = {}
+        if s.get("players"):          # cloud game test: lag and download through a phase, per setup, for the charts
+            out["players"] = s["players"]
+            out["started"] = s.get("started_local")
+            out["fixed"] = (s.get("args") or {}).get("fixed")
+            out["dumps"] = sorted(n for n in os.listdir(d) if n.startswith("webrtc-"))
+            try:
+                out.update(self._cg_series(d))
+            except Exception as e:     # noqa: BLE001  (the table still shows without the charts)
+                out["series_error"] = f"{type(e).__name__}: {e}"
+        return 200, out
+
+    def _cg_series(self, d, bin_s=5.0):
+        """Cloud game run: per setup, the median game delay (each player's WebRTC round trip) and the players'
+        total download (gateway) in 5-s steps through a phase, over every phase of that setup. Cached until a
+        file in the run folder changes (a late dump)."""
+        key = os.path.basename(d)
+        stamp = max((os.path.getmtime(os.path.join(d, n)) for n in os.listdir(d)), default=0.0)
+        with self._cmp_lock:
+            hit = self._cmp_cache.get(key)
+            if hit and hit[0] == stamp:
+                return hit[1]
+        run = R.load_run(d)
+        players = run["setup"].get("players") or []
+        rtt, dl, steps, length = {}, {}, None, 0.0
+        for ph in run["phases"] or []:
+            t0, t1, arm = ph.get("t_switch"), ph.get("t_end"), ph.get("arm")
+            if t0 is None or t1 is None:
+                continue
+            length = max(length, t1 - t0)
+            if steps is None and ph.get("line_steps"):
+                steps = [[x.get("at_s"), x.get("mbit")] for x in ph["line_steps"] if isinstance(x, dict)]
+            for p in players:
+                g = run["webrtc"].get(p)
+                for t, v in (R.webrtc_rtt_series(g, t0, t1) if g else []):
+                    rtt.setdefault(arm, {}).setdefault(int((t - t0) // bin_s), []).append(v)
+            for smp in run["samples"]:
+                if smp.get("phase") != ph.get("phase") or not t0 <= smp.get("t", 0) < t1:
+                    continue
+                tot = [((smp.get("roles") or {}).get(p) or {}).get("down_mbit") for p in players]
+                tot = [x for x in tot if isinstance(x, (int, float))]
+                if tot:
+                    dl.setdefault(arm, {}).setdefault(int((smp["t"] - t0) // bin_s), []).append(sum(tot))
+
+        def line(acc):
+            return {arm: [[round(b * bin_s + bin_s / 2, 1), round(statistics.median(v), 1)]
+                          for b, v in sorted(bins.items()) if v] for arm, bins in acc.items()}
+        settle = (run["setup"].get("args") or {}).get("settle_s")
+        res = {"rtt_series": line(rtt), "dl_series": line(dl), "line_steps": steps or [],
+               "phase_s": round(length), "settle_s": settle}
+        with self._cmp_lock:
+            self._cmp_cache[key] = (stamp, res)
+        return res
 
     def history(self):
         """The Test page's "Tests so far" table: every run analysed so far (veriqos/test_history.json, kept by hand)."""

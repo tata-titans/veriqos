@@ -277,6 +277,40 @@ def laptop_flows(flows, ips):
     return {k: round(v, 1) for k, v in out.items()}
 
 
+GAME_MIN_KBPS = 300.0     # a UDP flow this busy on a player's device is taken as the game's stream
+DL_MIN_KBPS = 1000.0      # TCP this busy on a player's device = its background download is running
+
+
+def player_view(flows, ips):
+    """Cloud game test: laptop_flows() plus what the detector says each player's device is doing (header fields
+    only): "game" = the busiest UDP flow (the game's stream) with its label and confidence, "dl" = the label carrying
+    most of the device's TCP, "labels" = kbit/s per label. Shown live on /cloudgame; the report counts how often
+    the game was called a game and the download a download."""
+    out = laptop_flows(flows, ips)
+    labels, udp, tcp = {}, [], {}
+    for f in flows:
+        if f.get("home") not in ips:
+            continue
+        k = float(f.get("kbit_s") or 0.0)
+        lab = str(f.get("shown_label") or f.get("label") or "unknown")
+        labels[lab] = labels.get(lab, 0.0) + k
+        if f.get("proto") == "udp":
+            udp.append(f)
+        elif f.get("proto") == "tcp":
+            tcp[lab] = tcp.get(lab, 0.0) + k
+    out["labels"] = {k: round(v, 1) for k, v in labels.items()}
+    g = max(udp, key=lambda f: float(f.get("kbit_s") or 0.0), default=None)
+    if g is not None and float(g.get("kbit_s") or 0.0) >= GAME_MIN_KBPS:
+        ml = g.get("shown_ml") or g.get("ml") or {}
+        conf = ml.get("conf") if isinstance(ml, dict) and ml.get("conf") is not None else g.get("shown_confidence")
+        out["game"] = {"label": str(g.get("shown_label") or g.get("label") or "unknown"),
+                       "conf": round(float(conf), 2) if isinstance(conf, (int, float)) else None,
+                       "kbps": round(float(g.get("kbit_s") or 0.0), 1)}
+    if sum(tcp.values()) >= DL_MIN_KBPS:
+        out["dl"] = max(tcp.items(), key=lambda kv: kv[1])[0]
+    return out
+
+
 def role_rates(devices, roles):
     """/devices -> {role: rate dict} plus 'others' (every other device summed): extra load shows up."""
     out, other = {}, {"down_mbit": 0.0, "up_mbit": 0.0, "n_active": 0}
@@ -432,7 +466,7 @@ class Runner:
             try:
                 fl = self.api.get("/flows").get("flows", [])
                 if self.players:            # two-player cloud game test: each player's device on its own
-                    row["player_flows"] = {p: laptop_flows(fl, self.roles.get(p, [])) for p in self.players}
+                    row["player_flows"] = {p: player_view(fl, self.roles.get(p, [])) for p in self.players}
                 else:
                     row["laptop_flows"] = laptop_flows(fl, self.roles.get("call", []))
             except OSError as e:

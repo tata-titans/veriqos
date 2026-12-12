@@ -83,16 +83,42 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
 .alerts ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 16px; font-weight: 600; color: var(--bad); }
 .players, .lobby { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; margin: 10px 0; }
 .pl { background: var(--chip); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+header a.back { font-weight: 600; text-decoration: none; }
+.roles button.add { border-style: dashed; }
+.sees b { font-size: 14px !important; }
+.seesrow { margin-top: 4px; font-size: 12.5px; }
+.tag.seen-ok { background: rgba(1, 181, 116, .22); } .tag.seen-other { background: rgba(255, 181, 71, .22); }
+.runrow { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.runhead { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) auto; gap: 12px; align-items: center; }
+.runview { margin-top: 12px; display: grid; gap: 12px; }
+table.cmp td.num { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; }
+table.cmp td.best { color: var(--good); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+figure.chart { margin: 0; background: var(--chip); border-radius: 10px; padding: 10px 12px; }
+figure.chart figcaption { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+figure.chart svg { width: 100%; height: auto; display: block; }
+figure.chart .grid { stroke: var(--line); stroke-width: 1; }
+figure.chart .ax { fill: var(--ink2); font-size: 11px; }
+figure.chart .val { fill: var(--ink); font-size: 12px; font-weight: 700; }
+figure.chart .slow { fill: rgba(255, 92, 108, .12); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; }
+.legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.detect ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.upl { background: var(--chip); border-radius: 10px; padding: 10px 12px; }
+.upl select { width: auto; min-width: 140px; }
+@media (max-width: 700px) { .runhead { grid-template-columns: 1fr; } }
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
 <body class="has-side">
 <aside class="side">
   <h1>VeriQoS</h1>
-  <nav class="appnav" aria-label="Pages"><a href="/"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a><a href="/cloudgame" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='2' y='7' width='20' height='11' rx='4'/><path d='M7 11v3M5.5 12.5h3'/><circle cx='16' cy='11.5' r='.6'/><circle cx='18' cy='13.5' r='.6'/></svg></span>Cloud game test</a></nav>
+  <nav class="appnav" aria-label="Pages"><a href="/"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a><a href="/demo" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx='12' cy='12' r='9'/><path d='M10 8.5v7l6-3.5z'/></svg></span>Demo test</a></nav>
 </aside>
 <header>
-  <span class="site">Cloud game test: two players, game + download on each device</span>
+  <a href="/demo" class="back">← All demo tests</a>
+  <span class="site">Demo test 4: cloud gaming while the line drops, game + download on each device</span>
 </header>
 <main>
   <!-- 0. anything wrong right now: big and red, on every device -->
@@ -114,11 +140,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
     <h2>This device <span class="muted small" id="me-ip"></span></h2>
     <p class="small muted" style="margin:-4px 0 10px">On each gaming device: open this page in its own Chrome window,
       tap who you are, tick what runs besides the game, and leave the window open and visible until the test ends.</p>
-    <div class="roles" id="roles">
-      <button data-role="p1"><b>Player 1</b><span>Cloud game on this device + its background download.</span></button>
-      <button data-role="p2"><b>Player 2</b><span>Cloud game on this device + its background download.</span></button>
-      <button data-role="watch"><b>Just watching</b><span>Gateway laptop or a phone: status and start/stop only.</span></button>
-    </div>
+    <div class="roles" id="roles"></div>
     <div id="me-hint" class="small warn" style="margin-top:8px"></div>
     <div id="me-player" hidden>
       <div class="olgrid" style="margin-top:12px">
@@ -140,32 +162,9 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
         <div id="l-hop"><span class="small muted">Wi-Fi to the gateway</span><b>–</b></div>
         <div id="l-send"><span class="small muted">Sending to the gateway</span><b>–</b></div>
         <div id="l-vis"><span class="small muted">This window</span><b>–</b></div>
+        <div id="l-sees" class="sees"><span class="small muted">VeriQoS sees this device as</span><b>–</b></div>
       </div>
     </div>
-  </section>
-
-  <!-- 3. WebRTC dumps (players) -->
-  <section class="card" id="dump-card" hidden>
-    <h2>Game stats (WebRTC dumps) <span class="muted small" id="dump-who"></span></h2>
-    <div class="note small">
-      Chrome keeps only the last ~16 minutes of game stats, so save a dump <b>after every round</b>, not only at the end.
-      In the <code>chrome://webrtc-internals</code> window: open "Create a WebRTC-Internals dump" and click
-      "Download the 'webrtc-internals dump'". Do it in the first 45 s of a new round (that part is not scored) and once
-      more when the test is done. Upload each file here (now or after the test; several at once is fine).
-    </div>
-    <div class="btns"><input type="file" id="up-file" multiple><button class="act go" id="up-go">Upload</button></div>
-    <div id="umsg" role="status" class="small"></div>
-    <div class="small" id="dump-list"></div>
-  </section>
-
-  <!-- 4. note a problem -->
-  <section class="card" id="note-card" hidden>
-    <h2>Note a problem in this phase</h2>
-    <p class="small muted" style="margin:-4px 0 8px">A menu, a pause, a disconnect, the game restarting: write it down
-      as it happens. It is saved with the phase number and your player name.</p>
-    <div class="btns"><input type="text" id="note" maxlength="180" placeholder="e.g. paused in the menu for 20 s"
-      style="flex:1; min-width:220px"><button class="act" id="note-go">Save note</button></div>
-    <div id="nmsg" role="status" class="small"></div>
   </section>
 
   <!-- 5. set up and start (any device; usually the gateway laptop) -->
@@ -183,19 +182,20 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
       </fieldset>
       <div class="form" style="margin:0">
         <label class="f">Plain CAKE limit down, Mbit/s<input type="number" id="fx-down" value="42.5" min="1" step="0.5"></label>
-        <label class="f">Plain CAKE limit up, Mbit/s<input type="number" id="fx-up" value="1.5" min="0.2" step="0.1"></label>
+        <label class="f">Plain CAKE limit up, Mbit/s<input type="number" id="fx-up" value="5" min="0.2" step="0.1"></label>
         <label class="f">Line steps, second:Mbit/s<input type="text" id="steps" value="0:50,60:10,120:50" maxlength="60"></label>
-        <label class="f">Rounds<input type="number" id="rounds" value="2" min="1" max="12"></label>
+        <label class="f">Rounds<input type="number" id="rounds" value="1" min="1" max="12"></label>
         <label class="f">Minutes per phase<input type="number" id="phase-min" value="3" min="1" max="15" step="0.5"></label>
         <label class="f">Not scored at phase start, s<input type="number" id="settle" value="45" min="0" max="300"></label>
-        <label class="f">Run name<input type="text" id="network" value="cg50-10a" maxlength="24"></label>
+        <label class="f">Run name<input type="text" id="network" value="cg-demo" maxlength="24"></label>
       </div>
     </div>
     <div class="note small">
       Before you start: emulated line on at 50 on the gateway (<code>sudo WAN_DEV=&lt;phone&gt; tools/wan_cap.sh on 50</code>),
-      both players racing in their game, each player's <code>chrome://webrtc-internals</code> window open and visible.
-      The gateway steps the line 50 &rarr; 10 &rarr; 50 in every phase and starts both downloads by itself.
-      Xbox ends a session after about 30 minutes: keep one run under that (2 rounds of 4 setups x 3 min = 24 min).
+      every player racing in their game (not in a menu), each player's <code>chrome://webrtc-internals</code> window
+      open and visible. The gateway steps the line 50 &rarr; 10 &rarr; 50 in every phase and starts every player's
+      download by itself. Chrome keeps only about 16 minutes of game stats: keep a run under 15 minutes and save each
+      player's stats ONCE, after the run ends (then upload them in Results &rarr; View).
     </div>
     <div class="btns">
       <button class="act go" id="start">Start test</button>
@@ -209,10 +209,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
   <section class="card" id="res-card">
     <h2>Results</h2>
     <div id="res-now"></div>
-    <div class="tablewrap"><table>
-      <thead><tr><th>Run</th><th>Main result</th><th></th></tr></thead>
-      <tbody id="runs"><tr><td colspan="3" class="muted">No runs yet</td></tr></tbody>
-    </table></div>
+    <div id="runlist"><p class="muted">No cloud game runs yet.</p></div>
   </section>
 </main>
 
@@ -282,7 +279,7 @@ async function tick() {
     st = await r.json();
     postMessage({state: st});
   } catch (e) { postMessage({stateerr: String(e)}); return; }
-  const run = st.run, player = cfg.role === 'p1' || cfg.role === 'p2';
+  const run = st.run, player = /^p[1-4]$/.test(cfg.role);
   const live = run && run.preset === 'cloudgame2' && ['starting', 'running'].includes(run.state);
   const mine = !!(live && player && run.your_role === cfg.role);
   const acts = mine && run.players && run.players[cfg.role] ? run.players[cfg.role].acts : [];
@@ -309,9 +306,9 @@ onmessage = (ev) => {
     if (fresh) {
       timers.forEach(clearInterval); timers = [];
       if (dl && !dl.record) { dlStop(dl); dl = null; }
-      if (autoRun && m.role !== 'p1' && m.role !== 'p2') { dlStop(dl); dl = null; autoRun = null; }
+      if (autoRun && !/^p[1-4]$/.test(m.role)) { dlStop(dl); dl = null; autoRun = null; }
       timers.push(setInterval(tick, 2000));
-      if (m.role === 'p1' || m.role === 'p2') {
+      if (/^p[1-4]$/.test(m.role)) {
         timers.push(setInterval(() => { if (cfg.mine) timed(cfg.origin + '/abtest/ping', {}, 'hop', 'gateway'); }, 1000));
         timers.push(setInterval(() => { if (cfg.mine) timed(cfg.http, {mode: 'no-cors'}, 'http', 'internet'); }, 1000));
         timers.push(setInterval(() => { if (cfg.mine) rows.push([now(), 'hidden', 'page', hidden ? 1 : 0, 0, '']); }, 5000));
@@ -334,14 +331,18 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
-const NAME = {p1: 'Player 1', p2: 'Player 2', watch: 'Just watching'};
+const PLAYERS = ['p1', 'p2', 'p3', 'p4'];
+const NAME = {p1: 'Player 1', p2: 'Player 2', p3: 'Player 3', p4: 'Player 4', watch: 'Just watching'};
+const ARM_NAME = {off: 'No QoS', cake: 'Plain CAKE', auto: 'VeriQoS', ml: 'VeriQoS + ML'};
+const ARM_COLOR = {off: '#ff5c6c', cake: '#ffb547', auto: '#4c9bff', ml: '#01b574'};
+const SEES = {interactive: 'Game', video_call: 'Video call', bulk: 'Download', streaming: 'Streaming', web: 'Browsing', unknown: 'Not sure yet'};
 const HTTP_TARGET = 'https://www.google.com/generate_204';
 let st = null, myRole = store.get('vq-cg-role'), worker = null, wake = null, lastSend = null, lastState = 0;
 let lastRun = null, hiddenSince = null, hiddenTotal = 0, tryBest = 0, dlNow = null, dlErr = '';
 const mmss = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const mine = () => !!(st && st.run && st.run.preset === 'cloudgame2' && st.run.your_role && st.run.your_role === myRole);
 const running = () => !!(st && st.run && ['starting', 'running'].includes(st.run.state));
-const isPlayer = () => myRole === 'p1' || myRole === 'p2';
+const isPlayer = () => PLAYERS.includes(myRole);
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
   const d = await r.json().catch(() => ({}));
@@ -419,16 +420,11 @@ function alerts() {
     out.push(r.your_role ? 'This device is ' + NAME[r.your_role] + ' in the running test, but you tapped ' + NAME[myRole] + '.'
                          : 'This device is not in the running test: its download is not started.');
   if (hiddenTotal >= 5 && mine()) out.push('This window was hidden for ' + Math.round(hiddenTotal) + ' s during the test. Keep it visible (side by side with the game is fine).');
-  if (r && r.preset === 'cloudgame2' && isPlayer() && r.your_role === myRole) {
+  if (r && r.preset === 'cloudgame2' && isPlayer() && r.your_role === myRole && !running() && r.state !== 'failed') {
     const done = (r.players && r.players[myRole] && r.players[myRole].dumps) || [];
-    const per = r.n_arms || 4;
-    const first = r.phase && r.phase.phase === (r.phase.round - 1) * per + 1;   // first phase of a new round
-    if (running() && r.phase && r.phase.round > 1 && first && r.phase.elapsed_s < 120 && done.length < r.phase.round - 1)
-      out.push('Round ' + (r.phase.round - 1) + ' is over: save your WebRTC dump NOW (webrtc-internals window, "Download the ' +
-               'webrtc-internals dump"). This minute is not scored. Upload it now or after the test.');
-    if (!running() && r.state !== 'failed' && done.length < Math.max(1, r.rounds))
-      out.push('Test over: save your final WebRTC dump now and upload it below, with any round dumps not uploaded yet (' +
-               done.length + ' uploaded so far).');
+    if (!done.length)
+      out.push('Test over: save your game stats now (chrome://webrtc-internals window: "Create a WebRTC-Internals dump", ' +
+               'then "Download"), and upload the file in Results below: View, then "Add game stats".');
   }
   return out;
 }
@@ -471,8 +467,9 @@ function drawStatus() {
     const dl = !wantDl ? '<span class="muted">no download</span>' : x.dl_mbit > 0 ? '<span class="ok">download ' + x.dl_mbit.toFixed(1) + ' Mbit/s</span>' : '<span class="bad">download NOT running</span>';
     const page = !running() ? '' : okPage ? (x.hidden ? '<span class="bad">page hidden</span>' : '<span class="ok">page open</span>') : '<span class="bad">page not sending</span>';
     return '<div class="pl"><b>' + NAME[k] + '</b> <span class="muted small">' + esc(x.ip) + ' · ' + esc((x.acts || []).join(', ')) + '</span><br>' +
-      (running() ? dl + ' · ' + page + (x.hidden_s ? ' · <span class="warn">hidden ' + x.hidden_s + ' s so far</span>' : '') + ' · ' : '') +
-      'dumps: ' + ((x.dumps || []).length ? esc(x.dumps.join(', ')) : '<span class="muted">none yet</span>') + '</div>';
+      (running() ? dl + ' · ' + page + (x.hidden_s ? ' · <span class="warn">hidden ' + x.hidden_s + ' s so far</span>' : '') : '') +
+      (running() ? '<div class="seesrow">VeriQoS sees: ' + (seesHtml(x.ip) || '<span class="muted">nothing busy yet</span>') + '</div>' :
+        'game stats: ' + ((x.dumps || []).length ? esc(x.dumps.join(', ')) : '<span class="muted">none yet</span>')) + '</div>';
   }).join('');
 }
 function drawMe() {
@@ -480,9 +477,8 @@ function drawMe() {
   $('me-ip').textContent = you ? '· ' + you : '· not on VeriQoS-Lab?';
   document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.role === myRole));
   $('me-player').hidden = !isPlayer();
-  $('dump-card').hidden = !isPlayer();
-  $('note-card').hidden = !(isPlayer() && running() && mine() && st.run.phase);
-  $('dump-who').textContent = isPlayer() ? 'from ' + NAME[myRole] : '';
+  drawRoles();
+  if (isPlayer()) { const sw = seesHtml(st && st.you); setLiveHtml('l-sees', sw || '<span class="muted">nothing busy yet</span>'); }
   const lk = running() && mine();
   document.querySelectorAll('input[name=act], #dl-url').forEach(e => { e.disabled = lk; });
   $('dl-try').disabled = lk || $('dl-try').dataset.busy === '1' && !$('dl-try-msg').textContent.startsWith('The');
@@ -497,43 +493,280 @@ function drawMe() {
 }
 function drawSetup() {
   const lob = (st && st.lobby) || {}, r = st && st.run;
+  let html;
   if (running() && r.preset === 'cloudgame2' && r.players) {      // devices are fixed for the run: show those
-    $('lobby').innerHTML = ['p1', 'p2'].map(p => '<div class="pl"><b>' + NAME[p] + '</b> in this test: ' +
+    html = Object.keys(r.players).map(p => '<div class="pl"><b>' + NAME[p] + '</b> in this test: ' +
       esc((r.players[p] || {}).ip) + ' <span class="muted small">· ' + esc(((r.players[p] || {}).acts || []).join(' + ')) + '</span></div>').join('');
-  } else $('lobby').innerHTML = ['p1', 'p2'].map(p => {
-    const x = lob[p];
-    return '<div class="pl"><b>' + NAME[p] + '</b>: ' + (x ? esc(x.ip) + ' <span class="muted small">· game' +
-      (x.acts.length ? ' + ' + esc(x.acts.join(' + ')) : ' only') + ' · seen ' + Math.round(x.age_s) + ' s ago</span>'
-      : '<span class="warn">not joined yet: open this page on that device and tap ' + NAME[p] + '</span>') + '</div>';
-  }).join('');
+  } else {
+    const show = PLAYERS.slice(0, slots());
+    html = show.map(p => {
+      const x = lob[p];
+      return '<div class="pl"><b>' + NAME[p] + '</b>: ' + (x ? esc(x.ip) + ' <span class="muted small">· game' +
+        (x.acts.length ? ' + ' + esc(x.acts.join(' + ')) : ' only') + ' · seen ' + Math.round(x.age_s) + ' s ago</span>' +
+        '<div class="seesrow">VeriQoS sees: ' + (seesHtml(x.ip) || '<span class="muted">nothing busy yet</span>') + '</div>'
+        : '<span class="warn">not joined yet: open this page on that device and tap ' + NAME[p] + '</span>') + '</div>';
+    }).join('');
+  }
+  if ($('lobby').dataset.html !== html) { $('lobby').innerHTML = html; $('lobby').dataset.html = html; }
+  const joined = PLAYERS.filter(p => lob[p]);
   const busy = running();
   $('start').hidden = busy; $('stop').hidden = !busy;
-  $('start').disabled = !!(r && busy) || !(lob.p1 && lob.p2);
+  $('start').disabled = !!(r && busy) || !joined.length;
   document.querySelectorAll('#setup-card input').forEach(e => { if (e.value !== 'cake') e.disabled = busy; });
   const arms = [...document.querySelectorAll('input[name=arm]')].filter(x => x.checked).length;
   const rounds = +$('rounds').value || 0, ph = +$('phase-min').value || 0;
   $('eta').textContent = rounds && ph ? 'about ' + Math.round(0.5 + rounds * arms * ph) + ' min (' + rounds * arms + ' phases + 30 s warm-up)' +
-    (rounds * arms * ph > 28 ? ' · longer than one Xbox session (~30 min): use fewer rounds' : '') : '';
+    (rounds * arms * ph > 15 ? ' · longer than the ~16 min of game stats Chrome keeps: use fewer rounds or setups' : '') : '';
+}
+// ---------------------------------------------------------------- players: Player 1, then "Add player"
+function slots() {
+  const idx = (p) => PLAYERS.indexOf(p) + 1;
+  const lob = Object.keys((st && st.lobby) || {}), inRun = Object.keys((st && st.run && st.run.players) || {});
+  return Math.min(4, Math.max(1, +store.get('vq-cg-slots') || 1, ...lob.map(idx), ...inRun.map(idx), isPlayer() ? idx(myRole) : 0));
+}
+function drawRoles() {
+  const n = slots();
+  const html = PLAYERS.slice(0, n).map(p => '<button data-role="' + p + '"' + (p === myRole ? ' class="on"' : '') + '><b>' + NAME[p] +
+      '</b><span>Cloud game on this device + its background download.</span></button>').join('') +
+    (n < 4 ? '<button data-add="1" class="add"><b>+ Add player</b><span>Another gaming device joins the test.</span></button>' : '') +
+    '<button data-role="watch"' + (myRole === 'watch' ? ' class="on"' : '') + '><b>Just watching</b><span>Gateway laptop or a phone: status and start/stop only.</span></button>';
+  const box = $('roles');
+  if (box.dataset.html === html) return;
+  box.innerHTML = html; box.dataset.html = html;
+  box.querySelectorAll('button[data-role]').forEach(b => b.onclick = () => pickRole(b.dataset.role));
+  box.querySelectorAll('button[data-add]').forEach(b => b.onclick = () => { store.set('vq-cg-slots', String(Math.min(4, slots() + 1))); draw(); });
+}
+
+// ---------------------------------------------------------------- what VeriQoS's detector sees on each device (GET /flows)
+let flowsByIp = {}, flowsNote = '';
+async function pollFlows() {
+  try {
+    const r = await fetch('/flows', {cache: 'no-store'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { flowsByIp = {}; flowsNote = d.error || 'detector off'; return; }
+    const by = {};
+    for (const f of d.flows || []) (by[f.home] = by[f.home] || []).push(f);
+    flowsByIp = by; flowsNote = '';
+  } catch (e) { flowsNote = 'no answer'; }
+}
+function seesHtml(ip) {
+  const fl = (ip && flowsByIp[ip]) || [];
+  if (!fl.length) return flowsNote ? '<span class="muted">' + esc(flowsNote) + '</span>' : '';
+  const out = [], kb = (f) => +f.kbit_s || 0;
+  const udp = fl.filter(f => f.proto === 'udp' && kb(f) >= 300).sort((a, b) => kb(b) - kb(a))[0];
+  if (udp) {
+    const lab = udp.shown_label || udp.label, ml = udp.shown_ml || udp.ml || {};
+    const conf = ml.conf != null ? ml.conf : udp.shown_confidence;
+    const good = lab === 'interactive';      // a cloud game is a game: "video call" is a near miss (amber)
+    out.push('<span class="tag ' + (good ? 'seen-ok' : 'seen-other') + '">' + esc(SEES[lab] || lab) +
+             (conf != null ? ' · ' + Math.round(conf * 100) + '% sure' : '') + ' · ' + (kb(udp) / 1000).toFixed(1) + ' Mbit/s</span>');
+  }
+  const tcp = {};
+  fl.filter(f => f.proto === 'tcp').forEach(f => { const l = f.shown_label || f.label; tcp[l] = (tcp[l] || 0) + kb(f); });
+  const top = Object.entries(tcp).sort((a, b) => b[1] - a[1])[0];
+  if (top && top[1] >= 1000) out.push('<span class="tag ' + (top[0] === 'bulk' ? 'seen-ok' : 'seen-other') + '">' + esc(SEES[top[0]] || top[0]) +
+                                      ' · ' + (top[1] / 1000).toFixed(1) + ' Mbit/s</span>');
+  return out.join(' ');
+}
+function setLiveHtml(id, html) { const b = $(id).querySelector('b'); if (b.dataset.html !== html) { b.innerHTML = html; b.dataset.html = html; } }
+
+// ---------------------------------------------------------------- results: one row per run, View opens the comparison
+const openRuns = new Set(), cmpCache = {}, runMsg = {};
+function when(x) {
+  const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(x || '');
+  if (!m) return '';
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[2] - 1];
+  return +m[3] + ' ' + mon + ' ' + m[1] + ', ' + m[4] + ':' + m[5];
+}
+function shortVerdict(line) {
+  if (!line) return '<span class="muted">no report yet</span>';
+  const ml = /automatic protection \(ML\) vs plain CAKE: ([A-Z -]+?) ?[:(]/.exec(line), au = /no priority vs plain CAKE: ([A-Z -]+?) ?[:(]/.exec(line);
+  const t = (x) => x ? x[1].trim().toLowerCase() : null;
+  const bits = [];
+  if (ml) bits.push('VeriQoS + ML: ' + t(ml));
+  if (au) bits.push('VeriQoS: ' + t(au));
+  return bits.length ? esc(bits.join(' · ')) : esc(line.slice(0, 120));
 }
 function drawResults() {
   const r = st && st.run, box = $('res-now');
   let html = '';
-  if (r && r.preset === 'cloudgame2' && !running()) {
-    const rep = r.report;
-    html += '<div><b>' + esc(r.name) + '</b> · ' + esc(r.state) + '</div>';
-    if (rep && rep.lines && rep.lines.length) html += '<ul class="lines">' + rep.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>';
-    else if (rep && rep.error) html += '<p class="bad">' + esc(rep.error) + '</p>';
-    else html += '<p class="muted">No report yet.</p>';
-    html += '<p class="small muted">The report is rebuilt each time a dump is uploaded.</p>';
-    html += '<div class="btns"><a class="act" href="/abtest/report?run=' + encodeURIComponent(r.name) + '" target="_blank">Full report</a>' +
-            '<a class="act" href="/abtest/zip?run=' + encodeURIComponent(r.name) + '">Download results (.zip)</a></div>';
-  } else if (r && running()) html = '<p class="muted">The result appears here when the test ends. The setups stay hidden until then.</p>';
+  if (r && r.preset === 'cloudgame2' && running()) html = '<p class="muted">The comparison appears here when the test ends. The setups stay hidden until then.</p>';
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
-  const runs = (st && st.runs) || [];
-  const rhtml = runs.length ? runs.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + esc(x.primary || (x.report ? 'report ready' : 'no report')) + '</td><td>' +
-    (x.report ? '<a href="/abtest/report?run=' + encodeURIComponent(x.name) + '" target="_blank">report</a> · ' : '') +
-    '<a href="/abtest/zip?run=' + encodeURIComponent(x.name) + '">zip</a></td></tr>').join('') : '<tr><td colspan="3" class="muted">No runs yet</td></tr>';
-  if ($('runs').dataset.html !== rhtml) { $('runs').innerHTML = rhtml; $('runs').dataset.html = rhtml; }
+  const runs = ((st && st.runs) || []).filter(x => (x.players || []).length && !(running() && r && x.name === r.name));
+  const sig = JSON.stringify(runs.map(x => [x.name, x.primary, x.report]));
+  const list = $('runlist');
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  if (!runs.length) { list.innerHTML = '<p class="muted">No cloud game runs yet.</p>'; return; }
+  list.innerHTML = runs.map(x => '<div class="runrow" data-run="' + esc(x.name) + '"><div class="runhead">' +
+      '<div><b>Cloud gaming · ' + esc(x.network || x.name) + '</b><div class="small muted">' + esc(when(x.started)) + ' · ' +
+      (x.players || []).map(p => NAME[p] || p).join(', ') + '</div></div>' +
+      '<div class="small">' + shortVerdict(x.primary) + '</div>' +
+      '<button class="act" data-view="' + esc(x.name) + '">' + (openRuns.has(x.name) ? 'Hide' : 'View') + '</button></div>' +
+      '<div class="runview" id="rv-' + esc(x.name) + '"' + (openRuns.has(x.name) ? '' : ' hidden') + '></div></div>').join('');
+  list.querySelectorAll('button[data-view]').forEach(b => b.onclick = () => toggleRun(b.dataset.view, b));
+  runs.forEach(x => { if (openRuns.has(x.name)) loadRun(x.name, true); });
+}
+function toggleRun(name, btn) {
+  const el = $('rv-' + name);
+  if (openRuns.has(name)) { openRuns.delete(name); el.hidden = true; btn.textContent = 'View'; return; }
+  openRuns.add(name); el.hidden = false; btn.textContent = 'Hide';
+  loadRun(name, false);
+}
+async function loadRun(name, fresh) {
+  const el = $('rv-' + name);
+  if (!el) return;
+  if (cmpCache[name] && !fresh) { el.innerHTML = runView(name, cmpCache[name]); wireRun(name); return; }
+  if (!el.innerHTML) el.innerHTML = '<p class="muted">Loading the comparison…</p>';
+  try {
+    const r = await fetch('/abtest/compare?run=' + encodeURIComponent(name), {cache: 'no-store'});
+    const d = await r.json();
+    if (!r.ok) throw Error(d.error || r.statusText);
+    cmpCache[name] = d;
+    el.innerHTML = runView(name, d); wireRun(name);
+  } catch (e) { el.innerHTML = '<p class="bad">' + esc(e.message) + '</p>' + uploadBox(name, {players: []}); wireRun(name); }
+}
+const median = (xs) => { const v = xs.filter(x => x != null && isFinite(x)).sort((a, b) => a - b); if (!v.length) return null;
+  const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+// one number per setup: the median over every phase of that setup and every player that has the measurement
+function perArm(d, key, scale) {
+  const out = {};
+  for (const a of d.arms) {
+    const xs = [];
+    for (const row of d.rows.filter(r => r.arm === a)) for (const p of d.players || []) {
+      const v = row[p + '.' + key];
+      if (v != null) xs.push(v * (scale || 1));
+    }
+    out[a] = median(xs);
+  }
+  return out;
+}
+const METRICS = [
+  {key: 'webrtc_slow_rtt_ms', name: 'Game lag while the line is slow', unit: 'ms', better: 'lower', dp: 0},
+  {key: 'webrtc_rtt_p95_ms', name: 'Lag spikes (worst 5% of the phase)', unit: 'ms', better: 'lower', dp: 0},
+  {key: 'webrtc_video_freeze_s', name: 'Frozen picture per phase', unit: 's', better: 'lower', dp: 1},
+  {key: 'webrtc_video_kbps', name: 'Game picture quality', unit: 'Mbit/s', better: 'higher', dp: 1, scale: 0.001},
+  {key: 'dl_med_mbit', name: 'Background download, each device', unit: 'Mbit/s', better: 'higher', dp: 1},
+  {key: 'game_seen_pct', name: 'Game recognised as a game', unit: '% of time', better: 'higher', dp: 0},
+];
+const ORDER = ['off', 'cake', 'auto', 'ml'];
+function fmt(v, dp) { return v == null ? '–' : (+v).toFixed(dp); }
+function compareTable(d) {
+  const arms = ORDER.filter(a => d.arms.includes(a));
+  let h = '<div class="tablewrap"><table class="cmp"><thead><tr><th></th>' + arms.map(a => '<th><span class="dot" style="background:' +
+          ARM_COLOR[a] + '"></span>' + ARM_NAME[a] + '</th>').join('') + '</tr></thead><tbody>';
+  for (const m of METRICS) {
+    const v = perArm(d, m.key, m.scale), have = arms.filter(a => v[a] != null);
+    if (!have.length) continue;
+    const best = have.reduce((b, a) => b == null || (m.better === 'lower' ? v[a] < v[b] : v[a] > v[b]) ? a : b, null);
+    h += '<tr><td>' + m.name + ' <span class="muted small">' + m.unit + '</span></td>' + arms.map(a => '<td class="num' +
+         (a === best && have.length > 1 ? ' best' : '') + '">' + fmt(v[a], m.dp) + '</td>').join('') + '</tr>';
+  }
+  return h + '</tbody></table></div><p class="small muted">Each number: the middle value over every phase of that setup and every ' +
+         'player with game stats. Best in green. "Line is slow" = the minute the line was at its lowest speed.</p>';
+}
+function barChart(title, unit, vals, arms, dp) {
+  const W = 460, H = 200, L = 46, B = 34, T = 14, have = arms.filter(a => vals[a] != null);
+  if (!have.length) return '';
+  const max = Math.max(...have.map(a => vals[a])) * 1.15 || 1, bw = (W - L - 10) / arms.length;
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const y = T + (H - T - B) * i / 4, v = max * (1 - i / 4);
+    g += '<line x1="' + L + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" class="grid"/><text x="' + (L - 6) + '" y="' + (y + 4) + '" class="ax" text-anchor="end">' + v.toFixed(dp > 0 && max < 10 ? 1 : 0) + '</text>'; }
+  arms.forEach((a, i) => {
+    const v = vals[a], x = L + i * bw + bw * 0.18, w = bw * 0.64;
+    if (v != null) { const h = (H - T - B) * v / max;
+      g += '<rect x="' + x + '" y="' + (H - B - h) + '" width="' + w + '" height="' + h + '" rx="4" fill="' + ARM_COLOR[a] + '"/>' +
+           '<text x="' + (x + w / 2) + '" y="' + (H - B - h - 5) + '" class="val" text-anchor="middle">' + (+v).toFixed(dp) + '</text>'; }
+    g += '<text x="' + (x + w / 2) + '" y="' + (H - B + 16) + '" class="ax" text-anchor="middle">' + ARM_NAME[a] + '</text>';
+  });
+  return '<figure class="chart"><figcaption>' + title + ' <span class="muted">(' + unit + ')</span></figcaption><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">' + g + '</svg></figure>';
+}
+function lineChart(title, unit, series, arms, d) {
+  const W = 460, H = 200, L = 46, B = 30, T = 14, len = d.phase_s || 180;
+  const have = arms.filter(a => (series[a] || []).length);
+  if (!have.length) return '';
+  const max = Math.max(...have.flatMap(a => series[a].map(p => p[1]))) * 1.1 || 1;
+  const X = (t) => L + (W - L - 8) * t / len, Y = (v) => T + (H - T - B) * (1 - v / max);
+  let g = '';
+  const steps = d.line_steps || [];
+  const top = Math.max(...steps.map(s => s[1]), 0);
+  steps.forEach((s, i) => { if (s[1] < top) { const end = (steps[i + 1] || [len])[0];
+    g += '<rect x="' + X(s[0]) + '" y="' + T + '" width="' + (X(end) - X(s[0])) + '" height="' + (H - T - B) + '" class="slow"/>' +
+         '<text x="' + ((X(s[0]) + X(end)) / 2) + '" y="' + (T + 12) + '" class="ax" text-anchor="middle">line slow (' + s[1] + ' Mbit/s)</text>'; } });
+  for (let i = 0; i <= 4; i++) { const v = max * (1 - i / 4), y = Y(v);
+    g += '<line x1="' + L + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" class="grid"/><text x="' + (L - 6) + '" y="' + (y + 4) + '" class="ax" text-anchor="end">' + v.toFixed(0) + '</text>'; }
+  for (let t = 0; t <= len; t += 60) g += '<text x="' + X(t) + '" y="' + (H - 10) + '" class="ax" text-anchor="' + (t + 60 > len ? 'end' : t ? 'middle' : 'start') + '">' + Math.round(t / 60) + ' min</text>';
+  have.forEach(a => { g += '<polyline fill="none" stroke="' + ARM_COLOR[a] + '" stroke-width="2.2" points="' +
+    series[a].map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ') + '"/>'; });
+  return '<figure class="chart"><figcaption>' + title + ' <span class="muted">(' + unit + ')</span></figcaption><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">' + g + '</svg></figure>';
+}
+function detection(d) {
+  const players = d.players || [];
+  const per = players.map(p => {
+    const g = median(d.rows.map(r => r[p + '.game_seen_pct'])), dl = median(d.rows.map(r => r[p + '.dl_seen_pct']));
+    return {p, g, dl, ok: g != null && g >= 50 && (dl == null || dl >= 50)};
+  });
+  const known = per.filter(x => x.g != null);
+  if (!known.length) return '<div class="detect muted small">What VeriQoS detected on each device was not recorded in this run (recorded from 13 Dec).</div>';
+  return '<div class="detect"><b>Devices detected correctly: ' + known.filter(x => x.ok).length + ' of ' + known.length + '</b>' +
+    '<ul>' + per.map(x => '<li>' + NAME[x.p] + ': ' + (x.g == null ? '<span class="muted">no game stream seen</span>' :
+      'game recognised as a game ' + Math.round(x.g) + '% of the time') + (x.dl != null ? ', download recognised as a download ' + Math.round(x.dl) + '%' : '') +
+      ' ' + (x.g == null ? '' : x.ok ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>') + '</li>').join('') + '</ul></div>';
+}
+function uploadBox(name, d) {
+  const players = d.players || [];
+  const dumps = (d.dumps || []).map(f => f.replace(/^webrtc-|\.txt$/g, '').replace(/^p(\d)-/, 'Player $1 · '));
+  return '<div class="upl"><b>Add game stats</b> <span class="small muted">(the chrome://webrtc-internals dump from each player: the ' +
+    'comparison and charts are rebuilt after each upload)</span><div class="btns" style="margin-top:6px">' +
+    '<select id="ur-' + esc(name) + '">' + players.map(p => '<option value="' + p + '"' + (p === myRole ? ' selected' : '') + '>' + NAME[p] + '</option>').join('') + '</select>' +
+    '<input type="file" id="uf-' + esc(name) + '" multiple><button class="act go" data-up="' + esc(name) + '">Upload and analyse</button></div>' +
+    '<div class="small ' + ((runMsg[name] || {}).cls || '') + '" id="um-' + esc(name) + '">' + esc((runMsg[name] || {}).text || '') + '</div>' +
+    '<div class="small muted">Uploaded so far: ' + (dumps.length ? esc(dumps.join(', ')) : 'none') + '</div></div>';
+}
+function runView(name, d) {
+  const arms = ORDER.filter(a => d.arms.includes(a)), su = d.setup || {};
+  const steps = (d.line_steps || []).map(s => s[1]).join(' → ');
+  let h = '<div class="small muted">' + (steps ? 'Line ' + steps + ' Mbit/s' : 'Line steady') + (d.fixed ? ' · plain CAKE limit ' + esc(d.fixed.replace(',', ' / ')) + ' Mbit/s' : '') +
+          ' · ' + (su.rounds || '?') + ' round' + (su.rounds === 1 ? '' : 's') + ' of ' + arms.length + ' setups</div>';
+  const hasGame = (d.players || []).some(p => d.rows.some(r => r[p + '.webrtc_rtt_ms'] != null));
+  if (!hasGame) h += '<div class="note small warn">No game stats in this run yet: upload each player\'s webrtc-internals dump below to fill in the game numbers and charts.</div>';
+  h += compareTable(d);
+  h += '<div class="charts">' +
+       barChart('Game lag while the line is slow', 'ms, lower is better', perArm(d, 'webrtc_slow_rtt_ms'), arms, 0) +
+       barChart('Frozen picture per phase', 's, lower is better', perArm(d, 'webrtc_video_freeze_s'), arms, 1) +
+       lineChart('Game lag through a phase', 'ms', d.rtt_series || {}, arms, d) +
+       lineChart('Download through a phase, all players', 'Mbit/s', d.dl_series || {}, arms, d) + '</div>';
+  h += '<div class="legend">' + arms.map(a => '<span><i style="background:' + ARM_COLOR[a] + '"></i>' + ARM_NAME[a] + '</span>').join('') + '</div>';
+  h += detection(d);
+  if ((d.report || []).length) h += '<details class="rule"><summary class="small">Verdict under the test rule (docs/CLOUD_GAME_2P_TEST.md)</summary><ul class="lines">' +
+       d.report.map(l => '<li class="small">' + esc(l) + '</li>').join('') + '</ul></details>';
+  h += uploadBox(name, d);
+  h += '<div class="btns" style="margin-top:8px"><a class="act" href="/abtest/report?run=' + encodeURIComponent(name) + '" target="_blank">Full report</a>' +
+       '<a class="act" href="/abtest/zip?run=' + encodeURIComponent(name) + '">Download results (.zip)</a></div>';
+  return h;
+}
+function wireRun(name) {
+  const b = document.querySelector('button[data-up="' + CSS.escape(name) + '"]');
+  if (b) b.onclick = () => uploadTo(name);
+}
+async function uploadTo(name) {
+  const files = [...($('uf-' + name).files || [])], role = $('ur-' + name).value, msg = $('um-' + name);
+  if (!files.length) { msg.className = 'small bad'; msg.textContent = 'Choose the dump file(s) first.'; return; }
+  let ok = 0;
+  for (const f of files) {
+    const t = new Date(f.lastModified || Date.now());
+    const tag = 'saved-' + String(t.getHours()).padStart(2, '0') + String(t.getMinutes()).padStart(2, '0') + String(t.getSeconds()).padStart(2, '0');
+    msg.className = 'small'; msg.textContent = 'Uploading and analysing ' + f.name + ' (' + Math.round(f.size / 1024) + ' KB)…';
+    try {
+      const r = await fetch('/abtest/upload?role=' + encodeURIComponent(role) + '&tag=' + tag + '&run=' + encodeURIComponent(name), {method: 'POST', body: f});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw Error(d.error || r.statusText);
+      ok++;
+    } catch (e) { runMsg[name] = {cls: 'bad', text: f.name + ': ' + e.message}; msg.className = 'small bad'; msg.textContent = runMsg[name].text; return; }
+  }
+  delete cmpCache[name];
+  runMsg[name] = {cls: 'ok', text: 'Saved ' + ok + ' file' + (ok > 1 ? 's' : '') + ' for ' + NAME[role] + ': comparison and charts updated.'};
+  await loadRun(name, true);
 }
 function draw() {
   try { drawStatus(); drawMe(); drawSetup(); drawResults(); drawAlerts(); }
@@ -561,34 +794,6 @@ async function stop() {
   try { await post('/abtest/stop'); $('msg').className = 'small'; $('msg').textContent = 'Stopping: the gateway cleans up and writes the report.'; }
   catch (e) { $('msg').className = 'small bad'; $('msg').textContent = e.message; }
 }
-async function upload() {
-  const files = [...$('up-file').files];
-  if (!files.length) { $('umsg').className = 'small bad'; $('umsg').textContent = 'Choose the dump file(s) first.'; return; }
-  if (!isPlayer()) { $('umsg').className = 'small bad'; $('umsg').textContent = 'Tap Player 1 or Player 2 first.'; return; }
-  $('up-go').disabled = true;
-  let ok = 0;
-  for (const f of files) {
-    const t = new Date(f.lastModified || Date.now());
-    const tag = 'saved-' + String(t.getHours()).padStart(2, '0') + String(t.getMinutes()).padStart(2, '0') + String(t.getSeconds()).padStart(2, '0');
-    $('umsg').className = 'small'; $('umsg').textContent = 'Uploading ' + esc(f.name) + ' (' + Math.round(f.size / 1024) + ' KB)…';
-    try {
-      const r = await fetch('/abtest/upload?role=' + myRole + '&tag=' + tag, {method: 'POST', body: f});
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw Error(d.error || r.statusText);
-      ok++;
-    } catch (e) { $('umsg').className = 'small bad'; $('umsg').textContent = f.name + ': ' + e.message; $('up-go').disabled = false; return; }
-  }
-  $('umsg').className = 'small ok'; $('umsg').textContent = 'Saved ' + ok + ' file' + (ok > 1 ? 's' : '') + '.';
-  $('up-file').value = ''; $('up-go').disabled = false;
-}
-async function saveNote() {
-  const r = st && st.run, txt = $('note').value.trim();
-  if (!txt || !r || !r.phase) return;
-  try {
-    await post('/abtest/rate', {phase: r.phase.phase, notes: NAME[myRole] + ' ' + new Date().toTimeString().slice(0, 8) + ': ' + txt, append: true});
-    $('nmsg').className = 'small ok'; $('nmsg').textContent = 'Saved for phase ' + r.phase.phase + '.'; $('note').value = '';
-  } catch (e) { $('nmsg').className = 'small bad'; $('nmsg').textContent = e.message; }
-}
 function tryDownload() {
   tryBest = 0; $('dl-try').disabled = true; $('dl-try').dataset.busy = '1';
   $('dl-try-msg').className = 'small'; $('dl-try-msg').textContent = 'Starting…';
@@ -596,22 +801,22 @@ function tryDownload() {
   worker.postMessage({cmd: 'try', url: $('dl-url').value.trim()});
 }
 
-document.querySelectorAll('#roles button').forEach(b => b.onclick = () => pickRole(b.dataset.role));
 document.querySelectorAll('input[name=act], #dl-url').forEach(e => e.onchange = () => {
   store.set('vq-cg-acts', JSON.stringify(acts())); store.set('vq-cg-url', $('dl-url').value.trim()); configure();
 });
 document.querySelectorAll('#setup-card input').forEach(e => e.oninput = drawSetup);
-$('start').onclick = start; $('stop').onclick = stop; $('up-go').onclick = upload; $('note-go').onclick = saveNote;
+$('start').onclick = start; $('stop').onclick = stop;
 $('dl-try').onclick = tryDownload;
 try {
   const a = JSON.parse(store.get('vq-cg-acts') || 'null');
   if (Array.isArray(a)) document.querySelectorAll('input[name=act]').forEach(x => { x.checked = a.includes(x.value); });
 } catch (e) {}
 if (store.get('vq-cg-url')) $('dl-url').value = store.get('vq-cg-url');
-if (!['p1', 'p2', 'watch'].includes(myRole)) myRole = null;
+if (!PLAYERS.concat(['watch']).includes(myRole)) myRole = null;
 configure();
 if (isPlayer()) keepAwake();
 setInterval(draw, 1000);      // clocks and alerts tick even between gateway replies
+setInterval(pollFlows, 3000); pollFlows();
 </script>
 </body>
 </html>

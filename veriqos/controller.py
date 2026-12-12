@@ -2081,7 +2081,8 @@ def make_handler(ctl):
                 if n <= 0 or n > abtest.MAX_UPLOAD:
                     return self.reply(400, {"error": f"file must be 1 byte to {abtest.MAX_UPLOAD // 2 ** 20} MB"})
                 q = urllib.parse.parse_qs(u.query)
-                return self.reply(*t.upload(q.get("role", ["call"])[0], self.rfile.read(n), q.get("tag", [None])[0]))
+                return self.reply(*t.upload(q.get("role", ["call"])[0], self.rfile.read(n), q.get("tag", [None])[0],
+                                             q.get("run", [None])[0]))
             if n > 512 * 1024:
                 return self.reply(413, {"error": "report too large"})
             try:
@@ -2097,11 +2098,11 @@ def make_handler(ctl):
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
-            if u.path in ("/", "/dashboard", "/queues", "/dataset", "/test", "/cloudgame"):  # the dashboard pages (job 7)
+            if u.path in ("/", "/dashboard", "/queues", "/dataset", "/test", "/cloudgame", "/demo"):  # dashboard pages
                 try:
                     page_path = os.path.join(os.path.dirname(DASHBOARD), {"/queues": "queues.html",
                                              "/dataset": "dataset.html", "/test": "test.html",
-                                             "/cloudgame": "cloudgame.html"}.get(u.path, "dashboard.html"))
+                                             "/cloudgame": "cloudgame.html", "/demo": "demo.html"}.get(u.path, "dashboard.html"))
                     with open(page_path, "rb") as page_file:
                         page = page_file.read()
                 except OSError:

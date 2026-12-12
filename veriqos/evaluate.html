@@ -80,16 +80,18 @@ pre.md { white-space: pre-wrap; font-size: 12px; background: var(--chip); border
 code { background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 #msg { min-height: 18px; margin-top: 8px; }
 tr.sel td { background: rgba(76, 155, 255, .10); }
+header a.back { font-weight: 600; text-decoration: none; }
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
 <body class="has-side">
 <aside class="side">
   <h1>VeriQoS</h1>
-  <nav class="appnav" aria-label="Pages"><a href="/" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a><a href="/evaluate" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M4 20V10M10 20V4M16 20v-7M22 20H2'/></svg></span>Evaluator</a></nav>
+  <nav class="appnav" aria-label="Pages"><a href="/" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a><a href="/demo" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx='12' cy='12' r='9'/><path d='M10 8.5v7l6-3.5z'/></svg></span>Demo test</a></nav>
 </aside>
 <header>
-  <span class="site">Evaluator: the case brief's three scenarios, normal router vs VeriQoS, round by round</span>
+  <a href="/demo" class="gw back">← All demo tests</a>
+  <span class="site">Demo test: the case brief's three scenarios, normal router vs VeriQoS, round by round</span>
 </header>
 <main>
   <!-- 1. pick a test -->
@@ -124,6 +126,7 @@ tr.sel td { background: rgba(76, 155, 255, .10); }
         <div class="chart"><div class="ttl"><span>Queue delay</span><b id="c3-now">–</b></div><canvas id="c3"></canvas></div>
       </div>
       <div class="legend" id="l-legend"></div>
+      <div class="small" id="l-sees" hidden></div>
     </div>
     <div id="verdict"></div>
     <div id="overall"></div>
@@ -155,6 +158,8 @@ const BASE = {lab: 'fifo', real: 'off'}, OURS = {lab: 'veriqos', real: 'auto'};
 const ROLE_NAME = {call: 'Call', game: 'Game', stream: 'YouTube', stream2: 'YouTube 2', stream3: 'YouTube 3', bulk: 'Download'};
 let st = null, tests = [], pickTest = store.get('vq-ev-test') || 't1', pickKind = store.get('vq-ev-kind') || 'lab';
 let devices = [], viewId = null, viewRec = null, extra = {};
+{ const q = new URLSearchParams(location.search).get('test');   // the Demo test page opens one test
+  if (/^t[1-3]$/.test(q || '')) { pickTest = q; store.set('vq-ev-test', q); } }
 
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
@@ -200,7 +205,7 @@ function drawCard() {
     h += '<h3>Devices (each one opens <a href="/test" target="_blank">/test</a> on this gateway and taps its role)</h3><div class="roles">';
     for (const r of s.roles) {
       h += '<div class="r"><b>' + esc(r.label) + (r.need ? '' : ' <span class="muted">(optional)</span>') + '</b><span>' + esc(r.do) + '</span>' +
-           '<select data-role="' + r.role + '" class="dev"></select></div>';
+           '<select data-role="' + r.role + '" class="dev"></select><span class="small sees" data-sees="' + r.role + '"></span></div>';
     }
     h += '</div>';
     if (s.steps) h += '<div class="small" style="margin-top:8px"><b>Line:</b> emulated, steps ' + esc(s.steps) + ' (second:Mbit/s) in every phase</div>';
@@ -327,6 +332,42 @@ function ghostFor(rec, live) {
     if (got.length) return got.map(s => ({s, series: p[s].series}));
   }
   return [];
+}
+// ------------------------------------------------------------------ what VeriQoS's detector sees on each device (GET /flows)
+const SEES = {interactive: 'Game', video_call: 'Video call', bulk: 'Download / bulk', streaming: 'Streaming', web: 'Browsing', unknown: 'Not sure yet'};
+const EXPECT = {call: 'video_call', game: 'interactive', bulk: 'bulk'};
+let flowsByIp = {};
+async function pollFlows() {
+  if (st && st.standalone) return;
+  try {
+    const r = await fetch('/flows', {cache: 'no-store'});
+    if (!r.ok) { flowsByIp = {}; return; }
+    const d = await r.json(), by = {};
+    for (const f of d.flows || []) (by[f.home] = by[f.home] || []).push(f);
+    flowsByIp = by;
+  } catch (e) { flowsByIp = {}; }
+  drawSees();
+}
+function seesHtml(ip, role) {
+  const fl = (flowsByIp[ip] || []).filter(f => (+f.kbit_s || 0) >= 50).sort((a, b) => (+b.kbit_s || 0) - (+a.kbit_s || 0));
+  if (!fl.length) return '<span class="muted">nothing busy yet</span>';
+  const f = fl[0], lab = f.shown_label || f.label, ml = f.shown_ml || f.ml || {};
+  const conf = ml.conf != null ? ml.conf : f.shown_confidence, want = EXPECT[role];
+  return '<span class="tag' + (want ? (lab === want ? ' pass' : ' emu') : '') + '">' + esc(SEES[lab] || lab) +
+         (conf != null ? ' · ' + Math.round(conf * 100) + '% sure' : '') + ' · ' + ((+f.kbit_s || 0) / 1000).toFixed(1) + ' Mbit/s</span>';
+}
+function drawSees() {
+  document.querySelectorAll('#card-body span[data-sees]').forEach(sp => {
+    const sel = document.querySelector('#card-body select.dev[data-role="' + sp.dataset.sees + '"]');
+    const html = sel && sel.value ? 'VeriQoS sees: ' + seesHtml(sel.value, sp.dataset.sees) : '';
+    if (sp.dataset.html !== html) { sp.innerHTML = html; sp.dataset.html = html; }
+  });
+  const rec = st && st.active, box = $('l-sees');
+  const devs = rec && rec.kind === 'real' && rec.options && rec.options.devices;
+  box.hidden = !devs;
+  if (!devs) return;
+  const html = '<b>VeriQoS sees, live:</b> ' + Object.entries(devs).map(([role, ip]) => esc(ROLE_NAME[role] || role) + ' ' + seesHtml(ip, role)).join(' &nbsp; ');
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
 function drawLive(rec) {
   const lv = rec.live, box = $('live');
@@ -484,7 +525,7 @@ async function poll() {
   busy = false;
   if (!st) return;
   tests = st.tests || [];
-  document.querySelectorAll('.appnav a.gw').forEach(a => a.hidden = !!st.standalone);
+  document.querySelectorAll('.appnav a.gw, header a.gw').forEach(a => a.hidden = !!st.standalone);
   drawPicker(); drawCard();
   drawResults(viewId ? viewRec : st.active);
   const s = st.active ? st.active.id + st.active.state : null;
@@ -495,6 +536,7 @@ document.querySelectorAll('#kind button').forEach(b => b.onclick = () => { pickK
 $('start').onclick = start; $('stop').onclick = stop;
 poll().then(() => { if (st && st.lab_error && !st.real_error && pickKind === 'lab' && !store.get('vq-ev-kind')) { pickKind = 'real'; poll(); } loadDevices(); });
 setInterval(poll, 1000);
+setInterval(pollFlows, 3000);
 setInterval(loadDevices, 15000);
 setInterval(loadRuns, 15000);
 window.addEventListener('resize', () => drawResults(viewId ? viewRec : st && st.active));

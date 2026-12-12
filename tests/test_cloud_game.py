@@ -62,12 +62,14 @@ class Lobby(unittest.TestCase):
         self.t.join(P1, {"role": "leave"})
         self.assertEqual(self.t.state(P1)["lobby"], {})
 
-    def test_start_needs_both_players_and_plain_cake(self):
-        self.t.join(P1, {"role": "p1", "activities": ["download"]})
+    def test_start_needs_a_player_and_plain_cake(self):
         code, r = self.t.start({"preset": "cloudgame2"})
         self.assertEqual(code, 400)
-        self.assertIn("Player 2 has not joined", r["error"])
-        self.t.join(P2, {"role": "p2", "activities": ["download"]})
+        self.assertIn("no player has joined", r["error"])
+        self.t.join(P1, {"role": "p1", "activities": ["download"]})
+        self.assertIn("plain CAKE", self.t.start({"preset": "cloudgame2", "arms": ["off", "auto"]})[1]["error"])
+        self.t.join(P2, {"role": "p4", "activities": ["download"]})     # players 1 to 4 ("Add player" on the page)
+        self.assertEqual(self.t.state(P2)["lobby"]["p4"]["ip"], P2)
         self.assertIn("plain CAKE", self.t.start({"preset": "cloudgame2", "arms": ["off", "auto"]})[1]["error"])
         self.assertIn("plain CAKE", self.t.start({"preset": "cloudgame2", "arms": ["off", "cake"]})[1]["error"])
 
@@ -99,7 +101,9 @@ class Run(unittest.TestCase):
     def test_full_run(self):
         self.t.join(P1, {"role": "p1", "activities": ["download", "youtube"]})
         self.t.join(P2, {"role": "p2", "activities": ["download"]})
-        self.gw.flows = [{"home": P1, "proto": "udp", "remote_port": 1000, "kbit_s": 9000}]
+        self.gw.flows = [{"home": P1, "proto": "udp", "remote_port": 1000, "kbit_s": 9000, "label": "interactive",
+                          "shown_ml": {"label": "interactive", "conf": 0.95}},
+                         {"home": P1, "proto": "tcp", "remote_port": 443, "kbit_s": 20000, "label": "bulk"}]
         with mock.patch.object(O.os, "geteuid", return_value=0):
             code, r = self.t.start({"preset": "cloudgame2", "rounds": 2, "phase_s": 3, "settle_s": 1, "warmup_s": 0,
                                     "line_steps": "0:50,1.2:10,2.2:50", "network": "cg"})
@@ -162,6 +166,27 @@ class Run(unittest.TestCase):
         self.assertTrue(any(ln.startswith("Primary") for ln in lines), lines)
         # the gateway log said so at every phase start
         self.assertTrue(any("start check" in ln and "Player 2" in ln for ln in self.t.log_lines))
+        # what the detector called each player's traffic, recorded every poll and counted per phase
+        pf = [x["player_flows"]["p1"] for x in smp if x.get("player_flows", {}).get("p1", {}).get("game")]
+        self.assertTrue(pf and pf[0]["game"] == {"label": "interactive", "conf": 0.95, "kbps": 9000.0} and pf[0]["dl"] == "bulk")
+        code, cmp = self.t.compare(self.t.run["name"])
+        self.assertEqual(code, 200, cmp)
+        self.assertEqual(cmp["players"], ["p1", "p2"])
+        self.assertTrue(any(r.get("p1.game_seen_pct") == 100.0 and r.get("p1.dl_seen_pct") == 100.0 for r in cmp["rows"]))
+        self.assertEqual(set(cmp["rtt_series"]), {"off", "cake", "auto", "ml"})     # game lag through a phase, per setup
+        self.assertEqual([x[1] for x in cmp["line_steps"]], [50.0, 10.0, 50.0])
+        runs = self.t.runs()
+        self.assertEqual(runs[0]["players"], ["p1", "p2"])
+        # a late dump into a finished run, by name (Results -> View -> Add game stats); empty dumps are refused
+        empty = json.dumps({"PeerConnections": {}, "UserAgent": "x"}).encode()
+        self.assertIn("no game connection", self.t.upload("p2", empty, "late", self.t.run["name"])[1]["error"])
+        self.t.run = None                                   # as if the gateway restarted: the run is only on disk
+        code, r = self.t.upload("p2", dump(t0, t1), "late", os.path.basename(d))
+        self.assertEqual(code, 200, r)
+        self.assertTrue(os.path.exists(os.path.join(d, "webrtc-p2-late.txt")))
+        self.assertTrue(any(ln.startswith("Primary") for ln in r["report"]))
+        self.assertEqual(self.t.upload("p3", dump(t0, t1), "late", os.path.basename(d))[0], 400)
+        self.assertEqual(self.t.upload("p1", dump(t0, t1), "x", "test-nope-20261212-000000")[0], 404)
 
     def test_notes_from_both_players_are_kept(self):
         self.t.join(P1, {"role": "p1"})
