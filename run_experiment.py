@@ -16,6 +16,7 @@
   sudo python3 run_experiment.py crash      the controller is killed mid-test: with vs without the fail-safe watchdog
   sudo python3 run_experiment.py drop6      the speed-drop test with the call and download over IPv6
   sudo python3 run_experiment.py h2h        busy evening: cake-autorate (open-source rival) vs VeriQoS
+  sudo python3 run_experiment.py call_dl    a big download starts during a video call, steady line (Evaluator Test 1)
   sudo python3 run_experiment.py realmode   speed drop, VeriQoS in REAL-ROUTER mode (ICMP reflector + nftables)
   -- live mode: REAL INTERNET (see LIVE.md) --
   sudo python3 run_experiment.py live_drop  real download + call; the line cap (EMULATED) drops 20 -> 8 -> 20
@@ -59,6 +60,14 @@ SCENARIOS = {
         "plan": (100, 20), "duration": 80,
         "modes": ["fifo", "cake_static", "cake_low", "veriqos"],
         "events": [(10, "download"), (30, "wan 20 20"), (60, "wan 100 20")],
+    },
+    "call_dl": {   # the brief's first illustrative scenario (Evaluator page, Test 1)
+        "about": ("Video call running (voice + 2.5 Mbit/s video); a big download (8 streams, like an ISO image) starts "
+                  "at 10 s on a steady 100/20 Mbit/s line. Does the call's delay stay low?"),
+        "plan": (100, 20), "duration": 60,
+        "modes": ["fifo", "cake_static", "veriqos"],
+        "events": [(10, "download")],
+        "video": True,
     },
     "household": {
         "about": ("Busy evening at home: work call + online game from 0 s; 3 TVs stream 3 Mbit/s video from 5 s; "
@@ -365,7 +374,7 @@ def one_run(sc_name, sc, mode, rundir):
             bg("vq-home", ["python3", PROBE, "call", "--dst", SRV6 if sc.get("ipv6") else SRV4,
                            "--src", CALL6 if sc.get("ipv6") else CALL4, "--duration", str(D),
                            "--interval", str(prm["voice_interval"]), "--size", str(prm["voice_size"]),
-                           "--out", os.path.join(rundir, "call.csv")])]
+                           "--out", os.path.join(rundir, "call.csv"), "--live", os.path.join(rundir, "call_live.csv")])]
     if sc.get("video") and not sc.get("video_at"):
         meas.append(bg("vq-home", ["python3", PROBE, "video", "--dst", SRV4, "--src", CALL4,
                                    "--kbit", str(prm["video_kbit"]), "--fps", str(prm["video_fps"]),
@@ -414,7 +423,8 @@ def one_run(sc_name, sc, mode, rundir):
         elif what == "game" and sc.get("household"):   # games console: 60 small packets a second, both ways
             extra.append(bg("vq-home", ["python3", PROBE, "call", "--dst", SRV4, "--src", GAME4, "--port", "9001",
                                         "--interval", f"{1 / GAME_HZ:.4f}", "--size", str(GAME_SIZE),
-                                        "--duration", str(D - t), "--out", os.path.join(rundir, "game.csv")]))
+                                        "--duration", str(D - t), "--out", os.path.join(rundir, "game.csv"),
+                                        "--live", os.path.join(rundir, "game_live.csv")]))
         elif what == "tvs":            # three TVs, each fetching a 4 s video chunk every 4 s
             for i, ip in enumerate(TV4, 1):
                 extra.append(bg("vq-home", ["python3", PROBE, "tv", "--dst", SRV4, "--src", ip,

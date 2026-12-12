@@ -112,6 +112,8 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
       <button data-role="game"><b>Game</b><span>Clash Royale on this phone. Light Wi-Fi check.</span></button>
       <button data-role="stream"><b>YouTube</b><span>4K video playing here. Light Wi-Fi check.</span></button>
       <button data-role="bulk"><b>Download</b><span>This page runs a 4-stream download.</span></button>
+      <button data-role="stream2"><b>YouTube 2</b><span>Second TV in the Evaluator's "3 TVs" test. Light Wi-Fi check.</span></button>
+      <button data-role="stream3"><b>YouTube 3</b><span>Third TV in the Evaluator's "3 TVs" test. Light Wi-Fi check.</span></button>
       <button data-role="watch"><b>Just watching</b><span>No measuring; status and ratings only.</span></button>
     </div>
     <div id="me-role-hint" class="small warn" style="margin-top:8px"></div>
@@ -363,7 +365,8 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&
 const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
 const HTTP_TARGET = 'https://www.google.com/generate_204';
-const ROLE_NAME = {call: 'Call', game: 'Game', stream: 'YouTube', bulk: 'Download', watch: 'Just watching', p1: 'Player 1', p2: 'Player 2'};
+const ROLE_NAME = {call: 'Call', game: 'Game', stream: 'YouTube', bulk: 'Download', watch: 'Just watching', p1: 'Player 1', p2: 'Player 2',
+                   p3: 'Player 3', p4: 'Player 4', stream2: 'YouTube 2', stream3: 'YouTube 3'};
 let st = null, devices = [], myRole = store.get('vq-test-role'), worker = null, wake = null, dlOn = false, ulOn = false;
 let autoRun = null;   // one-laptop test: the run whose download/upload this page started by itself
 let rating = {}, ratePhasePicked = false, lastSend = null;
@@ -572,7 +575,8 @@ const RATE_LABEL = {call_quality_1to5: 'Call quality (1 bad - 5 perfect)', call_
   game_lag_1to5: 'Game lag (1 none - 5 unplayable)', youtube_quality: 'YouTube picture (1 bad - 5 perfect)',
   youtube_buffering: 'YouTube buffered?', notes: 'Notes'};
 const RATE_ROLE = {call: ['call_quality_1to5', 'call_freeze_or_robot_voice'], game: ['game_lag_1to5'],
-  stream: ['youtube_quality', 'youtube_buffering']};
+  stream: ['youtube_quality', 'youtube_buffering'], stream2: ['youtube_quality', 'youtube_buffering'],
+  stream3: ['youtube_quality', 'youtube_buffering']};
 function drawRateFields() {
   const kinds = (st && st.rate_fields) || {};
   const order = Object.keys(RATE_LABEL).filter(k => k in kinds);

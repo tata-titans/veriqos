@@ -725,7 +725,9 @@ def lane_checks(rows, arms):
 
 # ---------------------------------------------------------------- line-drop test (docs/LINE_DROP_TEST.md)
 def is_line_drop(run):
-    return any(p.get("line_steps") for p in run["phases"])
+    """A phase whose emulated line really changes speed. A constant cap (one step, e.g. the Evaluator page's "0:10")
+    is not a line drop: those phases are scored whole, as usual."""
+    return any(len({x.get("mbit") for x in (p.get("line_steps") or [])}) > 1 for p in run["phases"])
 
 
 def line_windows(ph):

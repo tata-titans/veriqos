@@ -32,7 +32,8 @@ if TOOLS not in sys.path:
 import intent_ab as O              # noqa: E402
 import intent_ab_report as R       # noqa: E402
 
-ROLES = ("call", "game", "stream", "bulk", "p1", "p2")   # p1/p2: the two players of the cloud game test
+ROLES = ("call", "game", "stream", "bulk", "stream2", "stream3",   # stream2/3: the Evaluator's "3 TVs" test
+         "p1", "p2", "p3", "p4")                                     # p1..p4: the players of the cloud game test
 HISTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_history.json")
 PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio"],
            "full": ["off", "auto", "ml", "prio"],   # 4-arm: off / CAKE only / ML detection / Prioritise my call
@@ -40,8 +41,13 @@ PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio
            # (typed-in, safe-low), VeriQoS, VeriQoS + Prioritise my call (docs/LINE_DROP_TEST.md)
            "onelaptop": ["off", "cake", "ml", "prio"],   # one laptop: call + download in the same browser, nothing
            # else on the network (docs/ONE_LAPTOP_TEST.md); the page may pick any 2+ of ONE_LAPTOP_ARMS
-           "cloudgame2": ["off", "cake", "auto", "ml"]}  # two players, each a cloud game + download, on a changing
+           "cloudgame2": ["off", "cake", "auto", "ml"],  # players, each a cloud game + download, on a changing
            # line (docs/CLOUD_GAME_2P_TEST.md; its own page /cloudgame)
+           # Evaluator page (veriqos/evaluator.py, docs/EVALUATOR.md): the brief's three scenarios. The page picks a
+           # subset ("arms" in the start body); normal router (off) and VeriQoS (auto) are always in it.
+           "ev_call": ["off", "auto", "prio"], "ev_drop": ["off", "cake", "auto", "prio"],
+           "ev_home": ["off", "auto", "prio"]}
+EV_PRESETS = ("ev_call", "ev_drop", "ev_home")
 ONE_LAPTOP_ARMS = ("off", "cake", "auto", "ml", "prio")
 ONE_LAPTOP_ACTS = ("download", "upload", "youtube")   # besides the call; the page runs download/upload itself
 LINE_STEPS = "0:20,60:3,120:20"    # line-drop default (docs/LINE_DROP_TEST.md): 2.5-minute phases, 20 -> 3 -> 20
@@ -52,7 +58,8 @@ PLAYER_NAME = {"p1": "Player 1", "p2": "Player 2"}
 CG_ARMS = ("off", "cake", "auto", "ml")       # no router QoS, plain CAKE (fixed), VeriQoS autorate, + automatic protection
 CG_ACTS = ("download", "youtube")             # besides the game; the page runs the download itself
 CG_STEPS = "0:50,60:10,120:50"
-CG_FIXED = "42.5,1.5"                         # plain CAKE: 85% of the 50 line (as 17 for 20); up below the phone's ~2
+CG_FIXED = "42.5,5"                           # plain CAKE: 85% of the 50 line (as 17 for 20); up 5 = VeriQoS floor up
+# (12 Dec: plan_up 6 / min_up 5 on the gateway, so ping fallback cannot cut the upload to 0.5)
 DL_STALE_S = 8.0                              # a player's download with no reading for this long = not running
 PAGE_STALE_S = 15.0                           # a player's page that sent nothing for this long = closed or asleep
 LOBBY_S = 30.0                                # a joined device not seen for this long is shown as gone
@@ -64,10 +71,11 @@ MAX_UNPACKED = 400 * 2 ** 20     # a gzipped dump, unpacked
 PROBE_KINDS = ("http", "hop", "dl", "ul", "hidden")   # ul = the one-laptop test's in-browser upload (Mbit/s);
 # hidden = the cloud game page's tab is hidden (1) or visible (0), sent every few seconds
 # "Also record as dataset": each role's device is recorded once per scored phase, as a dataset session
-REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download", "p1": "game",
-                "p2": "game"}
+REC_USE_CASE = {"call": "video_call", "game": "game", "stream": "streaming", "bulk": "download",
+                "stream2": "streaming", "stream3": "streaming", "p1": "game", "p2": "game", "p3": "game", "p4": "game"}
 REC_APP = {"call": "meet", "game": "clash-royale", "stream": "youtube-chrome", "bulk": "browser-download",
-           "p1": "xbox-cloud", "p2": "xbox-cloud"}
+           "stream2": "youtube-chrome", "stream3": "youtube-chrome",
+           "p1": "xbox-cloud", "p2": "xbox-cloud", "p3": "xbox-cloud", "p4": "xbox-cloud"}
 REC_COLS = ["recording", "run", "phase", "round", "role", "device", "use_case", "app", "start", "status", "arm"]
 MIN_PHASE_S = 30                 # tests lower these two
 POLL_S = 2.0
@@ -128,6 +136,11 @@ class AbTest:
         if preset not in PRESETS:
             return 400, {"error": f"preset must be one of {', '.join(PRESETS)}"}
         arms = list(PRESETS[preset])
+        if preset in EV_PRESETS:          # the Evaluator page: a subset of the preset's arms, in the preset's order
+            want = body.get("arms") or ["off", "auto"]
+            if not isinstance(want, list) or any(x not in arms for x in want) or not {"off", "auto"} <= set(want):
+                return 400, {"error": f"arms: a subset of {', '.join(arms)} with off and auto"}
+            arms = [x for x in arms if x in want]
         devices = {r: str(ip).strip() for r, ip in (body.get("devices") or {}).items() if r in ROLES and str(ip).strip()}
         one, cg = preset == "onelaptop", preset == "cloudgame2"
         pacts = {}
@@ -180,7 +193,7 @@ class AbTest:
             fixed = fixed or CG_FIXED
         steps = ((str(body.get("line_steps") or "").strip() or LINE_STEPS) if preset == "linedrop" else
                  (str(body.get("line_steps") or "").strip() or CG_STEPS) if cg else
-                 (str(body.get("line_steps") or "").strip() or None) if one else None)
+                 (str(body.get("line_steps") or "").strip() or None))   # one laptop / Evaluator: "0:10" or a drop
         if one and ("cake" in arms or not steps) and not O.parse_fixed(fixed):
             return 400, {"error": "give the speed limit (down,up): the plain CAKE setup"
                                   + ("" if steps else " and, with a constant line, every VeriQoS setup") + " uses it"}
@@ -214,7 +227,7 @@ class AbTest:
             if not stop and (O.line_drop(arms) or steps):
                 try:
                     settings = api.get("/settings")
-                    stop += O.check_floor(settings, a, arms)
+                    stop += O.check_floor(settings, a, arms, force=bool(steps))
                     if cg:
                         stop += self._cg_plan_check(settings, a, warn)
                 except OSError as e:

@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VeriQoS Evaluator</title>
+<style>
+:root {
+  --bg: #f6f6f3; --card: #ffffff; --ink: #141413; --ink2: #5c5b57; --line: #e4e3df;
+  --accent: #2a78d6; --good: #138a5e; --warn: #b7791f; --bad: #c93b3b; --chip: #efeee9;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; }
+header .site { color: var(--ink2); }
+.appnav a { text-decoration: none; }
+a { color: var(--accent); }
+main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h2 { font-size: 15px; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.card h3 { font-size: 13px; margin: 12px 0 6px; color: var(--ink2); font-weight: 650; }
+.muted { color: var(--ink2); } .small { font-size: 12px; }
+.ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px 14px; margin: 10px 0; }
+label.f { display: grid; gap: 4px; font-size: 12px; color: var(--ink2); }
+select, input[type=text], input[type=number] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; min-width: 0; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 6px 0; }
+.seg { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--chip); }
+.seg button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 0; background: transparent; color: var(--ink2); cursor: pointer; font-weight: 600; }
+.seg button.on { background: var(--accent); color: #fff; }
+.seg button:disabled { opacity: .4; cursor: not-allowed; }
+button.act, a.act { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-block; }
+button.act.go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
+button.act.badbtn { color: var(--bad); }
+button.act:disabled { opacity: .45; cursor: not-allowed; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tag { display: inline-block; padding: 2px 9px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tag.lab { background: rgba(76, 155, 255, .22); } .tag.real { background: rgba(1, 181, 116, .22); }
+.tag.emu { background: rgba(255, 181, 71, .20); }
+.tag.pass { background: rgba(1, 181, 116, .28); } .tag.fail { background: rgba(255, 92, 108, .25); } .tag.ind { background: rgba(255, 181, 71, .25); }
+.brief { border-left: 3px solid var(--accent); padding: 4px 10px; margin: 6px 0 10px; font-style: italic; color: var(--ink2); }
+ol.steps, ul.steps { margin: 6px 0; padding-left: 20px; } ol.steps li, ul.steps li { margin: 3px 0; }
+.note { background: var(--chip); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.roles .r { background: var(--chip); border-radius: 10px; padding: 10px; display: grid; gap: 6px; }
+.roles .r b { font-size: 13px; } .roles .r span { font-size: 12px; color: var(--ink2); }
+.headline { font-size: 19px; font-weight: 700; }
+.clock { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bar { height: 8px; background: var(--chip); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+.bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .6s; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; margin-top: 10px; }
+.chart { background: var(--chip); border-radius: 10px; padding: 8px 10px; }
+.chart .ttl { font-size: 12px; color: var(--ink2); font-weight: 650; display: flex; justify-content: space-between; gap: 8px; }
+.chart .ttl b { color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
+.chart canvas { width: 100%; height: 170px; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink2); margin-top: 6px; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--ink2); font-weight: 650; font-size: 12px; }
+table.cmp td.v { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 650; white-space: nowrap; min-width: 150px; }
+table.cmp td.v.best { color: var(--good); }
+table.cmp td.v small { display: block; font-size: 11.5px; font-weight: 600; color: var(--ink2); }
+table.cmp td.v small.gain { color: var(--good); } table.cmp td.v small.loss { color: var(--bad); }
+table.cmp td.m { min-width: 230px; } table.cmp td.m small { display: block; color: var(--ink2); font-size: 11.5px; }
+table.cmp th.ours, table.cmp td.ours { background: rgba(76, 155, 255, .08); }
+table.cmp tr.prim td.m { font-weight: 700; }
+.st { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink2); }
+.st.run { color: var(--accent); } .st.crunch { color: var(--warn); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: sp 1s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+.round { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 12px; }
+.round h3 { margin: 0 0 6px; color: var(--ink); font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.verdict { border-radius: 10px; padding: 10px 12px; margin-top: 10px; background: var(--chip); }
+.verdict ul { margin: 6px 0 0; padding-left: 18px; }
+img.fig { max-width: 100%; border-radius: 8px; background: #fff; margin-top: 8px; }
+pre.md { white-space: pre-wrap; font-size: 12px; background: var(--chip); border-radius: 8px; padding: 10px; max-height: 420px; overflow: auto; }
+code { background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+#msg { min-height: 18px; margin-top: 8px; }
+tr.sel td { background: rgba(76, 155, 255, .10); }
+</style>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body class="has-side">
+<aside class="side">
+  <h1>VeriQoS</h1>
+  <nav class="appnav" aria-label="Pages"><a href="/" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x='3' y='3' width='7' height='9' rx='1.5'/><rect x='14' y='3' width='7' height='5' rx='1.5'/><rect x='14' y='12' width='7' height='9' rx='1.5'/><rect x='3' y='16' width='7' height='5' rx='1.5'/></svg></span>Dashboard</a><a href="/dataset" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx='12' cy='5' rx='8' ry='3'/><path d='M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5'/><path d='M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6'/></svg></span>Dataset recording</a><a href="/test" class="gw"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3'/><path d='M7.5 15h9'/></svg></span>A/B test</a><a href="/evaluate" aria-current="page"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d='M4 20V10M10 20V4M16 20v-7M22 20H2'/></svg></span>Evaluator</a></nav>
+</aside>
+<header>
+  <span class="site">Evaluator: the case brief's three scenarios, normal router vs VeriQoS, round by round</span>
+</header>
+<main>
+  <!-- 1. pick a test -->
+  <section class="card" id="pick-card">
+    <h2>1. Pick a test</h2>
+    <div class="row" style="grid-template-columns: minmax(0, 2fr) minmax(0, 1fr)">
+      <label class="f">Test<select id="test"></select></label>
+      <div class="f small muted">Where it runs<div class="seg" id="kind"><button data-k="lab">LAB (emulated)</button><button data-k="real">REAL (gateway)</button></div></div>
+    </div>
+    <div id="kind-why" class="small warn"></div>
+    <div id="card-body"></div>
+    <div class="btns" style="margin-top:12px">
+      <button class="act go" id="start">Start test</button>
+      <button class="act badbtn" id="stop" hidden>Stop test</button>
+      <span class="small muted" id="eta"></span>
+    </div>
+    <div id="msg" role="status" class="small"></div>
+  </section>
+
+  <!-- 2. live + results of the test running now, or of a saved run -->
+  <section class="card" id="res-card" hidden>
+    <h2 id="r-title"></h2>
+    <div id="r-labels" class="btns small"></div>
+    <div id="r-err" class="small bad"></div>
+    <div id="live" hidden>
+      <div class="headline" id="l-head"></div>
+      <div class="btns"><span class="clock" id="l-clock"></span><span id="l-tag"></span></div>
+      <div class="bar"><i id="l-bar"></i></div>
+      <div class="charts">
+        <div class="chart"><div class="ttl"><span id="c1-t">Call delay (round trip)</span><b id="c1-now">–</b></div><canvas id="c1"></canvas></div>
+        <div class="chart"><div class="ttl"><span>Download speed</span><b id="c2-now">–</b></div><canvas id="c2"></canvas></div>
+        <div class="chart"><div class="ttl"><span>Queue delay</span><b id="c3-now">–</b></div><canvas id="c3"></canvas></div>
+      </div>
+      <div class="legend" id="l-legend"></div>
+    </div>
+    <div id="verdict"></div>
+    <div id="overall"></div>
+    <div id="round-cards"></div>
+    <div id="report"></div>
+  </section>
+
+  <!-- 3. saved runs -->
+  <section class="card">
+    <h2>Saved results</h2>
+    <p class="small muted" style="margin:-4px 0 8px">Every evaluator run is kept with its raw data. <b>LAB</b> = emulated line and traffic,
+      <b>REAL</b> = real devices on the gateway's Wi-Fi and the real internet.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>When</th><th>Test</th><th>Where</th><th>Setups</th><th>Rounds</th><th>Result</th><th></th></tr></thead>
+      <tbody id="runs"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+               set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
+const mmss = (s) => s == null ? '–' : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const COLORS = {fifo: '#9aa3b2', off: '#9aa3b2', cake_static: '#ff9f5a', cake: '#ff9f5a', cake_low: '#01b574',
+                veriqos: '#4c9bff', auto: '#4c9bff', prio: '#b388ff'};
+const BASE = {lab: 'fifo', real: 'off'}, OURS = {lab: 'veriqos', real: 'auto'};
+const ROLE_NAME = {call: 'Call', game: 'Game', stream: 'YouTube', stream2: 'YouTube 2', stream3: 'YouTube 3', bulk: 'Download'};
+let st = null, tests = [], pickTest = store.get('vq-ev-test') || 't1', pickKind = store.get('vq-ev-kind') || 'lab';
+let devices = [], viewId = null, viewRec = null, extra = {};
+
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(d.error || r.statusText);
+  return d;
+}
+const running = () => !!(st && st.active && ['starting', 'running', 'reporting'].includes(st.active.state));
+const T = () => tests.find(t => t.id === pickTest) || tests[0];
+
+// ------------------------------------------------------------------ 1. pick
+function drawPicker() {
+  const sel = $('test');
+  const html = tests.map(t => '<option value="' + t.id + '">Test ' + t.n + ' · ' + esc(t.title) + '</option>').join('');
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  sel.value = pickTest;
+  const why = {lab: st.lab_error, real: st.real_error};
+  document.querySelectorAll('#kind button').forEach(b => {
+    b.classList.toggle('on', b.dataset.k === pickKind);
+  });
+  $('kind-why').textContent = why[pickKind] ? (pickKind === 'lab' ? 'LAB: ' : 'REAL: ') + why[pickKind] : '';
+  $('start').hidden = running(); $('stop').hidden = !running();
+  $('start').disabled = !!why[pickKind];
+  document.querySelectorAll('#pick-card select, #pick-card input').forEach(e => e.disabled = running());
+}
+function drawCard() {
+  const t = T(); if (!t) return;
+  const k = pickKind, s = t[k];
+  let h = '<div class="brief">Case brief: "' + esc(t.brief) + '"</div>';
+  h += '<div class="btns small"><span class="tag ' + k + '">' + (k === 'lab' ? 'LAB' : 'REAL') + '</span>';
+  h += k === 'lab' ? '<span class="tag emu">line and traffic EMULATED</span>' : '<span class="tag">real devices, real internet</span>';
+  h += '</div>';
+  h += '<h3>Setups compared (one column each, normal router on the left, VeriQoS on the right)</h3><div class="btns">';
+  for (const key of Object.keys(s.names)) {
+    const fixed = s.setups.includes(key);
+    h += '<label class="check"><input type="checkbox" class="setup" value="' + key + '"' + (fixed ? ' checked disabled' : (extra['opt-' + key] ? ' checked' : '')) +
+         '> <span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + COLORS[key] + ';margin-right:4px"></i>' + esc(s.names[key]) + (fixed ? '' : ' <span class="muted">(optional)</span>') + '</span></label>';
+  }
+  h += '</div>';
+  if (k === 'lab') {
+    h += '<h3>What happens in each run</h3><div class="small"><b>' + esc(s.line) + '</b></div><ul class="steps small">' + s.story.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+  } else {
+    h += '<h3>Devices (each one opens <a href="/test" target="_blank">/test</a> on this gateway and taps its role)</h3><div class="roles">';
+    for (const r of s.roles) {
+      h += '<div class="r"><b>' + esc(r.label) + (r.need ? '' : ' <span class="muted">(optional)</span>') + '</b><span>' + esc(r.do) + '</span>' +
+           '<select data-role="' + r.role + '" class="dev"></select></div>';
+    }
+    h += '</div>';
+    if (s.steps) h += '<div class="small" style="margin-top:8px"><b>Line:</b> emulated, steps ' + esc(s.steps) + ' (second:Mbit/s) in every phase</div>';
+    else h += '<div class="row"><label class="f">Line<select id="line"><option value="cap">Capped (emulated with wan_cap.sh)</option>' +
+              (s.allow_real_line ? '<option value="real">Real line, no cap</option>' : '') + '</select></label>' +
+              '<label class="f">Cap, Mbit/s down<input type="number" id="cap" min="1" step="0.5" value="' + (extra.cap || s.cap) + '"></label></div>';
+    h += '<div class="row"><label class="f">Minutes per phase<input type="number" id="phase-min" min="1" max="10" step="0.5" value="' + (extra.phase || s.phase_s / 60) + '"></label>' +
+         '<label class="f" id="fixed-row"' + (Object.keys(s.names).includes('cake') ? '' : ' hidden') + '>Plain CAKE limit, down,up Mbit/s<input type="text" id="fixed" value="' + esc(extra.fixed || s.fixed || '') + '"></label></div>';
+  }
+  h += '<div class="row" style="grid-template-columns: minmax(0, 160px)"><label class="f">Rounds<input type="number" id="rounds" min="1" max="10" value="' + (extra.rounds || s.rounds) + '"></label></div>';
+  h += '<h3>How the data is recorded</h3><ol class="steps small">' + s.record.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>';
+  h += '<div class="note small"><b>Pass rule, fixed before the test:</b> ' + esc(s.rule) + '</div>';
+  const box = $('card-body');
+  const key = t.id + k + h;
+  if (box.dataset.key !== key) {
+    box.innerHTML = h; box.dataset.key = key;
+    box.querySelectorAll('input.setup').forEach(c => c.onchange = () => { extra['opt-' + c.value] = c.checked; eta(); });
+    ['rounds', 'phase-min', 'cap', 'fixed'].forEach(id => { const e = $(id); if (e) e.oninput = () => { extra[{rounds: 'rounds', 'phase-min': 'phase', cap: 'cap', fixed: 'fixed'}[id]] = e.value; eta(); }; });
+    fillDevices();
+  }
+  eta();
+}
+function chosenSetups() { return Array.from(document.querySelectorAll('#card-body input.setup')).filter(c => c.checked).map(c => c.value); }
+function eta() {
+  const t = T(); if (!t) return;
+  const n = chosenSetups().length, rounds = +($('rounds') || {}).value || 1;
+  let min;
+  if (pickKind === 'lab') min = rounds * n * t.lab.est_min_each;
+  else min = 0.5 + rounds * n * (+($('phase-min') || {}).value || t.real.phase_s / 60);
+  $('eta').textContent = 'about ' + Math.round(min) + ' min (' + rounds + ' round' + (rounds > 1 ? 's' : '') + ' × ' + n + ' setups)';
+}
+async function loadDevices() {
+  if (st && st.standalone) return;
+  try {
+    const d = await (await fetch('/devices', {cache: 'no-store'})).json();
+    devices = (d.devices || []).filter(x => ['connected', 'observed', 'recent'].includes(x.status) || x.active).map(x => {
+      const a = (x.addrs || []).find(a => a.family === 4 && a.scope !== 'link-local') || (x.addrs || []).find(a => a.family === 4);
+      return a ? {ip: a.ip, name: x.alias || x.name || a.ip} : null;
+    }).filter(Boolean);
+  } catch (e) { devices = []; }
+  fillDevices();
+}
+function fillDevices() {
+  document.querySelectorAll('#card-body select.dev').forEach(sel => {
+    const role = sel.dataset.role, keep = sel.value || store.get('vq-ev-dev-' + role) || '';
+    const opts = ['<option value="">none</option>'].concat(devices.map(x => '<option value="' + esc(x.ip) + '">' + esc(x.name) + ' · ' + esc(x.ip) + '</option>'));
+    if (keep && !devices.some(x => x.ip === keep)) opts.push('<option value="' + esc(keep) + '">' + esc(keep) + ' (not seen now)</option>');
+    const html = opts.join('');
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    sel.value = keep;
+    sel.onchange = () => store.set('vq-ev-dev-' + role, sel.value);
+  });
+}
+async function start() {
+  const t = T(), body = {test: t.id, kind: pickKind, setups: chosenSetups(), rounds: +$('rounds').value};
+  if (pickKind === 'real') {
+    body.devices = {}; body.names = {};
+    document.querySelectorAll('#card-body select.dev').forEach(s => {
+      if (s.value) { body.devices[s.dataset.role] = s.value; const d = devices.find(x => x.ip === s.value); if (d && d.name !== s.value) body.names[s.dataset.role] = d.name; }
+    });
+    body.phase_s = Math.round(+$('phase-min').value * 60);
+    if ($('line')) { body.line = $('line').value; body.cap = +$('cap').value; }
+    if ($('fixed')) body.fixed = $('fixed').value.trim();
+  }
+  $('msg').className = 'small'; $('msg').textContent = 'Starting…'; $('start').disabled = true;
+  try {
+    const d = await post('/eval/start', body);
+    $('msg').className = 'small ok';
+    $('msg').textContent = 'Started: about ' + d.minutes + ' min.' + ((d.warnings || []).length ? ' Note: ' + d.warnings.join(' · ') : '');
+    viewId = null; viewRec = null;
+  } catch (e) { $('msg').className = 'small bad'; $('msg').textContent = e.message; }
+  $('start').disabled = false;
+  poll();
+}
+async function stop() {
+  try { await post('/eval/stop'); $('msg').className = 'small'; $('msg').textContent = 'Stopping: the rounds finished so far are kept.'; }
+  catch (e) { $('msg').className = 'small bad'; $('msg').textContent = e.message; }
+}
+
+// ------------------------------------------------------------------ charts
+function chart(cv, lines, o) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (!W) return;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.body), ink2 = css.getPropertyValue('--ink2').trim() || '#888', grid = 'rgba(160,170,190,.18)';
+  const pts = lines.flatMap(l => l.pts || []);
+  const xmax = o.xmax || Math.max(10, ...pts.map(p => p[0]));
+  let ymax = Math.max(o.ymin || 1, ...pts.map(p => p[1] || 0)) * 1.12;
+  const nice = [1, 2, 5]; let step = 1;
+  for (let e = -1; e < 6; e++) for (const n of nice) { const s = n * Math.pow(10, e); if (ymax / s <= 5 && step === 1 && s >= ymax / 5) step = s; }
+  step = Math.max(step, ymax / 5); ymax = Math.ceil(ymax / step) * step;
+  const L = 38, R = 6, Tp = 6, B = 18, X = (x) => L + (W - L - R) * x / xmax, Y = (y) => Tp + (H - Tp - B) * (1 - y / ymax);
+  g.font = '10px system-ui'; g.fillStyle = ink2; g.strokeStyle = grid; g.lineWidth = 1;
+  for (let y = 0; y <= ymax + 1e-9; y += step) { g.beginPath(); g.moveTo(L, Y(y)); g.lineTo(W - R, Y(y)); g.stroke(); g.fillText(y === 0 ? '0' : y >= 10 ? Math.round(y) : y.toFixed(1), 2, Y(y) + 3); }
+  const xs = xmax > 150 ? 30 : xmax > 60 ? 20 : 10;
+  for (let x = 0; x <= xmax; x += xs) { const lb = x + 's', w = g.measureText(lb).width; g.fillText(lb, Math.min(X(x) - 6, W - w - 1), H - 4); }
+  for (const [t, label] of (o.events || [])) {
+    if (t > xmax) continue;
+    g.strokeStyle = 'rgba(255,181,71,.6)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(t), Tp); g.lineTo(X(t), H - B); g.stroke(); g.setLineDash([]);
+    g.fillStyle = ink2; g.fillText(label, Math.min(X(t) + 3, W - 70), Tp + 10);
+  }
+  for (const l of lines) {
+    if (!l.pts || !l.pts.length) continue;
+    g.strokeStyle = l.color; g.globalAlpha = l.ghost ? .45 : 1; g.lineWidth = l.ghost ? 1.4 : 2.2; g.setLineDash(l.dash || []);
+    g.beginPath(); let up = false;
+    for (const [x, y] of l.pts) { if (y == null) { up = false; continue; } const px = X(x), py = Y(Math.min(y, ymax)); if (!up) { g.moveTo(px, py); up = true; } else g.lineTo(px, py); }
+    g.stroke(); g.globalAlpha = 1; g.setLineDash([]);
+  }
+}
+const last = (pts) => (pts && pts.length) ? pts[pts.length - 1][1] : null;
+const fmtN = (v, d) => v == null ? '–' : (+v).toFixed(d);
+
+// ------------------------------------------------------------------ 2. results
+function metricsOf(rec) { const t = tests.find(x => x.id === rec.test); return t ? t[rec.kind].metrics : []; }
+function primaryOf(rec) { const t = tests.find(x => x.id === rec.test); return t ? t[rec.kind].primary : []; }
+function ghostFor(rec, live) {
+  const rd = (rec.rounds || {})[String(live.round)] || {};
+  const done = rec.setups.filter(s => s !== live.setup && rd[s] && rd[s].series);
+  if (done.length) return done.map(s => ({s, series: rd[s].series}));
+  for (let r = live.round - 1; r >= 1; r--) {
+    const p = (rec.rounds || {})[String(r)] || {};
+    const got = rec.setups.filter(s => p[s] && p[s].series);
+    if (got.length) return got.map(s => ({s, series: p[s].series}));
+  }
+  return [];
+}
+function drawLive(rec) {
+  const lv = rec.live, box = $('live');
+  box.hidden = !lv || !lv.round;
+  if (box.hidden) {
+    if (lv && lv.phase === 'warmup') { box.hidden = false; $('l-head').textContent = 'Warm-up: 30 s, not scored. Start the call, videos and download now.'; $('l-clock').textContent = ''; $('l-tag').innerHTML = ''; }
+    return;
+  }
+  const name = rec.names[lv.setup] || lv.setup;
+  $('l-head').innerHTML = 'Round ' + lv.round + ' of ' + rec.rounds_n + ' · <span style="color:' + COLORS[lv.setup] + '">' + esc(name) + '</span>';
+  $('l-clock').textContent = lv.elapsed_s == null ? '' : mmss(lv.elapsed_s) + ' / ' + mmss(lv.total_s);
+  $('l-tag').innerHTML = lv.phase === 'building' ? '<span class="tag">building the lab network…</span>' :
+    lv.phase === 'settling' ? '<span class="tag emu">settling after the switch, not scored yet</span>' : '<span class="tag pass">measuring</span>';
+  const total = rec.rounds_n * rec.setups.length;
+  let done = 0; for (const r of Object.values(rec.rounds || {})) for (const c of Object.values(r)) if (c.state === 'done') done++;
+  const frac = Math.min(1, (done + (lv.elapsed_s && lv.total_s ? Math.min(1, lv.elapsed_s / lv.total_s) : 0)) / total);
+  $('l-bar').style.width = (100 * frac) + '%';
+  const s = lv.series || {}, ghosts = ghostFor(rec, lv), col = COLORS[lv.setup];
+  const t = tests.find(x => x.id === rec.test), ev = rec.kind === 'lab' ? (t.lab.events || []) : [];
+  const xmax = lv.total_s || 60;
+  const g1 = ghosts.map(gh => ({pts: gh.series.delay, color: COLORS[gh.s], ghost: true}));
+  const gGame = rec.test === 't3' && rec.kind === 'lab';
+  $('c1-t').textContent = gGame ? 'Game delay (round trip)' : (rec.kind === 'real' ? 'Call device: delay to the internet' : 'Call delay (round trip)');
+  const k1 = gGame ? 'game' : 'delay';
+  chart($('c1'), ghosts.map(gh => ({pts: gh.series[k1], color: COLORS[gh.s], ghost: true})).concat([{pts: s[k1], color: col}]), {xmax, events: ev, ymin: 30});
+  chart($('c2'), ghosts.map(gh => ({pts: gh.series.mbit, color: COLORS[gh.s], ghost: true})).concat([{pts: s.mbit, color: col}]), {xmax, events: ev, ymin: 5});
+  chart($('c3'), [{pts: s.q_line, color: col}, {pts: s.q_cake, color: col, dash: [5, 4]}].concat(ghosts.map(gh => ({pts: gh.series.q_line, color: COLORS[gh.s], ghost: true}))), {xmax, events: ev, ymin: 10});
+  const d = last(s[k1]), m = last(s.mbit), q1 = last(s.q_line), q2 = last(s.q_cake);
+  $('c1-now').textContent = d == null ? '–' : Math.round(d) + ' ms';
+  $('c2-now').textContent = m == null ? '–' : m.toFixed(1) + ' Mbit/s';
+  $('c3-now').textContent = (q1 == null && q2 == null) ? '–' : (q1 != null ? 'line ' + Math.round(q1) : '') + (q2 != null ? (q1 != null ? ' · ' : '') + 'router ' + q2.toFixed(1) : '') + ' ms';
+  $('l-legend').innerHTML = '<span><i style="background:' + col + '"></i>' + esc(name) + ' (now)</span>' +
+    ghosts.map(gh => '<span><i style="background:' + COLORS[gh.s] + ';opacity:.5"></i>' + esc(rec.names[gh.s]) + ' (finished)</span>').join('') +
+    '<span>Queue: solid = line buffer, dashed = router (CAKE)</span>';
+}
+function cellStatus(c, isNow) {
+  if (isNow) return '<span class="st run"><span class="spin"></span>Test in progress…</span>';
+  if (!c) return '<span class="st">Waiting for its turn</span>';
+  if (c.state === 'crunching') return '<span class="st crunch"><span class="spin"></span>Crunching the numbers…</span>';
+  if (c.state === 'error') return '<span class="st bad">' + esc(c.error || 'error') + '</span>';
+  return null;
+}
+function table(rec, getCell, nowSetup, title) {
+  const ms = metricsOf(rec), prim = primaryOf(rec), base = BASE[rec.kind], ours = OURS[rec.kind];
+  let h = '<div class="tablewrap"><table class="cmp"><thead><tr><th>' + esc(title) + '</th>';
+  for (const s of rec.setups) h += '<th class="' + (s === ours ? 'ours' : '') + '"><span style="color:' + COLORS[s] + '">●</span> ' + esc(rec.names[s]) + '</th>';
+  h += '</tr></thead><tbody>';
+  const statusRow = rec.setups.map(s => cellStatus(getCell(s), s === nowSetup));
+  if (statusRow.some(Boolean)) {
+    h += '<tr><td class="m muted small">Status</td>' + rec.setups.map((s, i) => '<td class="' + (s === ours ? 'ours' : '') + '">' + (statusRow[i] || '<span class="st ok">✓ measured</span>') + '</td>').join('') + '</tr>';
+  }
+  for (const m of ms) {
+    const vals = rec.setups.map(s => { const c = getCell(s); return c && c.metrics ? c.metrics[m.key] : undefined; });
+    if (m.key.startsWith('webrtc') && vals.every(v => v == null)) continue;      // no WebRTC dump uploaded yet
+    const nums = vals.filter(v => v != null);
+    const best = nums.length > 1 ? (m.better === 'lower' ? Math.min(...nums) : Math.max(...nums)) : null;
+    h += '<tr class="' + (prim.includes(m.key) ? 'prim' : '') + '"><td class="m">' + esc(m.label) + (m.unit ? ' <span class="muted">(' + esc(m.unit) + ')</span>' : '') +
+         (prim.includes(m.key) ? ' <span class="tag">pass rule</span>' : '') + (m.note ? '<small>' + esc(m.note) + '</small>' : '') + '</td>';
+    rec.setups.forEach((s, i) => {
+      const v = vals[i], c = getCell(s);
+      let cell = '';
+      if (c && c.metrics) {
+        cell = v == null ? '<span class="muted">–</span>' : fmtN(v, m.dec);
+        const bv = (getCell(base) || {}).metrics ? getCell(base).metrics[m.key] : null;
+        if (s !== base && v != null && bv != null && bv !== 0) {
+          const ch = (v - bv) / Math.abs(bv) * 100, good = m.better === 'lower' ? ch < 0 : ch > 0;
+          if (Math.abs(ch) >= 0.5) cell += '<small class="' + (good ? 'gain' : 'loss') + '">' + (ch > 0 ? '+' : '') + Math.round(ch) + '% vs normal router</small>';
+        }
+      }
+      h += '<td class="v ' + (s === ours ? 'ours ' : '') + (best != null && v === best ? 'best' : '') + '">' + cell + '</td>';
+    });
+    h += '</tr>';
+  }
+  return h + '</tbody></table></div>';
+}
+function drawResults(rec) {
+  $('res-card').hidden = !rec;
+  if (!rec) return;
+  const live = rec.live && rec.live.round ? rec.live : null;
+  $('r-title').innerHTML = 'Test ' + rec.n + ' · ' + esc(rec.title) + ' <span class="tag ' + rec.kind + '">' + rec.kind.toUpperCase() + '</span>' +
+    ' <span class="tag">' + esc({starting: 'starting', running: 'running', reporting: 'writing the report…', done: 'done', stopped: 'stopped early', failed: 'failed'}[rec.state] || rec.state) + '</span>' +
+    (viewId ? ' <button class="act" id="back" style="padding:3px 10px">Back to the test running now</button>' : '');
+  $('r-labels').innerHTML = (rec.labels || []).slice(1).map(l => '<span class="tag ' + (/EMULATED/i.test(l) ? 'emu' : '') + '">' + esc(l) + '</span>').join('') +
+    (rec.created ? '<span class="muted">started ' + new Date(rec.created * 1000).toLocaleString() + '</span>' : '');
+  $('r-err').textContent = rec.error || '';
+  if ($('back')) $('back').onclick = () => { viewId = null; viewRec = null; poll(); };
+  drawLive(rec);
+  const v = rec.verdict;
+  $('verdict').innerHTML = v ? '<div class="verdict"><b>Pass rule: </b><span class="tag ' + (v.status === 'PASS' ? 'pass' : v.status === 'NOT MET' ? 'fail' : 'ind') + '">' + esc(v.status) + '</span> ' +
+    '<span class="small muted">' + v.rounds + ' complete round' + (v.rounds > 1 ? 's' : '') + (running() && !viewId ? ' so far' : '') + '</span><ul class="small">' +
+    v.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul><div class="small muted" style="margin-top:4px">' + esc(rec.rule || '') + '</div></div>' : '';
+  const ov = rec.overall;
+  $('overall').innerHTML = ov && ov.rounds && ov.rounds.length ? '<div class="round"><h3>Overall: median of ' + ov.rounds.length + ' complete round' + (ov.rounds.length > 1 ? 's' : '') +
+    (rec.state === 'running' ? ' so far' : '') + '</h3>' + table(rec, s => ({metrics: ov.metrics[s]}), null, 'All rounds merged') + '</div>' : '';
+  let rh = '';
+  for (let r = 1; r <= rec.rounds_n; r++) {
+    const rd = (rec.rounds || {})[String(r)] || {};
+    const now = live && live.round === r ? live.setup : null;
+    const all = rec.setups.every(s => rd[s] && rd[s].state === 'done');
+    const any = Object.keys(rd).length || now;
+    if (!any && rec.state !== 'running') continue;
+    const head = all ? 'Round ' + r + ' result' : now ? 'Round ' + r + ' · test in progress' : any ? 'Round ' + r + ' · partly measured' : 'Round ' + r + ' · waiting';
+    rh += '<div class="round"><h3>' + head + (all ? ' <span class="tag pass">complete</span>' : '') + '</h3>' + table(rec, s => rd[s], now, 'Round ' + r) + '</div>';
+  }
+  $('round-cards').innerHTML = rh;
+  drawReport(rec);
+}
+function drawReport(rec) {
+  const files = rec.files || [], q = 'id=' + encodeURIComponent(rec.id);
+  let h = '';
+  if (['done', 'stopped', 'failed'].includes(rec.state)) {
+    h += '<h3>Report and raw data</h3><div class="btns"><a class="act" href="/eval/zip?' + q + '">Download everything (.zip)</a>';
+    if (files.includes('summary.md')) h += '<a class="act" href="/eval/file?' + q + '&name=summary.md" target="_blank">Lab report (summary.md)</a>';
+    if (files.includes('report.md')) h += '<a class="act" href="/eval/file?' + q + '&name=report.md" target="_blank">Full report (report.md)</a>';
+    if (files.includes('versions.txt')) h += '<a class="act" href="/eval/file?' + q + '&name=versions.txt" target="_blank">Software versions</a>';
+    h += '</div>';
+    const fig = files.find(f => f.endsWith('.png'));
+    if (fig) h += '<img class="fig" alt="Median over all rounds, every setup" src="/eval/file?' + q + '&name=' + fig + '">';
+    if (rec.report_error) h += '<p class="small warn">Report: ' + esc(rec.report_error) + '</p>';
+    if (rec.command) h += '<p class="small muted">Same test from a terminal: <code>' + esc(rec.command) + '</code></p>';
+    if (rec.kind === 'real') h += '<p class="small muted">Upload the call\'s WebRTC dump on <a href="/test">/test</a> (Results): the call\'s own round trip, video and freezes then appear in the rounds above.</p>';
+  }
+  if ($('report').dataset.html !== h) { $('report').innerHTML = h; $('report').dataset.html = h; }
+}
+
+// ------------------------------------------------------------------ 3. saved
+async function loadRuns() {
+  try {
+    const d = await (await fetch('/eval/runs', {cache: 'no-store'})).json();
+    const rows = (d.runs || []).map(r => {
+      const v = r.verdict;
+      return '<tr class="' + (viewId === r.id ? 'sel' : '') + '"><td class="small">' + esc(new Date(r.created * 1000).toLocaleString()) + '</td><td>Test ' + r.n + ' · ' + esc(r.title) + '</td>' +
+        '<td><span class="tag ' + r.kind + '">' + r.kind.toUpperCase() + '</span></td><td class="small">' + esc(r.setups.map(s => r.names[s]).join(' vs ')) + '</td>' +
+        '<td>' + r.rounds_n + '</td><td>' + (v ? '<span class="tag ' + (v.status === 'PASS' ? 'pass' : v.status === 'NOT MET' ? 'fail' : 'ind') + '">' + esc(v.status) + '</span> <span class="small muted">' + v.rounds + ' rounds</span>' : '<span class="muted small">' + esc(r.state) + '</span>') + '</td>' +
+        '<td><button class="act" data-open="' + esc(r.id) + '" style="padding:3px 10px">Open</button> <a class="small" href="/eval/zip?id=' + encodeURIComponent(r.id) + '">zip</a></td></tr>';
+    }).join('');
+    $('runs').innerHTML = rows || '<tr><td colspan="7" class="muted">No evaluator runs yet</td></tr>';
+    $('runs').querySelectorAll('button[data-open]').forEach(b => b.onclick = () => openRun(b.dataset.open));
+  } catch (e) { $('runs').innerHTML = '<tr><td colspan="7" class="muted">Could not load saved results</td></tr>'; }
+}
+async function openRun(id) {
+  if (st && st.active && st.active.id === id) { viewId = null; viewRec = null; poll(); return; }
+  try {
+    const d = await (await fetch('/eval/run?id=' + encodeURIComponent(id), {cache: 'no-store'})).json();
+    viewId = id; viewRec = d; drawResults(d); loadRuns();
+    $('res-card').scrollIntoView({behavior: 'smooth'});
+  } catch (e) { $('msg').className = 'small bad'; $('msg').textContent = 'Could not open ' + id; }
+}
+
+// ------------------------------------------------------------------ loop
+let busy = false, lastState = null;
+async function poll() {
+  if (busy) return; busy = true;
+  try { st = await (await fetch('/eval/state', {cache: 'no-store'})).json(); } catch (e) {}
+  busy = false;
+  if (!st) return;
+  tests = st.tests || [];
+  document.querySelectorAll('.appnav a.gw').forEach(a => a.hidden = !!st.standalone);
+  drawPicker(); drawCard();
+  drawResults(viewId ? viewRec : st.active);
+  const s = st.active ? st.active.id + st.active.state : null;
+  if (s !== lastState) { lastState = s; loadRuns(); }
+}
+$('test').onchange = () => { pickTest = $('test').value; store.set('vq-ev-test', pickTest); extra = {}; drawCard(); };
+document.querySelectorAll('#kind button').forEach(b => b.onclick = () => { pickKind = b.dataset.k; store.set('vq-ev-kind', pickKind); extra = {}; poll(); });
+$('start').onclick = start; $('stop').onclick = stop;
+poll().then(() => { if (st && st.lab_error && !st.real_error && pickKind === 'lab' && !store.get('vq-ev-kind')) { pickKind = 'real'; poll(); } loadDevices(); });
+setInterval(poll, 1000);
+setInterval(loadDevices, 15000);
+setInterval(loadRuns, 15000);
+window.addEventListener('resize', () => drawResults(viewId ? viewRec : st && st.active));
+</script>
+</body>
+</html>

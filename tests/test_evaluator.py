@@ -1,0 +1,367 @@
+"""The Evaluator page back end (veriqos/evaluator.py): the brief's three tests, LAB and REAL.
+
+LAB: fake lab runs (the same files run_experiment.py writes) -> the numbers, the pass rule, and a whole test driven
+by a stand-in for run_experiment.py (no namespaces needed). REAL: a whole run through the Test page's runner against
+the fake gateway of test_intent_ab.py."""
+import copy
+import json
+import os
+import random
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "veriqos"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import evaluator as E                            # noqa: E402
+
+try:
+    import matplotlib                            # noqa: F401  (make_report.py needs it)
+    HAVE_MPL = True
+except ImportError:
+    HAVE_MPL = False
+
+SCEN = {"call_dl": {"duration": 60, "events": [[10.0, "download"]], "cap": [[0, 100]], "plan": [100, 20]},
+        "drop": {"duration": 80, "events": [[10.0, "download"], [30.0, "wan 20 20"], [60.0, "wan 100 20"]],
+                 "cap": [[0, 100], [30.0, 20], [60.0, 100]], "plan": [100, 20]},
+        "household": {"duration": 80, "events": [[0.0, "game"], [5.0, "tvs"], [10.0, "download"], [30.0, "wan 20 20"],
+                                                 [60.0, "wan 100 20"]],
+                      "cap": [[0, 100], [30.0, 20], [60.0, 100]], "plan": [100, 20]}}
+
+
+def fake_lab_run(d, scenario, mode, t0=1.8e9):
+    """The files of one finished run_experiment.py run. The normal router (fifo) builds a big queue once the
+    download runs; VeriQoS keeps the call within a few ms."""
+    sc = SCEN[scenario]
+    D = sc["duration"]
+    os.makedirs(d, exist_ok=True)
+    bad = mode == "fifo"
+    rnd = random.Random(f"{d}")
+
+    def cap(t):
+        return E.capacity_at(sc["cap"], t)
+
+    def extra(t):
+        if t < 10:
+            return 0.0
+        slow = cap(t) < 50
+        if bad:
+            return 0.45 if slow else 0.12
+        return 0.004 if not slow or t > 33 else 0.03
+    json.dump({"scenario": scenario, "about": "fixture", "mode": mode, "t0": t0, "duration": D,
+               "plan_mbit": sc["plan"], "events": [{"t": t, "what": w} for t, w in sc["events"]],
+               "capacity_down_mbit": sc["cap"], "params": {"video_size": 1200}, "keep_awake": False,
+               "devices": None, "emulation": "fixture"}, open(os.path.join(d, "meta.json"), "w"))
+    with open(os.path.join(d, "call.csv"), "w") as f:
+        f.write("seq,t_send,t_server,t_recv\n")
+        for i in range(D * 50):
+            t = i * 0.02
+            lost = bad and t > 31 and rnd.random() < 0.02
+            f.write(f"{i},{t0 + t:.4f},," + ("" if lost else f"{t0 + t + 0.02 + extra(t) + rnd.random() * 0.002:.5f}") + "\n")
+    with open(os.path.join(d, "download_counter.csv"), "w") as f:
+        f.write("t,rx_bytes,tx_bytes\n")
+        b = 0
+        for i in range(D * 5):
+            t = i * 0.2
+            if t >= 10:
+                b += int(cap(t) * (0.97 if bad else 0.92) * 1e6 / 8 * 0.2)
+            f.write(f"{t0 + t:.3f},{b},0\n")
+    ivs = [{"sum": {"start": i, "bits_per_second": cap(10 + i) * (0.5 if scenario == "household" else 0.9) * 1e6}}
+           for i in range(D - 11)]
+    json.dump({"intervals": ivs}, open(os.path.join(d, "iperf3.json"), "w"))
+    if scenario == "call_dl":
+        with open(os.path.join(d, "video.csv"), "w") as f:
+            f.write("seq,frame,t_send,t_recv,expected_packets\n")
+            for i in range(D * 200):
+                t = i * 0.005
+                f.write(f"{i},{i // 8},{t0 + t:.4f},{t0 + t + 0.02 + extra(t):.5f},{D * 200}\n")
+    if scenario == "household":
+        with open(os.path.join(d, "game.csv"), "w") as f:
+            f.write("seq,t_send,t_server,t_recv\n")
+            for i in range(D * 60):
+                t = i / 60
+                f.write(f"{i},{t0 + t:.4f},,{t0 + t + 0.02 + extra(t):.5f}\n")
+        for k in (1, 2, 3):
+            with open(os.path.join(d, f"tv{k}.csv"), "w") as f:
+                f.write("chunk,t_sched,t_req,t_done,deadline,bytes,chunk_bytes,late\n")
+                for c in range(18):
+                    ts = 5 + 4 * c
+                    late = bad and 30 <= ts < 60 and k == 1
+                    took = 4.5 if late else 1.0 + 0.1 * k
+                    f.write(f"{c},{t0 + ts:.3f},{t0 + ts:.3f},{t0 + ts + took:.3f},{t0 + ts + 4:.3f},1500000,1500000,"
+                            f"{1 if late else 0}\n")
+    with open(os.path.join(d, "eval_queue.jsonl"), "w") as f:
+        for i in range(D):
+            t = float(i)
+            line_b = int(cap(t) * 1e6 / 8 * extra(t)) if bad else 3000
+            f.write(json.dumps({"t": t0 + t, "line_b": line_b, "cake_ms": None if bad else 2.5}) + "\n")
+
+
+FAKE_RUNEXP = r'''
+import os, sys, time, json
+sys.path.insert(0, {tests!r})
+from test_evaluator import fake_lab_run
+a = sys.argv[1:]
+scenario, root = a[0], a[a.index("--root") + 1]
+reps = int(a[a.index("--repeats") + 1])
+modes = a[a.index("--modes") + 1:]
+modes = modes[:modes.index("--no-report")] if "--no-report" in modes else modes
+for r in range(1, reps + 1):
+    for m in modes:
+        d = os.path.join(root, m, f"run{{r}}")
+        os.makedirs(d, exist_ok=True)
+        time.sleep(0.3)
+        with open(os.path.join(d, "call_live.csv"), "w") as f:
+            f.write(f"# t0={{time.time():.3f}}\nt,sent,recv,med_ms,p95_ms,max_ms\n0.5,50,50,21.0,22.0,23.0\n1.5,50,50,140.0,160.0,170.0\n")
+        time.sleep(0.6)
+        fake_lab_run(d, scenario, m)
+print("fake run_experiment done")
+'''
+
+
+class LabNumbers(unittest.TestCase):
+    def test_metrics_per_test_and_rule(self):
+        with tempfile.TemporaryDirectory() as root:
+            for tid, sc in (("t1", "call_dl"), ("t2", "drop"), ("t3", "household")):
+                for m in ("fifo", "veriqos"):
+                    fake_lab_run(os.path.join(root, tid, m), sc, m)
+                if not HAVE_MPL:
+                    continue
+                got = {m: E.lab_metrics(tid, os.path.join(root, tid, m)) for m in ("fifo", "veriqos")}
+                spec = E.TEST_BY_ID[tid]["lab"]
+                keys = {mt["key"] for mt in spec["metrics"]}
+                for m in got:
+                    self.assertEqual(set(got[m]["metrics"]), keys, (tid, m))
+                    self.assertTrue(got[m]["series"]["delay"] and got[m]["series"]["mbit"])
+                for k in spec["primary"]:
+                    self.assertLess(got["veriqos"]["metrics"][k], got["fifo"]["metrics"][k], (tid, k))
+                self.assertIsNone(got["fifo"]["metrics"]["q_cake"])           # no queue control: no router queue
+                self.assertGreater(got["fifo"]["metrics"]["q_line"], got["veriqos"]["metrics"]["q_line"])
+                rounds = {"1": {m: {"state": "done", "metrics": got[m]["metrics"]} for m in got},
+                          "2": {m: {"state": "done", "metrics": got[m]["metrics"]} for m in got}}
+                v = E.verdict(E.TEST_BY_ID[tid], "lab", rounds)
+                self.assertEqual((v["status"], v["rounds"]), ("PASS", 2), v)
+                ov = E.overall(E.TEST_BY_ID[tid], "lab", rounds, ["fifo", "veriqos"])
+                self.assertEqual(ov["rounds"], [1, 2])
+            if HAVE_MPL:
+                t3 = E.lab_metrics("t3", os.path.join(root, "t3", "fifo"))["metrics"]
+                self.assertGreater(t3["tv_late"], 0)
+                self.assertLess(t3["tv_fair"], 1.0)
+
+    def test_rule_edges(self):
+        t = E.TEST_BY_ID["t2"]
+        ok = {"call_p95_drop": 5, "dl_after": 90}
+        bad = {"call_p95_drop": 400, "dl_after": 95}
+        rounds = {"1": {"fifo": {"metrics": bad}, "veriqos": {"metrics": ok}},
+                  "2": {"fifo": {"metrics": bad}, "veriqos": {"metrics": dict(ok, call_p95_drop=500)}}}
+        v = E.verdict(t, "lab", rounds)
+        self.assertEqual(v["status"], "NOT MET")                  # lab: better in EVERY round
+        self.assertIn("1 of 2", v["lines"][0])
+        starve = {"1": {"fifo": {"metrics": bad}, "veriqos": {"metrics": dict(ok, dl_after=40)}}}
+        self.assertEqual(E.verdict(t, "lab", starve)["status"], "NOT MET")   # guardrail: 40 < 0.8 x 95
+        self.assertIsNone(E.verdict(t, "lab", {"1": {"fifo": {"metrics": bad}}}))
+        tr = E.TEST_BY_ID["t1"]
+        r1 = {"1": {"off": {"metrics": {"call_p95": 300, "dl_mbit": 8}}, "auto": {"metrics": {"call_p95": 80, "dl_mbit": 7}}}}
+        self.assertEqual(E.verdict(tr, "real", r1)["status"], "INDICATIVE")
+        r3 = dict(r1, **{"2": r1["1"], "3": {"off": {"metrics": {"call_p95": 70, "dl_mbit": 8}},
+                                           "auto": {"metrics": {"call_p95": 90, "dl_mbit": 7}}}})
+        self.assertEqual(E.verdict(tr, "real", r3)["status"], "PASS")       # real: n-1 of n rounds
+
+    def test_queue_sample_parser(self):
+        netem = json.dumps([{"kind": "netem", "handle": "8001:", "backlog": 150000, "qlen": 100}])
+        cake = json.dumps([{"kind": "cake", "backlog": 3000, "tins": [{"avg_delay_us": 900}, {"avg_delay_us": 2500}]}])
+        self.assertEqual(E.parse_tc_queue(netem, cake), {"line_b": 150000, "line_q": 100, "cake_ms": 2.5, "cake_b": 3000})
+        self.assertEqual(E.parse_tc_queue("", "not json"), {"line_b": None, "line_q": None, "cake_ms": None, "cake_b": None})
+
+    @unittest.skipUnless(HAVE_MPL, "make_report.py needs matplotlib")
+    def test_call_dl_report(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as root:
+            for m in ("fifo", "veriqos"):
+                fake_lab_run(os.path.join(root, m, "run1"), "call_dl", m)
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "make_report.py"), root], capture_output=True,
+                               text=True, timeout=180)
+            self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+            md = open(os.path.join(root, "summary.md")).read()
+            self.assertIn("during the download", md)
+            self.assertTrue(os.path.exists(os.path.join(root, "timeline.png")))
+
+
+@unittest.skipUnless(HAVE_MPL, "make_report.py needs matplotlib")
+class LabWholeTest(unittest.TestCase):
+    """A whole LAB test from the page's point of view, with a stand-in for run_experiment.py."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.fake = os.path.join(self.tmp, "fake_runexp.py")
+        with open(self.fake, "w") as f:
+            f.write(FAKE_RUNEXP.format(tests=HERE))
+        self.old = E.RUNEXP, E.POLL_S
+        E.RUNEXP, E.POLL_S = self.fake, 0.2
+        self.ev = E.Evaluator(os.path.join(self.tmp, "runs"), standalone=True)
+        self.ev._lab_check = ""                    # this machine may have no namespaces: the stand-in needs none
+
+    def tearDown(self):
+        E.RUNEXP, E.POLL_S = self.old
+
+    def test_start_live_rounds_report(self):
+        orig = self.ev.lab_check
+        self.ev.lab_check = lambda fresh=False: None
+        code, r = self.ev.start({"test": "t1", "kind": "lab", "rounds": 2, "setups": ["fifo", "veriqos", "cake_low"]})
+        self.assertEqual(code, 400)                          # cake_low is not a setup of test 1
+        self.assertEqual(self.ev.start({"test": "t1", "kind": "lab", "setups": ["veriqos"]})[0], 400)   # no baseline
+        code, r = self.ev.start({"test": "t1", "kind": "lab", "rounds": 2, "setups": ["veriqos", "fifo"]})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(self.ev.start({"test": "t1", "kind": "lab"})[0], 409)        # one at a time
+        seen_live = None
+        t_end = time.time() + 60
+        while time.time() < t_end:
+            st = self.ev.state()
+            a = st["active"]
+            if a.get("live") and a["live"].get("series", {}).get("delay"):
+                seen_live = seen_live or a["live"]
+            if a["state"] in ("done", "failed", "stopped"):
+                break
+            time.sleep(0.1)
+        self.assertEqual(a["state"], "done", a.get("error"))
+        self.assertIsNotNone(seen_live)
+        self.assertEqual(seen_live["round"], 1)
+        self.assertEqual(seen_live["setup"], "fifo")         # normal router first in every round
+        self.assertEqual(a["setups"], ["fifo", "veriqos"])     # left to right
+        self.assertEqual(sorted(a["rounds"]), ["1", "2"])
+        self.assertTrue(all(c["state"] == "done" for rd in a["rounds"].values() for c in rd.values()))
+        self.assertEqual(a["verdict"]["status"], "PASS")
+        self.assertEqual(a["overall"]["rounds"], [1, 2])
+        self.assertIn("summary.md", a["files"])
+        self.assertIn("LAB", a["labels"])
+        self.assertTrue(any("EMULATED" in x for x in a["labels"]))
+        # saved and readable back; files and zip by id only
+        runs = self.ev.runs()
+        self.assertEqual(runs[0]["id"], a["id"])
+        code, ctype, data, _ = self.ev.http_get("/eval/run", {"id": [a["id"]]})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(data)["verdict"]["status"], "PASS")
+        self.assertEqual(self.ev.http_get("/eval/file", {"id": [a["id"]], "name": ["../../etc/passwd"]})[0], 404)
+        self.assertEqual(self.ev.http_get("/eval/zip", {"id": ["../x"]})[0], 404)
+        code, ctype, data, fn = self.ev.http_get("/eval/zip", {"id": [a["id"]]})
+        self.assertEqual((code, ctype, fn), (200, "application/zip", a["id"] + ".zip"))
+        code, ctype, data, _ = self.ev.http_get("/evaluate", {})
+        self.assertEqual(code, 200)
+        self.assertIn(b"Evaluator", data)
+        self.ev.lab_check = orig
+
+
+class RealWholeTest(unittest.TestCase):
+    """A whole REAL test (1 round) through the Test page's runner against the fake gateway."""
+
+    def setUp(self):
+        import abtest
+        from test_intent_ab import FakeGateway
+        self.abtest = abtest
+        self.old = abtest.MIN_PHASE_S, abtest.POLL_S, E.POLL_S, copy.deepcopy(E.TEST_BY_ID["t1"]["real"])
+        abtest.MIN_PHASE_S, abtest.POLL_S, E.POLL_S = 1, 0.2, 0.2
+        E.TEST_BY_ID["t1"]["real"].update({"settle_s": 0, "phase_s": 3})
+        self.gw = FakeGateway()
+        self.base = tempfile.mkdtemp()
+        self.t = abtest.AbTest(self.base, self.gw.url)
+        self.ev = E.Evaluator(self.base, self.t)
+
+    def tearDown(self):
+        self.abtest.MIN_PHASE_S, self.abtest.POLL_S, E.POLL_S, spec = self.old
+        E.TEST_BY_ID["t1"]["real"] = spec
+        self.gw.srv.shutdown()
+
+    def test_real_round(self):
+        body = {"test": "t1", "kind": "real", "rounds": 1, "line": "real", "phase_s": 3,
+                "devices": {"call": "10.42.0.23"}}
+        self.assertEqual(self.ev.start(body)[0], 400)                  # the download device is needed
+        body["devices"]["bulk"] = "10.42.0.12"
+        code, r = self.ev.start(body)
+        self.assertEqual(code, 200, r)
+        rec = self.ev.rec
+        self.assertTrue(rec["id"].startswith("test-eval-t1-"))
+        t_end = time.time() + 40
+        while time.time() < t_end and rec["state"] not in ("done", "stopped", "failed"):
+            now = time.time()
+            if self.t.run and self.t.run.get("state") == "running":
+                rows = [[now - 0.2, "http", "internet", 40 + 5 * random.random(), 0]]
+                self.t.probe("10.42.0.23", {"role": "call", "rows": rows, "sent_t": now})
+                lv = self.ev.state()["active"].get("live")
+                self.assertIsNotNone(lv)
+            time.sleep(0.2)
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        rd = rec["rounds"]["1"]
+        self.assertEqual(set(rd), {"off", "auto"})
+        for arm in ("off", "auto"):
+            self.assertEqual(rd[arm]["state"], "done", rd[arm])
+            self.assertIsNotNone(rd[arm]["metrics"]["call_p95"])
+            self.assertEqual(rd[arm]["metrics"]["dl_mbit"], 14.0)      # gateway-seen, from the fake's /devices
+        self.assertIsNone(rd["off"]["metrics"]["q_cake"])
+        self.assertEqual(rec["verdict"]["status"], "INDICATIVE")
+        self.assertIn("REAL", rec["labels"])
+        self.assertEqual([p[1] for p in self.gw.calls if p[0] == "POST" and p[1] == "/experiment"][:1], ["/experiment"])
+        self.assertTrue(os.path.exists(os.path.join(rec["dir"], "eval.json")))
+        self.assertEqual(self.ev.runs()[0]["id"], rec["id"])
+
+    def test_real_refused_without_gateway(self):
+        ev = E.Evaluator(self.base, None, standalone=True)
+        code, r = ev.start({"test": "t1", "kind": "real", "devices": {"call": "1.2.3.4", "bulk": "1.2.3.5"}})
+        self.assertEqual(code, 503)
+        self.assertIn("gateway", r["error"])
+
+
+class RealNumbers(unittest.TestCase):
+    def test_line_drop_windows(self):
+        import intent_ab_report as R
+        t0 = 1000.0
+        ph = {"phase": 1, "round": 1, "arm": "auto", "t_switch": t0, "t_score_from": t0 + 30, "t_end": t0 + 180,
+              "line_steps": [{"at_s": 0, "mbit": 20, "t": t0, "ok": True}, {"at_s": 60, "mbit": 3, "t": t0 + 60, "ok": True},
+                             {"at_s": 120, "mbit": 20, "t": t0 + 120, "ok": True}]}
+        calls = [{"t": t0 + s, "kind": "http", "target": "internet", "value": (300.0 if 60 <= s < 120 else 40.0),
+                  "lost": False} for s in range(0, 180)]
+        samples = [{"t": t0 + s, "phase": 1, "roles": {"bulk": {"down_mbit": 2.5 if 60 <= s < 120 else 17.0}}}
+                   for s in range(0, 180, 2)]
+        lineq = {1: [{"t": t0 + s, "line": 3 if 60 <= s < 120 else 20, "backlog_b": 30000 if 60 <= s < 120 else 0}
+                     for s in range(180)]}
+        run = {"dir": "/nonexistent", "setup": {"roles": {}}, "probes": {"call": {"rows": calls}}, "samples": samples,
+               "lineq": lineq, "webrtc": {}, "obs": {}}
+        m = E.real_metrics("t2", run, ph, R)
+        self.assertEqual(m["call_p95_slow"], 300.0)
+        self.assertEqual(m["call_p95_before"], 40.0)
+        self.assertEqual(m["dl_slow"], 2.5)
+        self.assertEqual(m["dl_after"], 17.0)
+        self.assertEqual(m["q_line"], 80.0)                  # 30000 B x 8 / 3 Mbit/s
+        self.assertFalse(R.is_line_drop({"phases": [dict(ph, line_steps=ph["line_steps"][:1])]}))   # constant cap
+        self.assertTrue(R.is_line_drop({"phases": [ph]}))
+
+
+class Catalogue(unittest.TestCase):
+    def test_three_brief_tests_both_kinds(self):
+        self.assertEqual([t["n"] for t in E.TESTS], [1, 2, 3])
+        for t in E.TESTS:
+            for kind in ("lab", "real"):
+                s = t[kind]
+                keys = [m["key"] for m in s["metrics"]]
+                self.assertEqual(len(keys), len(set(keys)))
+                self.assertTrue(set(s["primary"]) <= set(keys) and s["guard"]["key"] in keys)
+                self.assertEqual(s["setups"][0], E.BASE[kind])
+                self.assertIn(E.OURS[kind], s["setups"])
+                self.assertTrue(s["rule"] and s["record"])
+        import run_experiment
+        for t in E.TESTS:
+            self.assertIn(t["lab"]["scenario"], run_experiment.SCENARIOS)
+            self.assertEqual(run_experiment.SCENARIOS[t["lab"]["scenario"]]["duration"], t["lab"]["duration_s"])
+            self.assertTrue(set(t["lab"]["setups"] + t["lab"]["optional"]) <=
+                            set(run_experiment.SCENARIOS[t["lab"]["scenario"]]["modes"]))
+        import abtest
+        for t in E.TESTS:
+            self.assertTrue(set(t["real"]["setups"] + t["real"]["optional"]) <= set(abtest.PRESETS[t["real"]["preset"]]))
+            self.assertTrue({r["role"] for r in t["real"]["roles"]} <= set(abtest.ROLES))
+
+
+if __name__ == "__main__":
+    unittest.main()

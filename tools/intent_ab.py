@@ -190,13 +190,13 @@ def check_line_drop(a, arms):
     return stop
 
 
-def check_floor(settings, a, arms):
+def check_floor(settings, a, arms, force=False):
     """Line-drop test, from the gateway's GET /settings -> list of problems that stop the run. VeriQoS never shapes
     below its floor (the higher of min_*_mbit and floor_of_start x the start limit), so a floor above the slow line
     makes it act like fixed CAKE there; a fixed CAKE limit below min_*_mbit would be raised to it without notice."""
     stop = []
     steps = parse_steps(getattr(a, "line_steps", None), a.phase_s)
-    if not steps or not (line_drop(arms) or same_device(a)):
+    if not steps or not (line_drop(arms) or same_device(a) or force):   # force: the Evaluator page's line steps
         return stop
     low_line = min(m for _, m in steps)
     floor = (settings.get("floor_mbit") or {}).get("down")
