@@ -2076,24 +2076,28 @@ def make_handler(ctl):
             if u.path == "/abtest/upload":               # raw file: the webrtc-internals dump
                 if n <= 0 or n > abtest.MAX_UPLOAD:
                     return self.reply(400, {"error": f"file must be 1 byte to {abtest.MAX_UPLOAD // 2 ** 20} MB"})
-                role = urllib.parse.parse_qs(u.query).get("role", ["call"])[0]
-                return self.reply(*t.upload(role, self.rfile.read(n)))
+                q = urllib.parse.parse_qs(u.query)
+                return self.reply(*t.upload(q.get("role", ["call"])[0], self.rfile.read(n), q.get("tag", [None])[0]))
             if n > 512 * 1024:
                 return self.reply(413, {"error": "report too large"})
             try:
                 b = json.loads(self.rfile.read(n) or b"{}")
             except ValueError:
                 return self.reply(400, {"error": "bad JSON"})
+            you = self.client_ip()
+            home = you if datarec.C.is_home(you, getattr(ctl, "lan", None) or []) else None
             fn = {"/abtest/start": t.start, "/abtest/stop": t.stop, "/abtest/rate": t.rate,
-                  "/abtest/probe": lambda body: t.probe(self.client_ip(), body)}.get(u.path)
+                  "/abtest/probe": lambda body: t.probe(you, body),
+                  "/abtest/join": lambda body: t.join(home, body)}.get(u.path)     # the cloud game page
             return self.reply(*fn(b)) if fn else self.reply(404, {"error": "not found"})
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
-            if u.path in ("/", "/dashboard", "/queues", "/dataset", "/test"):  # the dashboard pages (job 7): static files
+            if u.path in ("/", "/dashboard", "/queues", "/dataset", "/test", "/cloudgame"):  # the dashboard pages (job 7)
                 try:
                     page_path = os.path.join(os.path.dirname(DASHBOARD), {"/queues": "queues.html",
-                                             "/dataset": "dataset.html", "/test": "test.html"}.get(u.path, "dashboard.html"))
+                                             "/dataset": "dataset.html", "/test": "test.html",
+                                             "/cloudgame": "cloudgame.html"}.get(u.path, "dashboard.html"))
                     with open(page_path, "rb") as page_file:
                         page = page_file.read()
                 except OSError:

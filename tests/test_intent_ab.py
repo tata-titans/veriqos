@@ -84,6 +84,7 @@ class FakeGateway:
         self.live_toggle = True          # gateway can switch automatic protection live (4-arm test)
         self.floor_down, self.min_down = 1.0, 1.0   # GET /settings: VeriQoS's lowest limit, config min_down_mbit
         self.flows = []                  # GET /flows "flows" (one-laptop test: the call laptop's flows)
+        self.plan = None                 # GET /settings "plan_mbit" (cloud game test), e.g. {"down": 50, "up": 1.6}
         gw = self
 
         class H(BaseHTTPRequestHandler):
@@ -107,8 +108,10 @@ class FakeGateway:
                 if path == "/info":
                     return self.send(200, {"label": "fake"})
                 if path == "/settings":
-                    return self.send(200, {"floor_mbit": {"down": gw.floor_down, "up": 0.5},
-                                           "min_mbit": {"down": gw.min_down, "up": 0.25}})
+                    st = {"floor_mbit": {"down": gw.floor_down, "up": 0.5}, "min_mbit": {"down": gw.min_down, "up": 0.25}}
+                    if gw.plan:
+                        st["plan_mbit"] = gw.plan
+                    return self.send(200, st)
                 if path == "/status":
                     return self.send(200, {"intent": gw.intent, "speed_limits_mbit": {"down": 17.1, "up": 5.7},
                                            "policy": {"experiment": gw.mode}, "checking_change": None,

@@ -316,6 +316,7 @@ class Runner:
         self.on_phase = None        # optional callback(event "start"/"end", phase, round, phase_s): dataset recording
         self.auto_protect_before = None   # 4-arm test: the gateway's automatic protection before the run
         self.last_row = None        # the last poll (the Test page shows the one-laptop QUIC warning from it)
+        self.players = list(getattr(a, "players", None) or [])   # two-player cloud game test (docs/CLOUD_GAME_2P_TEST.md)
 
     # -- helpers
     def gw_now(self):
@@ -429,7 +430,11 @@ class Runner:
             row["status_error"] = str(e)[:120]
         if same_device(self.a):
             try:
-                row["laptop_flows"] = laptop_flows(self.api.get("/flows").get("flows", []), self.roles.get("call", []))
+                fl = self.api.get("/flows").get("flows", [])
+                if self.players:            # two-player cloud game test: each player's device on its own
+                    row["player_flows"] = {p: laptop_flows(fl, self.roles.get(p, [])) for p in self.players}
+                else:
+                    row["laptop_flows"] = laptop_flows(fl, self.roles.get("call", []))
             except OSError as e:
                 row["flows_error"] = str(e)[:120]
         self.last_row = row
@@ -677,6 +682,8 @@ def prepare(a, api, arms, out, info, warn, prio_roles, roles, log=print):
              "arm_names": (same_device_names(run.fixed, run.steps) if same_device(a) else
                            arm_names(run.fixed, run.fixed_low, line_drop(arms), run.fixed_mid)),
              "same_device": same_device(a), "activities": list(getattr(a, "activities", None) or []),
+             "players": list(getattr(a, "players", None) or []),
+             "player_activities": dict(getattr(a, "player_activities", None) or {}),
              "shaper": (("autorate (plain-CAKE arm: fixed)" if run.steps else
                          f"fixed {run.fixed[0]:g}/{run.fixed[1]:g} Mbit/s in every shaped arm") if same_device(a) and run.fixed
                         else "autorate (plain-CAKE arms: fixed)" if line_drop(arms) else
