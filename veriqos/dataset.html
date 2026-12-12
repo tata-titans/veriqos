@@ -109,13 +109,13 @@ ul.acts li { padding: 8px 10px; background: var(--chip); border-radius: 8px; }
     <p class="small muted" id="where"></p>
   </section>
 
-  <section class="card">
-    <h2>Saved sessions</h2>
+  <details class="card fold" id="saved-box">
+    <summary><h2>Saved sessions</h2><span class="cnt" id="saved-n"></span><span class="muted small">click to open</span></summary>
     <div class="tablewrap"><table id="saved-table">
       <thead><tr><th>Time</th><th>Device</th><th>Use case · app</th><th>Label</th><th class="num">Packets</th><th>Result</th><th></th></tr></thead>
       <tbody id="saved"><tr><td colspan="7" class="muted">None yet</td></tr></tbody>
     </table></div>
-  </section>
+  </details>
 
   <section class="card" id="term" hidden>
     <h2>Terminal recorder <span class="muted small">ml/record_session.py on the gateway</span></h2>
@@ -307,6 +307,7 @@ function render() {
 
   // saved sessions
   const rec = D.recent || [];
+  $('saved-n').textContent = '(' + (D.n_saved != null ? D.n_saved : rec.length) + (D.n_saved > rec.length ? ', newest ' + rec.length + ' shown' : '') + ')';
   setHTML($('saved'), rec.map(s => '<tr><td style="white-space:nowrap">' + hhmm(s.start) + '–' + hhmm(s.end) + '<br><span class="muted small">' +
     (s.start ? new Date(s.start * 1000).toLocaleDateString() : '') + '</span></td><td><b>' + esc(s.name || s.alias) + '</b><br><span class="muted small">' + esc(s.device) +
     '</span></td><td>' + esc(s.title) + '<br><span class="muted small">' + (s.app === 'unspecified' ? '<span class="warn">app?</span>' : esc(s.app)) + ' · ' + esc(s.condition) + '</span>' +

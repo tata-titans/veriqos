@@ -182,7 +182,7 @@ class AbTestRun(unittest.TestCase):
         self.gw.auto_protect = True
         rec = DR.DatasetRecorder(os.path.join(self.base, "veriqos-data"), [ipaddress.ip_network("10.42.0.0/24")])
         t = abtest.AbTest(self.base, self.gw.url, datarec=rec, aliases=lambda: {GAME: "Abhi iPhone"})
-        code, r = t.start(self.body(names={"call": "Mac"}, apps={"call": "teams"}))
+        code, r = t.start(self.body(names={"call": "Mac"}, apps={"call": "teams"}, record=True))
         self.assertEqual((code, r["recording"]), (200, True))
         self.assertTrue(wait(lambda: t.run["state"] in ("done", "stopped", "failed")))
         self.assertEqual(t.run["state"], "done", t.run.get("error"))
@@ -206,6 +206,18 @@ class AbTestRun(unittest.TestCase):
         self.assertEqual((code, r["recording"]), (200, False))
         self.t.stop()
         self.assertTrue(wait(lambda: self.t.run["state"] in ("done", "stopped", "failed")))
+
+    def test_tests_do_not_record_dataset_unless_asked(self):
+        self.gw.auto_protect = True
+        rec = DR.DatasetRecorder(os.path.join(self.base, "veriqos-data"), [ipaddress.ip_network("10.42.0.0/24")])
+        t = abtest.AbTest(self.base, self.gw.url, datarec=rec)
+        code, r = t.start(self.body())                                     # no "record" key: a test is not a dataset
+        self.assertEqual(code, 200, r)
+        self.assertFalse(r.get("recording"))
+        self.assertFalse(t.run["record"])
+        self.assertTrue(wait(lambda: t.run["state"] in ("done", "stopped", "failed")))
+        self.assertFalse(os.path.exists(os.path.join(t.run["dir"], "dataset_sessions.csv")))
+        rec.shutdown()
 
     def test_stop_ends_early_and_cleans_up(self):
         self.gw.auto_protect = True

@@ -206,11 +206,11 @@ figure.chart .slow { fill: rgba(255, 92, 108, .12); }
   </section>
 
   <!-- 6. results -->
-  <section class="card" id="res-card">
-    <h2>Results</h2>
-    <div id="res-now"></div>
+  <div id="res-now"></div>
+  <details class="card fold" id="res-card">
+    <summary><h2>Previous results</h2><span class="cnt" id="runs-n"></span><span class="muted small">click to open</span></summary>
     <div id="runlist"><p class="muted">No cloud game runs yet.</p></div>
-  </section>
+  </details>
 </main>
 
 <script id="worker-src" type="text/js-worker">
@@ -587,14 +587,18 @@ function shortVerdict(line) {
   if (au) bits.push('VeriQoS: ' + t(au));
   return bits.length ? esc(bits.join(' · ')) : esc(line.slice(0, 120));
 }
+let sawRunning = null;
 function drawResults() {
   const r = st && st.run, box = $('res-now');
   let html = '';
-  if (r && r.preset === 'cloudgame2' && running()) html = '<p class="muted">The comparison appears here when the test ends. The setups stay hidden until then.</p>';
+  if (r && r.preset === 'cloudgame2' && running()) html = '<p class="muted card">The comparison appears under Previous results when the test ends. The setups stay hidden until then.</p>';
+  if (r && r.preset === 'cloudgame2' && running()) sawRunning = r.name;
+  else if (r && sawRunning === r.name) { sawRunning = null; $('res-card').open = true; openRuns.add(r.name); }   // this page watched the test: show its result
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   const runs = ((st && st.runs) || []).filter(x => (x.players || []).length && !(running() && r && x.name === r.name));
   const sig = JSON.stringify(runs.map(x => [x.name, x.primary, x.report]));
   const list = $('runlist');
+  $('runs-n').textContent = '(' + runs.length + ' run' + (runs.length === 1 ? '' : 's') + ')';
   if (list.dataset.sig === sig) return;
   list.dataset.sig = sig;
   if (!runs.length) { list.innerHTML = '<p class="muted">No cloud game runs yet.</p>'; return; }

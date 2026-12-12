@@ -235,7 +235,7 @@ class AbTest:
                     stop.append(f"could not read the gateway's limits (GET /settings): {e}")
         if stop:
             return 400, {"error": "cannot start: " + " · ".join(stop), "warnings": warn}
-        record = bool(body.get("record", True)) and self.datarec is not None and not getattr(self.datarec, "error", None)
+        record = body.get("record") is True and self.datarec is not None and not getattr(self.datarec, "error", None)
         if cg:                        # each player's device runs a game AND a download: one label would be wrong
             record = False
         if one and record:            # a device-level recording would label the laptop's download as "video call"
@@ -739,13 +739,15 @@ class AbTest:
                          if ln.strip().startswith(("**Primary", "**Guardrail"))][:4]
         except OSError:
             pass
-        arms = [a for a in ("off", "cake", "rules", "ml", "auto", "prio") if any(r["arm"] == a for r in rows)]
+        arms = [a for a in ("off", "cake", "auto", "rules", "ml", "prio") if any(r["arm"] == a for r in rows)]
         out = {"name": name, "arms": arms, "rows": rows, "setup": setup, "notes": notes, "report": lines}
         try:
             with open(os.path.join(d, "setup.json")) as f:
                 s = json.load(f)
         except (OSError, ValueError):
             s = {}
+        names = s.get("arm_names") if isinstance(s.get("arm_names"), dict) else {}
+        out["arm_names"] = {a: names[a] for a in arms if isinstance(names.get(a), str)}
         if s.get("players"):          # cloud game test: lag and download through a phase, per setup, for the charts
             out["players"] = s["players"]
             out["started"] = s.get("started_local")

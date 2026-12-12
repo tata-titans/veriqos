@@ -340,7 +340,7 @@ class DatasetRecorder:
                 if p["lockbox"]:
                     totals["lockbox"][p["label"]] += 1
         return {"available": not self.error, "error": self.error, "last_error": self.last_error, "dir": self.dir, "active": active,
-                "recent": recent, "quiet_gap": gaps, "quiet_gap_s": QUIET_GAP_S, "totals": totals,
+                "recent": recent, "n_saved": len(every), "quiet_gap": gaps, "quiet_gap_s": QUIET_GAP_S, "totals": totals,
                 "targets": TARGET_SESSIONS, "max_minutes": MAX_MINUTES,
                 "use_cases": {k: {"title": v["title"], "label": v["label"], "minutes": v["minutes"],
                                   "apps": v["apps"]} for k, v in USE_CASES.items()}}

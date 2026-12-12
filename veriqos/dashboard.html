@@ -127,6 +127,8 @@ details.more[open] > summary { margin-bottom: 4px; }
 .cgrid h3 { font-size: 13px; margin: 0; font-weight: 600; } .cgrid .muted { font-size: 11.5px; }
 canvas.cmp { height: 160px; }
 @media (max-width: 600px) { .hide-sm { display: none; } .show-sm { display: block; } #dev-card th, #dev-card td { padding: 6px 3px; } #dev-card button { padding: 6px 8px; } #dev-rows td.small { max-width: 78px; } #dev-rows td:first-child { max-width: 112px; overflow-wrap: anywhere; } header { padding: 12px 16px; } }
+.where-foot { margin: 8px 20px 0; padding: 10px 16px; border: 1px solid rgba(255,255,255,.16); border-radius: 14px; font-size: 12.5px; color: var(--ink2); }
+.where-foot .ctx { padding: 6px 0 0; background: transparent; border: 0; }
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
@@ -137,7 +139,6 @@ canvas.cmp { height: 160px; }
 </aside>
 <header>
   <div class="chips" id="chips"></div>
-  <div class="where"><span class="site" id="site">connecting…</span><div class="ctx" id="ctx" hidden></div></div>
 </header>
 <main>
   <div class="banner" id="banner" role="status" hidden><span id="banner-t"></span></div>
@@ -219,11 +220,11 @@ canvas.cmp { height: 160px; }
           <span class="muted small">Every change is checked for 5 s and undone if lag got worse.</span>
         </div>
       </div>
-      <div class="card">
-        <h2 id="h2-feed">Decision receipts</h2>
+      <details class="card fold" id="feed-box">
+        <summary><h2 id="h2-feed">Decision receipts</h2><span class="muted small"> (click to open)</span></summary>
         <div class="sub" id="sub-feed">Every change, why, lag before and after, and whether it was kept or undone.</div>
         <div class="feed" id="feed"><div class="muted">No decisions yet.</div></div>
-      </div>
+      </details>
     </section>
   </div>
 
@@ -237,8 +238,8 @@ canvas.cmp { height: 160px; }
         <span class="muted small" id="dev-src"></span></div>
       <div class="muted small" id="n-conn-s" style="margin-top:4px">&nbsp;</div>
       <div class="tablewrap"><table>
-        <thead><tr><th>Device</th><th class="hide-sm">IP addresses</th><th class="hide-sm">Status</th><th class="hide-sm">Last seen</th><th class="num">Download<br><span class="muted">Mbit/s</span></th><th class="num">Upload<br><span class="muted">Mbit/s</span></th><th>Priority</th><th></th></tr></thead>
-        <tbody id="dev-rows" class="click"><tr><td colspan="8" class="muted">Waiting for the first inventory sample…</td></tr></tbody>
+        <thead><tr><th>Device</th><th class="hide-sm">IP addresses</th><th class="hide-sm">Status</th><th class="hide-sm">Last seen</th><th class="num">Download<br><span class="muted">Mbit/s</span></th><th class="num">Upload<br><span class="muted">Mbit/s</span></th><th>Priority</th></tr></thead>
+        <tbody id="dev-rows" class="click"><tr><td colspan="7" class="muted">Waiting for the first inventory sample…</td></tr></tbody>
       </table></div>
       <details class="more"><summary>Where these numbers come from</summary><div class="note" id="dev-note"></div></details>
     </section>
@@ -333,7 +334,7 @@ canvas.cmp { height: 160px; }
         <div class="kv" id="hl-kv"></div>
         <div class="note" id="hl-wd"></div>
       </div>
-      <div class="card" id="run-card" style="margin-top:16px">
+      <div class="card" id="run-card" style="margin-top:16px;display:none">
         <h2>Test run marks</h2>
         <div class="sub">Marks appear on the graphs and in the export. Mark a line step only when the new line speed is known (lab line laptop, or a cap you set).</div>
         <div class="row"><label for="ph">Phase</label>
@@ -348,7 +349,7 @@ canvas.cmp { height: 160px; }
           <div class="row"><input id="dm" placeholder="10.42.0.23, 10.42.0.57" style="flex:1;min-width:160px;font:inherit;font-size:13px;padding:4px 9px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
           <button id="dm-go">Confirm demand</button></div></details>
       </div>
-      <div class="card" id="ex-card" style="margin-top:16px">
+      <div class="card" id="ex-card" style="margin-top:16px;display:none">
         <h2>Test context and export</h2>
         <div class="kv" id="ex-kv"></div>
         <div class="row"><label for="ex-w">Window</label><select id="ex-w"><option value="10m">last 10 min</option><option value="1h">last hour</option><option value="1d">last day</option></select>
@@ -359,6 +360,7 @@ canvas.cmp { height: 160px; }
   </section>
   </div>
 </main>
+<div class="where where-foot"><span class="site" id="site">connecting…</span><div class="ctx" id="ctx" hidden></div></div>
 <footer id="foot">Numbers on this page are live measurements by the controller. Call quality is an estimate (simplified ITU-T G.107 E-model).</footer>
 <div id="toast" role="status"></div>
 

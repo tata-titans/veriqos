@@ -198,7 +198,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
         (and <code>sudo tools/wan_cap.sh off</code> after).
       </div>
     </div>
-    <label class="check" id="rec-row" style="margin-bottom:12px"><input type="checkbox" id="record" checked> <span>Also record as dataset: each device, once per phase,
+    <label class="check" id="rec-row" style="margin-bottom:12px" hidden><input type="checkbox" id="record"> <span>Also record as dataset: each device, once per phase,
       labelled by its role (call, game, YouTube, download). Listed in the run's <code>dataset_sessions.csv</code> so they can be scored once as fresh data before training on them.</span></label>
     <div class="note small ld" hidden>
       <b>Line drops mid-call</b> (docs/LINE_DROP_TEST.md): turn the emulated line on first with
@@ -235,8 +235,8 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
   </section>
 
   <!-- 5. results -->
-  <section class="card" id="res-card">
-    <h2>Results</h2>
+  <section class="card" id="live-card" hidden>
+    <h2>Latest test</h2>
     <div id="res-now"></div>
     <div class="note small" id="up-box" hidden>
       <b>Upload the call's WebRTC dump</b>: it holds the call's own delay and video quality, the main result of the
@@ -247,15 +247,19 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
       <div class="btns" style="margin-top:8px"><input type="file" id="up-file"><button class="act go" id="up-go">Upload</button></div>
       <div id="umsg" role="status"></div>
     </div>
+  </section>
+
+  <details class="card fold" id="res-card">
+    <summary><h2>Results</h2><span class="cnt" id="runs-n"></span><span class="muted small">click to open</span></summary>
     <div class="tablewrap"><table>
       <thead><tr><th>Run</th><th>Main result</th><th></th></tr></thead>
       <tbody id="runs"><tr><td colspan="3" class="muted">No runs yet</td></tr></tbody>
     </table></div>
-  </section>
+  </details>
 
   <!-- 6. every test so far -->
-  <section class="card" id="hist-card">
-    <h2>Tests so far <span class="muted small" id="hist-upd"></span></h2>
+  <details class="card fold" id="hist-card">
+    <summary><h2>Tests so far</h2><span class="cnt" id="hist-n"></span><span class="muted small" id="hist-upd"></span></summary>
     <p class="small muted" style="margin:-4px 0 10px">One line per test we ran and analysed. <b>real</b> = our devices on
       this gateway, <b>lab</b> = emulated line on a laptop, <b>offline</b> = recorded traffic replayed through the
       classifier. Same devices throughout, so these are not proof for other homes.</p>
@@ -264,7 +268,7 @@ table.hist .verdict { display: inline-block; margin: 3px 0; font-size: 12px; fon
         <th>Prioritise my call</th><th>What went wrong</th></tr></thead>
       <tbody id="hist"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
     </table></div>
-  </section>
+  </details>
 </main>
 
 <script id="worker-src" type="text/js-worker">
@@ -516,7 +520,7 @@ function presetChanged() {
   document.querySelectorAll('.ld').forEach(el => { el.hidden = !ld; });
   document.querySelectorAll('.ol').forEach(el => { el.hidden = !ol; });
   document.querySelectorAll('.not-ol').forEach(el => { el.hidden = ol; });
-  $('rec-row').hidden = ol || (st && !st.can_record);
+  $('rec-row').hidden = true;   // tests never record dataset sessions (use the Dataset recording page)
   $('cap-note').hidden = ol;
   if (ol) { $('phase-min').value = 3; $('rounds').value = 4; $('settle').value = 45; }   // 4 x 4 x 3 min = 48 min
   if (ol && ['8.5', '17'].includes($('fx-down').value)) $('fx-down').value = olChanging() ? '17' : '4';
@@ -652,7 +656,9 @@ function drawResults() {
   } else if (r) html = '<p class="muted">The result appears here when the test ends. The arms stay hidden until then, so ratings are blind.</p>';
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
   $('up-box').hidden = !r || (myRole && myRole !== 'call' && r.your_role !== 'call');
+  $('live-card').hidden = !r;
   const runs = (st && st.runs) || [];
+  $('runs-n').textContent = '(' + runs.length + ' run' + (runs.length === 1 ? '' : 's') + ')';
   const rhtml = runs.length ? runs.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + esc(x.primary || (x.report ? 'report ready' : 'no report')) + '</td><td>' +
     (x.report ? '<a href="/abtest/report?run=' + encodeURIComponent(x.name) + '" target="_blank">report</a> · ' : '') +
     '<a href="/abtest/zip?run=' + encodeURIComponent(x.name) + '">zip</a></td></tr>').join('') : '<tr><td colspan="3" class="muted">No runs yet</td></tr>';
@@ -723,6 +729,7 @@ async function loadHistory() {
   try {
     const d = await (await fetch('/abtest/history', {cache: 'no-store'})).json();
     $('hist-upd').textContent = d.updated ? '· updated ' + d.updated : '';
+    $('hist-n').textContent = '(' + (d.rows || []).length + ' tests)';
     $('hist').innerHTML = (d.rows || []).map(r =>
       '<tr><td>' + esc(r.date) + '<br><span class="pill k-' + esc(r.kind) + '">' + esc(r.kind) + '</span></td>' +
       '<td><b>' + esc(r.test) + '</b><br><span class="verdict">' + esc(r.verdict) + '</span><br><span class="small muted">' +
