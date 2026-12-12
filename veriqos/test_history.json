@@ -64,6 +64,13 @@
      "detection": "-",
      "priority": "-",
      "wrong": "Slow phase only 8 s (sandbox stops every process after ~45 s), so the long walk to the floor seen on the gateway is not reproduced; same 1.9 s delay in the slow phase for every setup",
-     "verdict": "fix recovers faster (2 of 2 runs)"}
+     "verdict": "fix recovers faster (2 of 2 runs)"},
+    {"date": "12 Dec 19:55", "kind": "real", "test": "Two-player cloud game + downloads, line 50 -> 10 -> 50 (cg50-10a)",
+     "setup": "Gateway, phone hotspot, emulated line 50 -> 10 -> 50; P1 Asphalt (Xbox Cloud), P2 Fortnite; each with a 4-stream download; off / plain CAKE 42.5/5 / VeriQoS / VeriQoS + ML, 2 rounds x 3 min",
+     "vs_off": "Round 1, Player 1, slow minute: game lag off 450 / CAKE 433 / VeriQoS 70 / ML 61 ms; frozen video 23.5 / 14.4 / 20.8 / 1.8 s; picture 2.0 / 2.3 / 1.6 / 4.8 Mbit/s",
+     "detection": "ML put both games in the priority lane all of round 1; in round 2 the intent guard switched it off 16 s into the slow minute (lane loss 3.3%)",
+     "priority": "-",
+     "wrong": "Only 1 of 4 needed player-rounds: P1 game stats stopped after the mid-run dump save, P2 game sat in a menu, no P2 dumps. VeriQoS kept the limit at 25-37 when the line was 50 (ping fallback), so downloads got about a third of plain CAKE by the rule (guardrail FAIL). Run 2 abandoned (game would not load).",
+     "verdict": "no verdict (too few player-rounds); guardrail FAIL; one real example: ML game far smoother than plain CAKE"}
   ]
 }
