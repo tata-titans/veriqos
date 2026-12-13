@@ -47,7 +47,7 @@ PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio
            # Evaluator page (veriqos/evaluator.py, docs/EVALUATOR.md): the brief's three scenarios. The page picks a
            # subset ("arms" in the start body); normal router (off) and VeriQoS (auto) are always in it.
            "ev_call": ["off", "auto", "prio"], "ev_drop": ["off", "cake", "auto", "prio"],
-           "ev_home": ["off", "auto", "prio"]}
+           "ev_home": ["off", "cake", "auto", "prio"]}
 EV_PRESETS = ("ev_call", "ev_drop", "ev_home")
 ONE_LAPTOP_ARMS = ("off", "cake", "auto", "ml", "prio")
 ONE_LAPTOP_ACTS = ("download", "upload", "youtube")   # besides the call; the page runs download/upload itself

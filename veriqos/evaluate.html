@@ -206,7 +206,7 @@ function drawCard() {
   } else {
     h += '<h3>Devices (each one opens <a href="/test" target="_blank">/test</a> on this gateway and taps its role)</h3><div class="roles">';
     for (const r of s.roles) {
-      h += '<div class="r"><b>' + esc(r.label) + (r.need ? '' : ' <span class="muted">(optional)</span>') + '</b><span>' + esc(r.do) + '</span>' +
+      h += '<div class="r"><b>' + esc(r.label) + (r.need ? '' : ' <span class="muted">(' + (r.recommended ? 'recommended' : 'optional') + ')</span>') + '</b><span>' + esc(r.do) + '</span>' +
            '<select data-role="' + r.role + '" class="dev"' + (r.same_as ? ' data-same="' + r.same_as + '"' : '') + '></select><span class="small sees" data-sees="' + r.role + '"></span></div>';
     }
     h += '</div>';
@@ -401,7 +401,7 @@ function drawLive(rec) {
   const xmax = lv.total_s || 60;
   const g1 = ghosts.map(gh => ({pts: gh.series.delay, color: COLORS[gh.s], ghost: true}));
   const gGame = rec.test === 't3' && rec.kind === 'lab';
-  $('c1-t').textContent = gGame ? 'Game delay (round trip)' : (rec.kind === 'real' ? 'Call device: delay to the internet' : 'Call delay (round trip)');
+  $('c1-t').textContent = gGame ? 'Game delay (round trip)' : (rec.kind === 'real' ? (rec.test === 't3' ? 'Game laptop: delay to the internet' : 'Call device: delay to the internet') : 'Call delay (round trip)');
   const k1 = gGame ? 'game' : 'delay';
   chart($('c1'), ghosts.map(gh => ({pts: gh.series[k1], color: COLORS[gh.s], ghost: true})).concat([{pts: s[k1], color: col}]), {xmax, events: ev, ymin: 30});
   chart($('c2'), ghosts.map(gh => ({pts: gh.series.mbit, color: COLORS[gh.s], ghost: true})).concat([{pts: s.mbit, color: col}]), {xmax, events: ev, ymin: 5});

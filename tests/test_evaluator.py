@@ -442,6 +442,68 @@ class Timeline(unittest.TestCase):
         self.assertEqual(E._dl_role({"setup": {"roles": {}}}), "bulk")
 
 
+class HouseholdReal(unittest.TestCase):
+    """Test 3 REAL (13 Dec 2026): cloud game laptop scored on its WebRTC lag, TVs + download recommended, plain CAKE."""
+
+    def test_spec(self):
+        spec = E.TEST_BY_ID["t3"]["real"]
+        self.assertEqual(spec["setups"], ["off", "cake", "auto"])
+        self.assertEqual(spec["cap"], 50)
+        need = [r["role"] for r in spec["roles"] if r["need"]]
+        self.assertEqual(need, ["call"])                                    # only the game laptop is required
+        self.assertTrue(all(r.get("recommended") for r in spec["roles"] if r["role"] in spec["need_any"]))
+        self.assertFalse(next(r for r in spec["roles"] if r["role"] == "game").get("recommended"))
+        self.assertEqual(spec["primary"], ["game_rtt"])
+
+    def test_start_needs_something_on_the_line(self):
+        import abtest
+        t = abtest.AbTest(tempfile.mkdtemp(), "http://127.0.0.1:1")
+        ev = E.Evaluator(tempfile.mkdtemp(), t)
+        code, r = ev.start({"test": "t3", "kind": "real", "devices": {"call": "10.42.0.23"}})
+        self.assertEqual(code, 400)
+        self.assertIn("something must load the line", r["error"])
+
+    def test_metrics_skip_missing_devices(self):
+        import intent_ab_report as R
+        t0 = 1000.0
+        ph = {"phase": 1, "round": 1, "arm": "auto", "t_switch": t0, "t_score_from": t0 + 30, "t_end": t0 + 150}
+        samples = [{"t": t0 + x, "phase": 1, "roles": {"stream": {"down_mbit": 12.0}, "stream2": {"down_mbit": 8.0},
+                                                       "bulk": {"down_mbit": 0.5 if x == 60 else 9.0}}}
+                   for x in range(0, 150, 2)]
+        run = {"dir": "/nonexistent", "setup": {"roles": {"call": "a", "stream": "b", "stream2": "c", "bulk": "d"}},
+               "probes": {"call": {"rows": []}}, "samples": samples, "lineq": {}, "webrtc": {}, "obs": {}}
+        m = E.real_metrics("t3", run, ph, R)
+        self.assertIsNone(m["tv3"])                      # TV 3 was not in the test
+        self.assertIsNone(m["game_rtt"])                 # no dump yet
+        self.assertEqual(m["dl_min"], 0.5)
+        self.assertEqual(m["yt_min"], 8.0)
+        self.assertAlmostEqual(m["yt_fair"], 0.962, places=3)
+
+    def test_verdict(self):
+        t = E.TEST_BY_ID["t3"]
+
+        def cell(rtt, ytmin, dlmin):
+            return {"metrics": {"game_rtt": rtt, "yt_min": ytmin, "dl_min": dlmin}}
+        rounds = {"1": {"off": cell(None, 10, 1), "cake": cell(None, 10, 1), "auto": cell(None, 10, 1)},
+                  "2": {"off": cell(None, 10, 1), "cake": cell(None, 10, 1), "auto": cell(None, 10, 1)}}
+        self.assertEqual(E.verdict(t, "real", rounds)["status"], "WAITING FOR THE DUMP")
+        for r, (off, cake, auto) in {"1": (300, 120, 40), "2": (280, 30, 45)}.items():
+            for arm, v in (("off", off), ("cake", cake), ("auto", auto)):
+                rounds[r][arm]["metrics"]["game_rtt"] = v
+        v = E.verdict(t, "real", rounds)
+        self.assertEqual(v["status"], "PASS", v)
+        self.assertTrue(any("plain cake" in x and "1 of 2" in x for x in v["lines"]), v["lines"])
+        for r in rounds.values():                        # no TVs at all: that guardrail is left out, not failed
+            for c in r.values():
+                c["metrics"]["yt_min"] = None
+        v = E.verdict(t, "real", rounds)
+        self.assertEqual(v["status"], "PASS", v)
+        self.assertTrue(any("not measured" in x for x in v["lines"]))
+        rounds["1"]["auto"]["metrics"]["dl_min"] = 0.0   # the download stopped in both rounds: guardrail fails
+        rounds["2"]["auto"]["metrics"]["dl_min"] = 0.0
+        self.assertEqual(E.verdict(t, "real", rounds)["status"], "NOT MET")
+
+
 class Catalogue(unittest.TestCase):
     def test_three_brief_tests_both_kinds(self):
         self.assertEqual([t["n"] for t in E.TESTS], [1, 2, 3])
@@ -450,7 +512,8 @@ class Catalogue(unittest.TestCase):
                 s = t[kind]
                 keys = [m["key"] for m in s["metrics"]]
                 self.assertEqual(len(keys), len(set(keys)))
-                self.assertTrue(set(s["primary"]) <= set(keys) and s["guard"]["key"] in keys)
+                gs = s["guard"] if isinstance(s["guard"], list) else [s["guard"]]
+                self.assertTrue(set(s["primary"]) <= set(keys) and all(g["key"] in keys for g in gs))
                 self.assertEqual(s["setups"][0], E.BASE[kind])
                 self.assertIn(E.OURS[kind], s["setups"])
                 self.assertTrue(s["rule"] and s["record"])
