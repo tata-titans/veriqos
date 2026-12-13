@@ -10,7 +10,8 @@ import classifier as C            # noqa: E402
 import flowwatch as FW            # noqa: E402
 import ml_classifier as ML        # noqa: E402
 
-PARITY = os.path.join(ROOT, "tests", "data", "ml_parity.json")
+PARITY = os.path.join(ROOT, "tests", "data", "ml_parity.json")          # ml/make_parity.py (synthetic windows)
+PARITY_MODEL = os.path.join(ROOT, "tests", "data", "parity_model.json.gz")
 KEY = ("udp", "10.0.1.10", 50000, "198.51.100.10", 9100)
 
 
@@ -27,17 +28,21 @@ def call_rows(t0, n=100, size=1100):
 
 
 class ParityTests(unittest.TestCase):
-    """The shipped JSON forest + pure-Python features must reproduce ml/features.py + scikit-learn."""
+    """Pure-Python features + tree walker must reproduce ml/features.py (numpy) + scikit-learn's predict_proba.
+    The fixture forest (tests/data/parity_model.json.gz) is exported exactly like the shipped models."""
     @classmethod
     def setUpClass(cls):
-        cls.model, err = ML.load()
+        cls.model, err = ML.load(PARITY_MODEL)
         assert cls.model, err
         with open(PARITY) as f:
             cls.p = json.load(f)
 
-    def test_parity_file_matches_shipped_model(self):
-        self.assertEqual(self.p["model"], os.path.basename(ML.DEFAULT_MODEL))
+    def test_parity_file_matches_fixture_model(self):
+        self.assertEqual(self.p["model"], os.path.basename(PARITY_MODEL))
         self.assertGreaterEqual(len(self.p["windows"]), 40)
+        shipped, err = ML.load()
+        self.assertIsNotNone(shipped, err)
+        self.assertEqual(self.model.features, shipped.features)       # every feature the shipped model uses is checked
 
     def test_features_match_numpy(self):
         for w in self.p["windows"]:
@@ -51,6 +56,15 @@ class ParityTests(unittest.TestCase):
             for c in p:
                 self.assertAlmostEqual(p[c], w["proba"][c], delta=1e-5, msg=f"{w['src']} {c}")
             self.assertEqual(max(p, key=p.get), max(w["proba"], key=w["proba"].get), w["src"])
+
+
+class ShippedModelTests(unittest.TestCase):
+    def test_default_is_own_gw2_with_its_gate(self):
+        self.assertEqual(os.path.basename(ML.DEFAULT_MODEL), "own_gw2.json.gz")
+        m, err = ML.load()
+        self.assertIsNotNone(m, err)
+        self.assertEqual(len(m.trees), 100)
+        self.assertAlmostEqual(ML.rt_min_conf(m, 0.6), 0.90)
 
 
 class ClassifyTests(unittest.TestCase):

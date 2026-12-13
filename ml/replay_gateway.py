@@ -258,7 +258,7 @@ def main():
         if k is None:
             continue                                   # flow's session has no t1 window: not in any fold
         models = [("current", paths[("cur", k)]), ("candidate", paths[("cand", k)]), ("rules", "rules")]
-        if a.features == "all":
+        if a.features == "all" and os.path.exists(shipped):     # the VNAT+Purdue file is no longer in the repo
             models.append(("shipped_file(seen all VNAT)", shipped))
         flow = {"ts": flow["ts"], "size": flow["size"].astype(np.int32), "dirn": flow["dirn"].astype(np.int8),
                 "proto": flow["proto"]}

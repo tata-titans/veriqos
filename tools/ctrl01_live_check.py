@@ -9,7 +9,7 @@ Read-only. Uses controller_ticks.jsonl (one line per 0.2 s tick and direction) a
 both written by veriqos/controller.py into its --logdir (on the laptop router: <state_dir>/logs).
 The controller truncates these files on every start, so copy the folder before restarting it.
 
-Idle mode (the question NEXT.md asks: does the limit stay put on a quiet but noisy mobile line?)
+Idle mode (the question: does the limit stay put on a quiet but noisy mobile line?)
   I1  >= 95% of ticks keep the limit at >= 80% of the starting limit           (same gate as the offline replay;
       "starting" = the limit at controller start, also when --last-s scores only the end of the log)
   I2  the limit never falls below 60% of the starting limit

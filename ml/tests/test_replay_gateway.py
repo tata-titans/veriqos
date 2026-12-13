@@ -7,7 +7,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import replay_gateway as R  # noqa: E402
 
-SHIPPED = os.path.join(R.ROOT, "veriqos", "models", "rf_t1.json.gz")
+SHIPPED = os.path.join(R.ROOT, "veriqos", "models", "own_gw2.json.gz")
 
 
 def media(dur, t0=0.0, pps=50):

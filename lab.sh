@@ -14,7 +14,7 @@
 #   sudo ./lab.sh status             show addresses and queue settings
 #   sudo ./lab.sh selftest           ping test across the network (IPv4 + IPv6)
 #
-# LIVE mode (real internet, see LIVE.md): the same home + router, but the far end is this machine's
+# LIVE mode (real internet): the same home + router, but the far end is this machine's
 # real internet connection (in the VM: Mac -> Wi-Fi / friend's hotspot -> internet).
 #
 #   [vq-home] ---- [vq-rtr] ---- [vq-wan] ---- this machine ---- real internet

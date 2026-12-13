@@ -2,7 +2,7 @@
 
 Usage (on a training laptop with ml/requirements-ml.txt installed):
     python ml/export_model.py --data features/vnat.parquet --h5 VNAT_Dataframe_release_1.h5
-        --out veriqos/models/rf_t1.json.gz --parity tests/data/ml_parity.json
+        --out results/export/model.json.gz --parity results/export/parity.json
 
 What it does
   1. Trains RandomForestClassifier(100 trees, max_depth 12, min_samples_leaf 2, balanced_subsample) - the
@@ -10,8 +10,11 @@ What it does
      (non-VPN and VPN rows together: more examples, and the VPN rows were the hardest test).
   2. Writes the trees as JSON (format "veriqos-forest-1"), gzip-compressed.
   3. Writes a parity file: raw packet windows (real VNAT flows from --h5 plus synthetic ones), the features
-     ml/features.py computes for them, and scikit-learn's probabilities. tests/test_ml_classifier.py checks
-     that veriqos/ml_classifier.py reproduces both from the raw packets.
+     ml/features.py computes for them, and scikit-learn's probabilities.
+  This was the recipe of the first, VNAT/Purdue-trained model. That model is no longer in the repository
+  (the datasets' licences do not allow shipping it); the shipped models come from ml/own_cv.py on our own
+  recordings, and the test fixture comes from ml/make_parity.py (synthetic traffic only). tree_json() below is
+  the exporter all of them use.
 """
 from __future__ import annotations
 
@@ -127,8 +130,8 @@ def main():
     ap.add_argument("--validation", help="text for meta.validation")
     ap.add_argument("--warning", help="text for meta.warning")
     ap.add_argument("--h5", help="VNAT_Dataframe_release_1.h5 for real parity windows (optional)")
-    ap.add_argument("--out", default="veriqos/models/rf_t1.json.gz")
-    ap.add_argument("--parity", default="tests/data/ml_parity.json")
+    ap.add_argument("--out", default="results/export/model.json.gz")
+    ap.add_argument("--parity", default="results/export/parity.json")
     ap.add_argument("--n-real", type=int, default=40)
     a = ap.parse_args()
 

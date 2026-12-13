@@ -1,5 +1,10 @@
 # Ship rule for the Purdue-trained forest (fixed 28 Nov 2026, before the check was run)
 
+> **History note (13 Dec 2026).** The VNAT/Purdue-trained model this page talks about (`rf_t1.json.gz`) was removed
+> from the repository because those datasets' licences do not allow shipping a model trained on them. The ML
+> option now uses `veriqos/models/own_gw2.json.gz`, trained only on our own recordings: see
+> [DATASET_AND_MODEL.md](DATASET_AND_MODEL.md). This page is kept as the record of the earlier experiment.
+
 This rule was written and published (in the pull request description) **before** any of the numbers below were computed. It will not be changed after seeing results.
 
 ## What is compared

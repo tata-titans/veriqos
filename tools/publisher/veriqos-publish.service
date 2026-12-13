@@ -1,9 +1,0 @@
-[Unit]
-Description=Publish an approved VeriQoS development branch
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/bin:/usr/bin:/bin
-EnvironmentFile=%h/.config/veriqos/publisher.env
-ExecStart=%h/veriqos-team/tools/publisher/publish.sh %h/veriqos-team
-TimeoutStartSec=90s

@@ -18,7 +18,7 @@
   sudo python3 run_experiment.py h2h        busy evening: cake-autorate (open-source rival) vs VeriQoS
   sudo python3 run_experiment.py call_dl    a big download starts during a video call, steady line (Evaluator Test 1)
   sudo python3 run_experiment.py realmode   speed drop, VeriQoS in REAL-ROUTER mode (ICMP reflector + nftables)
-  -- live mode: REAL INTERNET (see LIVE.md) --
+  -- live mode: REAL INTERNET --
   sudo python3 run_experiment.py live_drop  real download + call; the line cap (EMULATED) drops 20 -> 8 -> 20
   sudo python3 run_experiment.py live_drop --line http://10.42.0.1:8090   same, cap on the line laptop (hotspot)
   sudo python3 run_experiment.py live_real  real download + call on the real line, nothing emulated

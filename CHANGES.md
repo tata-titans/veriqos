@@ -1,5 +1,29 @@
 # Changes
 
+## Repository clean-up for the judges (13 Dec 2026)
+
+1. **New docs**: `docs/HOW_TO_USE.md`, `docs/MODULES.md` (module contracts, controller rules and states),
+   `docs/DASHBOARD_GUIDE.md`, `docs/DATASET_AND_MODEL.md`, `docs/TESTING.md`; README rewritten; `LIMITATIONS.md`,
+   `LICENSES.md`, `SETUP_VM.md` (clone from GitHub), `docs/LAPTOP_ROUTER.md` and `ml/README.md` brought up to date.
+2. **Licence**: `veriqos/models/rf_t1.json.gz` (trained on VNAT + Purdue VCA, research-use datasets) and the parity
+   fixture made of real VNAT packet timings were removed. The default ML file is now `own_gw2.json.gz` (trained only on
+   our own recordings; the gateway already used it). The parity test now uses synthetic traffic and a small fixture
+   forest (`ml/make_parity.py`) and still checks the pure-Python walker against scikit-learn.
+3. **Removed** (not used by code, tests, dashboard or deck): Round 1 lab guide and change note, `slide_graph.py`,
+   `tools/ns_forward.py`, `tools/publisher/`, `AGENTS.md`, `NEXT.md`, `docs/TEAM_WORKFLOW.md`.
+4. Wording: the dataset was recorded in one home on one mobile line with devices changing between recordings
+   (not "same devices"); not yet tested in other homes or ISPs. Personal paths and device names removed from docs.
+5. `.gitignore` also blocks `configs/laptop-router-capped.json` (host-specific).
+6. **Tester guide** (`docs/HOW_TO_USE.md`): what a tester can reproduce right after cloning, what each part needs,
+   and what needs hardware or data. **`docs/ARCHITECTURE_AND_SETUP.md`**: the architecture in plain words, our test
+   bench (Linux laptop gateway, phone tether, access point) and how to build one from any hardware. Docs say Linux,
+   not Ubuntu, where the distribution does not matter.
+7. **`tools/classify_pcap.py`**: runs the rules and the shipped ML model on any pcap/pcapng capture through the
+   gateway's own detector code (standard library only); `tests/test_classify_pcap.py`.
+8. **README redesigned** as the judges' front page: the Test 2 line-drop result first, every result with its
+   label (LIVE/LAB/CODE), comparator and round count, the costs next to the wins, a "What we haven't shown yet"
+   list, and charts and photos from our deck in `docs/img/`. `docs/TESTING.md` lists the 13 Dec Test 1 and 2 runs.
+
 ## CTRL-02: no stacked cuts, idle recovery, higher floor (5 Dec 2026; offline-tested only)
 
 Why: CTRL-01 run A on the gateway (main 15a2bea, 5 Dec) collapsed at ~1:10 after a few seconds of traffic from one

@@ -6,13 +6,13 @@
 #   sudo ./evaluate.sh     then open http://localhost:8080/evaluate  (from a VM's host: http://<VM address>:8080/evaluate)
 #   PORT=8090 sudo -E ./evaluate.sh     another port
 #
-# Needs Linux (Ubuntu 22.04 or 24.04; a VM on a Mac or Windows PC is fine) and root, because each test builds a
+# Needs Linux (tested on Ubuntu 22.04 and 24.04; a VM on a Mac or Windows PC is fine) and root, because each test builds a
 # pretend home network out of Linux network namespaces and removes it again. It changes nothing else on the machine.
 # The page listens on every address of this machine (so a VM's host can open it) and has no login: run it on a
 # test machine or VM, not on a shared server.
 set -euo pipefail
 cd "$(dirname "$0")"
-[ "$(uname -s)" = Linux ] || { echo "The Evaluator needs Linux (use an Ubuntu VM on a Mac or Windows PC)."; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo "The Evaluator needs Linux (use a Linux VM on a Mac or Windows PC)."; exit 1; }
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo:  sudo ./evaluate.sh"; exit 1; }
 missing=()
 for t in ip tc iperf3 ethtool python3; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done

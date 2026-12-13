@@ -1,5 +1,5 @@
 {
-  "_about": "Every test run so far, for the Test page's 'Tests so far' table. Edit this file when a new run is analysed. kind: real = real devices on the gateway; lab = network-namespace lab, emulated line; offline = recorded traffic replayed through the classifier. Same devices throughout: results are not proof for other homes.",
+  "_about": "Every test run so far, for the Test page's 'Tests so far' table. Edit this file when a new run is analysed. kind: real = real devices on the gateway; lab = network-namespace lab, emulated line; offline = recorded traffic replayed through the classifier. One home and one mobile line throughout: results are not proof for other homes or ISPs.",
   "updated": "2026-12-13",
   "rows": [
     {"date": "5 Dec", "kind": "real", "test": "Classifier: off / rules / ML",
@@ -24,7 +24,7 @@
      "wrong": "Call fell back to TCP; game protection undone by the self-checker (7x) and the 2% loss guard (2x); round 1 lost; no blind ratings",
      "verdict": "pass (shaper)"},
     {"date": "7 Dec", "kind": "offline", "test": "Model own_gw2 (adds TCP-relayed calls)",
-     "setup": "257 recorded sessions, 4x4 cross-validation, same devices",
+     "setup": "257 recorded sessions (about 15 h), 4x4 cross-validation, one home, devices changed between recordings",
      "vs_off": "-",
      "detection": "Calls over UDP 56/56, over TCP 18/19, games 40/41, false alarms 0/215",
      "priority": "-",

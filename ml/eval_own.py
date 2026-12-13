@@ -31,7 +31,7 @@ import prepare_own as P     # noqa: E402
 import replay_gateway as RG  # noqa: E402
 import train as T           # noqa: E402
 
-SHIPPED = os.path.join(os.path.dirname(HERE), "veriqos", "models", "rf_t1.json.gz")
+SHIPPED = os.path.join(os.path.dirname(HERE), "veriqos", "models", "own_gw2.json.gz")
 A_MAX_SHARE = 0.05
 C_MIN_SHARE = 0.95
 

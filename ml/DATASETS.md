@@ -4,6 +4,10 @@ Rule: use only datasets from an official source, free to download with no
 registration. Everything below was read off the official pages on that date.
 **Re-check each page yourself before use. Licence terms can change.**
 
+**Status 13 Dec 2026:** the shipped model (`veriqos/models/own_gw2.json.gz`) is trained only on row 0, our own
+recordings. Rows 1-4 were used in early experiments; no data from them and no model trained on them is in this
+repository. The "Role" column below describes that early plan.
+
 | # | Dataset | Official page | Licence / terms as stated | Role |
 |---|---------|---------------|---------------------------|------|
 | 1 | ISCX VPN-nonVPN 2016 (UNB CIC) | https://unb.ca/cic/datasets/vpn.html | No formal licence. "Publicly available for researchers" and you must cite the paper. | Main training set (non-VPN PCAPs) |

@@ -2,7 +2,7 @@
 
 The controller code does not change. Only the config file changes (see `configs/`).
 
-| | Lab (VM) | Ubuntu laptop router | TP-Link Archer C6 v3.x (OpenWrt) |
+| | Lab (VM) | Linux laptop router | TP-Link Archer C6 v3.x (OpenWrt) |
 |---|---|---|---|
 | Config | `configs/lab.json` | `configs/laptop-router.example.json` | `configs/openwrt.example.json` |
 | Download shaped on | `lan0` (home side) | Wi-Fi hotspot interface | `br-lan` |
@@ -17,38 +17,24 @@ traffic that came from the internet, and the home devices' real addresses are vi
 That keeps the lab and the real router identical. Traffic between two home devices does not pass
 this queue (the bridge forwards it directly), and the router's own few packets to the home do.
 
-## A. Ubuntu laptop as the router (Ethernet = internet, Wi-Fi = home)
+## A. A Linux laptop as the router
 
-Do this on the friend's Ubuntu laptop. Needs: Ubuntu 22.04 or 24.04, an Ethernet cable to the
-internet, Wi-Fi that supports hotspot (most do).
+This is the setup behind all our REAL results. Step-by-step guide, with the layout we used (phone USB tether as the
+internet, Ethernet to a Wi-Fi access point as the home): [docs/ARCHITECTURE_AND_SETUP.md](docs/ARCHITECTURE_AND_SETUP.md).
+Short version:
 
 ```bash
-# 1. get the code (copy veriqos.zip over with a USB stick or scp), then:
-sudo apt-get update && sudo apt-get install -y unzip make
-unzip -q veriqos.zip -d ~ && cd ~/veriqos && sudo ./setup.sh
-
-# 2. Wi-Fi hotspot that shares the Ethernet internet (NetworkManager does the NAT for you)
-nmcli device                                   # note the Ethernet name (enp...) and Wi-Fi name (wlp...)
-sudo nmcli device wifi hotspot ifname wlp2s0 ssid VeriQoS-Lab password "choose-a-password"
-ip -br addr show wlp2s0                        # usually 10.42.0.1/24
-
-# 3. config: copy and edit the 4 marked lines (interfaces, address range, plan speed, reflectors)
-cp configs/laptop-router.example.json configs/laptop-router.json
-nano configs/laptop-router.json
-
-# 4. which public servers answer ICMP timestamps? (keep 3-4 that say OK)
-sudo ./router/veriqos-router.sh check-reflectors configs/laptop-router.json
-
-# 5. go
-sudo ./router/veriqos-router.sh start  configs/laptop-router.json
+git clone https://github.com/tata-titans/veriqos.git && cd veriqos && sudo ./setup.sh
+sudo nmcli connection add type ethernet ifname <LAN> con-name veriqos-lan ipv4.method shared   # or a Wi-Fi hotspot
+sudo python3 tools/make_laptop_config.py --wan <WAN> --lan <LAN> --down <Mbit/s> --up <Mbit/s>
+sudo ./router/veriqos-router.sh check-reflectors configs/laptop-router.json   # which servers answer ICMP timestamps
+sudo ./router/veriqos-router.sh start configs/laptop-router.json
 sudo ./vq status                    # same remote control as in the lab
-sudo ./vq flows
-sudo ./router/veriqos-router.sh stop   configs/laptop-router.json
+sudo ./router/veriqos-router.sh stop  configs/laptop-router.json
 ```
 
-Set `plan_down_mbit` / `plan_up_mbit` to what a speed test shows WITHOUT VeriQoS, not the number on
-the bill. Wi-Fi itself can be slower than the internet line; if the hotspot is the slowest link, the
-queue builds in the Wi-Fi driver and VeriQoS cannot see it (known limit, see LIMITATIONS.md).
+Set `--down` / `--up` to what a speed test shows WITHOUT VeriQoS, not the number on the bill. If the Wi-Fi is the
+slowest link, the queue builds in the Wi-Fi driver or access point and VeriQoS cannot see it (LIMITATIONS.md).
 
 ## B. TP-Link Archer C6 v3.2 with OpenWrt
 
@@ -89,7 +75,8 @@ Day-1 checks on the box (write the answers down):
    window run `top`: if CPU is maxed at your plan speed, lower `plan_down_mbit` until it is not
    (MT7621 CAKE is often quoted around 100-150 Mbit/s; measure it, do not assume).
 3. If Python does not fit or is too slow: keep CAKE on the router and run the controller on a laptop
-   ("split mode") - not built yet; it needs the tc/nft commands sent over SSH.
+   ("split mode", `"exec": {"ssh": ...}` in the config, `veriqos/runner.py`): implemented and offline-tested, not yet
+   run on the Archer.
 
 The router script is POSIX `sh`, so it runs on OpenWrt's `ash`. `vq` needs `bash` and `curl`
 (`apk add bash curl`), or use `router/veriqos-router.sh status`.

@@ -2,9 +2,9 @@
 """VeriQoS learned traffic classifier (EXPERIMENTAL) - metadata only, no payload, standard library only.
 
 What it is
-  A random forest trained offline (ml/train.py, ml/export_model.py) on the public VNAT dataset and
-  saved as plain JSON (veriqos/models/*.json.gz). This file walks those trees itself, so the gateway
-  needs no numpy / scikit-learn and never unpickles anything.
+  A tree ensemble trained offline on our own gateway recordings (ml/own_steps.py, ml/own_cv.py; see
+  docs/DATASET_AND_MODEL.md) and saved as plain JSON (veriqos/models/*.json.gz). This file walks those trees
+  itself, so the gateway needs no numpy / scikit-learn and never unpickles anything.
 
 What it reads
   The same packet rows the rules detector uses (time, direction, protocol, IP length). It computes
@@ -15,16 +15,17 @@ What it reads
 Labels
   The model knows call / streaming / bulk / interactive. The controller knows interactive / video_call /
   bulk, so: call -> video_call, streaming -> bulk (no priority lane, same as the rules), bulk -> bulk,
-  interactive -> interactive. Below UNKNOWN_BELOW the answer is "unknown".
+  interactive -> interactive. Below UNKNOWN_BELOW the answer is "unknown". A model file can carry its own,
+  stricter confidence gate for call/game votes (meta "rt_min_conf"; own_gw2 = 0.90).
 
 Limits (read before trusting it)
-  Trained on VNAT only. Its "call" class rests on 3 VoIP audio sessions (Zoiper) with no video calls,
-  so it has NOT been shown to recognise Zoom / Meet / Teams. Rules stay the default; compare both live.
+  Trained and tested on recordings from one home and one mobile line (docs/OWN_MODEL.md). Rules stay the
+  default; the dashboard switches between them live.
 """
 import gzip, json, math, os, struct
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_MODEL = os.path.join(HERE, "models", "rf_t1.json.gz")
+DEFAULT_MODEL = os.path.join(HERE, "models", "own_gw2.json.gz")
 SUB_WINDOW_S = 1.0          # the model was trained on 1-second windows
 MIN_PKTS = 5                # same minimum as in training (ml/features.py)
 IDLE_GAP, LARGE_PKT, SMALL_PKT = 0.1, 1200, 200

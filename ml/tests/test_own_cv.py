@@ -12,7 +12,7 @@ import own_cv as CV          # noqa: E402
 import own_steps as OS       # noqa: E402
 import replay_gateway as R   # noqa: E402
 
-SHIPPED = os.path.join(R.ROOT, "veriqos", "models", "rf_t1.json.gz")
+SHIPPED = os.path.join(R.ROOT, "veriqos", "models", "own_gw2.json.gz")
 
 
 def flow(kind, dur, seed, gap_at=None):
