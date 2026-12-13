@@ -325,7 +325,7 @@ D. Täht, J. Morton, "Piece of CAKE: A Comprehensive Queue Management Solution f
 
 **Team Titans, LNMIIT Jaipur:** Abhijeet Pachar, Himanshu Gupta and Vansh Bishnoi.
 
-Questions, or want to test VeriQoS on real hardware? Write to **[23ume504@lnmiit.ac.in](mailto:23ume504@lnmiit.ac.in)**.
+Questions, or want to test VeriQoS on real hardware? Write to **[abhijeetpachar207@gmail.com](mailto:abhijeetpachar207@gmail.com)**.
 We can share our test setup or help you rebuild it on a call.
 </content>
 </invoke>
