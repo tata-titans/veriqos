@@ -92,6 +92,13 @@
      "detection": "Not measured: automatic protection is off in Evaluator tests; Clash Royale not rated",
      "priority": "Not tested (no Prioritise setup)",
      "wrong": "VeriQoS made 'line slower' cuts on a steady 50 line (delay bumps of +16-58 ms on the phone line), down to ~10 Mbit/s; in round 1 the game then lost 10% of its video packets and froze 13.6 s. Slowest TV (TV 3) 65% and 73% of the normal router's, just under the 75% guardrail. No /test Call on the game laptop, no phone ratings",
-     "verdict": "NOT MET (slowest-TV guardrail 0 of 2); game lag better than the normal router 2/2 and than plain CAKE 2/2 (by 5-8 ms); on a steady line plain CAKE matched VeriQoS and froze less"}
+     "verdict": "NOT MET (slowest-TV guardrail 0 of 2); game lag better than the normal router 2/2 and than plain CAKE 2/2 (by 5-8 ms); on a steady line plain CAKE matched VeriQoS and froze less"},
+    {"date": "13 Dec 19:21", "kind": "real", "test": "Cloud game + download, line 50 -> 10 -> 50 (cg-demo, 1 player, after the guard fix)",
+     "setup": "Gateway, phone hotspot, emulated line 50 -> 10 -> 50; Player 1 Xbox Cloud (Chrome) + the page's download; off / plain CAKE 42.5/5 / VeriQoS / VeriQoS + ML, 1 round x 3 min",
+     "vs_off": "Game lag typical: off 146 / CAKE 128 / VeriQoS 66 / ML 66 ms; slow minute 415 / 371 / 298 / 392 ms; frozen 27.1 / 24.4 / 57.1 / 9.5 s; picture 2.3 / 1.7 / 1.6 / 2.9 Mbit/s; video loss 1.6 / 1.9 / 23.5 / 0.8%; download 27.5 / 15.7 / 8.2 / 20.9 Mbit/s",
+     "detection": "ML phase: game real-time and in the fast lane 100% of samples, download recognised 100%; ML also fast-laned two TCP connections of the laptop (not identified)",
+     "priority": "Automatic protection (ML) kept the whole phase: no guard switch-off (30 s grace in place)",
+     "wrong": "VeriQoS without priority cut to 4.6-15 Mbit/s and stayed ~8 after the line returned: the game lost 23.5% of its video, froze 57 s, download 42% of CAKE (guardrail FAIL). In the ML phase autorate missed the drop to 10 (limit held 36 for the slow minute: a 'line slower' cut needs traffic to have filled 75% of the limit), so the slow minute was 392 ms like plain CAKE",
+     "verdict": "describe only (1 player-round, rule needs 4); ML vs CAKE mixed (bitrate +75%, frozen -15 s, slow-minute lag +21 ms); best overall setup in this run: VeriQoS + ML"}
   ]
 }
