@@ -102,6 +102,8 @@ The full table with numbers is on the dashboard's A/B test page and in `veriqos/
 | 12 Dec | LAB | Same, stand-in traffic | Fix recovers faster in 2 of 2 runs |
 | 12-13 Dec | REAL | Cloud game + download, line 50 → 10 → 50 | One-round examples, no verdict; download guardrail failed in two runs |
 | 13 Dec | REAL | Brief test 3: three TVs + a game | No verdict / NOT MET (slowest-TV guardrail); game lag better than the normal router |
+| 13 Dec | REAL, emulated line cap | Brief test 2: line drops 50 → 10 → 50 mid-call | Call delay 558 → 72 ms, lower in 3 of 3 rounds; NOT MET because the download guardrail failed 3 of 3 (slow refill) |
+| 13 Dec | REAL | Brief test 1: download during a call | Not usable (the line cap did not engage); rerun needed |
 
 What this tells us honestly: against a normal router, shaping the line with CAKE at the right speed is the big win,
 and VeriQoS keeps that speed right while the line changes. Priority and ML detection on top help in some rounds and

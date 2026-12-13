@@ -20,6 +20,9 @@
    not Ubuntu, where the distribution does not matter.
 7. **`tools/classify_pcap.py`**: runs the rules and the shipped ML model on any pcap/pcapng capture through the
    gateway's own detector code (standard library only); `tests/test_classify_pcap.py`.
+8. **README redesigned** as the judges' front page: the Test 2 line-drop result first, every result with its
+   label (LIVE/LAB/CODE), comparator and round count, the costs next to the wins, a "What we haven't shown yet"
+   list, and charts and photos from our deck in `docs/img/`. `docs/TESTING.md` lists the 13 Dec Test 1 and 2 runs.
 
 ## CTRL-02: no stacked cuts, idle recovery, higher floor (5 Dec 2026; offline-tested only)
 
