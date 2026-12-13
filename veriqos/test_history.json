@@ -85,6 +85,13 @@
      "detection": "Not measured: automatic protection is off in Evaluator tests; Clash Royale not rated",
      "priority": "Prioritise my call on the game laptop: kept, no switch-off",
      "wrong": "Game started at 18:26, so no game numbers for plain CAKE or VeriQoS alone; /test Call not running on the game laptop (no browser check); no phone ratings tapped. VeriQoS limit settled ~30 Mbit/s on the 50 line (small delay bumps on the phone line), so the download got 7 Mbit/s vs 14 plain CAKE and 24 normal router; slowest TV 3.1 vs 5.3 in round 1 (guardrail held 1 of 2)",
-     "verdict": "no verdict (game missing in the VeriQoS and CAKE phases); one pair shows Prioritise beat the normal router on game lag and freezing"}
+     "verdict": "no verdict (game missing in the VeriQoS and CAKE phases); one pair shows Prioritise beat the normal router on game lag and freezing"},
+    {"date": "13 Dec 18:42", "kind": "real", "test": "Demo test 3: three TVs + a game (Evaluator, test-eval-t3-20261213-184218)",
+     "setup": "Gateway, phone hotspot, emulated line 50 (steady); cloud game laptop (Xbox Cloud), 3 YouTube TVs, a download, Clash Royale phone; off / plain CAKE 42.5/5 / VeriQoS, 2 rounds x 2.5 min",
+     "vs_off": "Game lag typical: off 110 / CAKE 64 / VeriQoS 58 ms (worst moments 154 / 94 / 95); frozen per phase: off 14.4 s / CAKE 0.4 s / VeriQoS 6.9 s (13.6 s in round 1, 0.2 s in round 2). Line buffer queue: 93 / 25 / 8 ms. Download average 24 / 13 / 7.5 Mbit/s, never starved",
+     "detection": "Not measured: automatic protection is off in Evaluator tests; Clash Royale not rated",
+     "priority": "Not tested (no Prioritise setup)",
+     "wrong": "VeriQoS made 'line slower' cuts on a steady 50 line (delay bumps of +16-58 ms on the phone line), down to ~10 Mbit/s; in round 1 the game then lost 10% of its video packets and froze 13.6 s. Slowest TV (TV 3) 65% and 73% of the normal router's, just under the 75% guardrail. No /test Call on the game laptop, no phone ratings",
+     "verdict": "NOT MET (slowest-TV guardrail 0 of 2); game lag better than the normal router 2/2 and than plain CAKE 2/2 (by 5-8 ms); on a steady line plain CAKE matched VeriQoS and froze less"}
   ]
 }
