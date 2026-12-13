@@ -263,6 +263,7 @@ class AbTest:
 
     def _work(self, run, api, info, warn, roles):
         a = run["args"]
+        final = None
         try:
             runner, _ = O.prepare(a, api, run["arms"], run["dir"], info, warn, a.prioritise.split(","), roles,
                                   log=self._log)
@@ -277,8 +278,7 @@ class AbTest:
             self._own(run["dir"])
             O.execute(runner, a, run["arms"], ask=lambda msg: self._log(msg.split("\n")[0]))
             self._flush_obs(run)
-            with self.lock:
-                run["state"] = "stopped" if run["stop"].is_set() else "done"
+            final = "stopped" if run["stop"].is_set() else "done"
         except Exception as e:                          # noqa: BLE001  the page must show why, not hang
             with self.lock:
                 run["state"], run["error"] = "failed", f"{type(e).__name__}: {e}"
@@ -288,6 +288,9 @@ class AbTest:
             self._record_stop_all(run, "test ended")
             self._write_rec(run, with_arms=True)
             self.build_report(run)
+            if final:                                   # "done" only once report.md exists (a reader may open it at once)
+                with self.lock:
+                    run["state"] = final
 
     # ---------------------------------------------------------------- cloud game test (two players)
     @staticmethod
