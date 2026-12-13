@@ -17,7 +17,7 @@ number is labelled EMULATED: the ISP line is netem (10 ms each way, 1000-packet 
 
 ## For evaluators: run it on your own machine (LAB)
 
-You need Linux with root. On a Mac or Windows PC, an Ubuntu VM is fine. With [Multipass](https://multipass.run):
+You need Linux with root. On a Mac or Windows PC, a Linux VM is fine. With [Multipass](https://multipass.run):
 
 ```bash
 multipass launch 24.04 --name veriqos --cpus 4 --memory 4G --disk 20G
@@ -27,7 +27,7 @@ sudo ./setup.sh            # once: iproute2, iperf3, CAKE + netem kernel modules
 sudo ./evaluate.sh         # prints the page address
 ```
 
-Open `http://<VM address>:8080/evaluate` in your browser (`multipass info veriqos` shows the address; on Ubuntu
+Open `http://<VM address>:8080/evaluate` in your browser (`multipass info veriqos` shows the address; on the Linux machine
 itself use `http://localhost:8080/evaluate`). Then:
 
 1. Pick a test and keep **LAB** selected. The card shows the brief's sentence, what happens second by second, how the

@@ -14,6 +14,12 @@
 4. Wording: the dataset was recorded in one home on one mobile line with devices changing between recordings
    (not "same devices"); not yet tested in other homes or ISPs. Personal paths and device names removed from docs.
 5. `.gitignore` also blocks `configs/laptop-router-capped.json` (host-specific).
+6. **Tester guide** (`docs/HOW_TO_USE.md`): what a tester can reproduce right after cloning, what each part needs,
+   and what needs hardware or data. **`docs/ARCHITECTURE_AND_SETUP.md`**: the architecture in plain words, our test
+   bench (Linux laptop gateway, phone tether, access point) and how to build one from any hardware. Docs say Linux,
+   not Ubuntu, where the distribution does not matter.
+7. **`tools/classify_pcap.py`**: runs the rules and the shipped ML model on any pcap/pcapng capture through the
+   gateway's own detector code (standard library only); `tests/test_classify_pcap.py`.
 
 ## CTRL-02: no stacked cuts, idle recovery, higher floor (5 Dec 2026; offline-tested only)
 

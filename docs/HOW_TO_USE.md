@@ -1,16 +1,34 @@
-# How to use VeriQoS
+# Tester guide: how to use VeriQoS
 
-Four ways to try it, from the quickest to the full setup:
+This guide is for anyone who downloads the repository and wants to check our claims or try VeriQoS on their own
+network. It runs on **Linux**. Commands use Debian/Ubuntu's `apt` where a package is installed; on other
+distributions install the same packages with their package manager.
 
-| | What you get | Needs | Changes your machine? |
-|---|---|---|---|
-| [1. Offline tests](#1-offline-tests) | 270+ regression tests of the controller, classifier, guards and pages | Python 3.10+ on any OS | No |
-| [2. Evaluator page (LAB)](#2-evaluator-page-lab) | The brief's three scenarios in a browser: normal router vs VeriQoS, round by round | Ubuntu 22.04/24.04 (machine or VM), sudo | Only while a test runs (network namespaces, removed after) |
-| [3. Lab from the command line](#3-lab-from-the-command-line) | Scripted experiments, reports, the live demo by hand | same as 2 | same as 2 |
-| [4. Real gateway](#4-real-gateway) | VeriQoS shaping a real home network, dashboard, REAL tests | an Ubuntu laptop used as the home router | Yes: CAKE and nftables on its interfaces, removed by `reset` |
+## What you can reproduce
+
+| | What you get | Right after cloning? | What it needs | Will you get our numbers? |
+|---|---|---|---|---|
+| [1. Offline tests](#1-offline-tests) | 270+ tests of the controller, detectors, guards, reports and pages | **Yes** | Python 3.10+, any OS | Yes: all pass |
+| [2. The brief's three scenarios (LAB)](#2-the-briefs-three-scenarios-lab) | Normal router vs VeriQoS side by side in a browser, on an emulated line | **Yes** | Linux with root, kernel modules CAKE + netem + veth; `iproute2`, `iperf3`, `ethtool`, `python3`, `python3-matplotlib` (`setup.sh` installs them) | The same pattern and pass/fail; the milliseconds depend on your CPU and VM |
+| [3. Lab from the command line](#3-lab-from-the-command-line) | Every scripted experiment (rollback, watchdog, IPv6, detector ...) and its report | **Yes** | same as 2 | same as 2 |
+| [4. Run our ML model on your own traffic](#4-run-our-ml-model-on-your-own-traffic) | What the rules and our model call each flow in a capture, and whether they would prioritise it | **Yes** | Python 3 only; a `.pcap`/`.pcapng` capture (e.g. from `tcpdump`) | Your traffic, your answer. The model was trained on our devices and apps |
+| [5. VeriQoS on a real network](#5-veriqos-on-a-real-network) | The live gateway, dashboard, "Prioritise my call", REAL tests with real devices | Needs hardware | A Linux computer with two network interfaces as the home router, an internet line, test devices | Similar direction, not identical: your line, Wi-Fi, devices and apps differ from ours ([ARCHITECTURE_AND_SETUP.md](ARCHITECTURE_AND_SETUP.md)) |
+| [6. Retrain the ML model](#6-retrain-the-ml-model) | A new model file from labelled recordings | Needs data | Labelled recordings. **Our raw dataset is not in the repository** (privacy: it describes team members' devices and use); record your own with the same tools | Your own model; our training steps and checks are reproducible on your data |
 
 **LAB** numbers come from an emulated line (netem) and scripted traffic. **REAL** numbers come from real devices and
-the real internet. Every result says which it is.
+the real internet. Every result we report says which it is ([TESTING.md](TESTING.md)).
+
+### Check your machine first (for 2, 3 and 5)
+
+```bash
+uname -r                                          # any current kernel
+sudo modprobe sch_cake && sudo modprobe sch_netem && sudo modprobe ifb && echo "kernel OK"
+command -v tc nft iperf3 python3 >/dev/null && echo "tools OK"
+nproc; free -g                                    # 2+ CPU cores and 4 GB RAM recommended for the lab
+```
+
+If a module is missing on Ubuntu: `sudo apt-get install -y linux-modules-extra-$(uname -r)` (or `linux-generic`
+and a reboot). WSL2 and containers usually lack these modules; use a full VM.
 
 ---
 
@@ -28,9 +46,9 @@ make test                                           # about 5 minutes; ends with
 The ML training scripts have their own tests (`ml/tests/`, need `pip install -r ml/requirements-ml.txt` and pytest).
 The gateway itself needs only the Python standard library.
 
-## 2. Evaluator page (LAB)
+## 2. The brief's three scenarios (LAB)
 
-The Evaluator turns the three illustrative scenarios of the case brief into tests anyone can run:
+The Evaluator page turns the three illustrative scenarios of the case brief into tests anyone can run:
 
 | Test | Brief scenario | LAB version |
 |---|---|---|
@@ -40,7 +58,8 @@ The Evaluator turns the three illustrative scenarios of the case brief into test
 
 ### Get a Linux machine
 
-Any Ubuntu 22.04 or 24.04 with sudo works. On a Mac or Windows PC, use a VM. With
+Any Linux machine where you have root works (we tested Ubuntu 22.04 and 24.04). On a Mac or Windows PC, use a
+VM. With
 [Multipass](https://multipass.run) (Mac, Windows, Linux):
 
 ```bash
@@ -48,15 +67,14 @@ multipass launch 24.04 --name veriqos --cpus 4 --memory 4G --disk 20G
 multipass shell veriqos            # everything below runs inside the VM
 ```
 
-UTM, VirtualBox, VMware or a cloud VM work the same way. WSL2 and containers usually lack the CAKE and netem kernel
-modules, so use a full VM.
+UTM, VirtualBox, VMware or a cloud VM work the same way.
 
 ### Install and start
 
 ```bash
 sudo apt-get update && sudo apt-get install -y git make
 git clone https://github.com/tata-titans/veriqos.git && cd veriqos
-sudo ./setup.sh           # once, a few minutes; must end with "ALL CHECKS PASSED"
+sudo ./setup.sh           # once, a few minutes (apt); must end with "ALL CHECKS PASSED"
 sudo ./evaluate.sh        # prints the page address
 ```
 
@@ -134,28 +152,42 @@ sudo ./lab.sh down                  # clean up
 
 The controller's dashboard runs inside the lab namespace at `127.0.0.1:8080` there.
 
-## 4. Real gateway
+## 4. Run our ML model on your own traffic
 
-Our REAL tests ran on an Ubuntu laptop acting as the home router:
+No router and no root needed: `tools/classify_pcap.py` replays a capture through the gateway's own detector code,
+once with the rules and once with our model (`veriqos/models/own_gw2.json.gz`), using only the Python standard
+library.
 
+```bash
+# capture headers only (-s 96) on your computer or a router's home side, e.g. during a video call and a download
+sudo tcpdump -i <interface> -s 96 -w capture.pcap          # Ctrl-C after a minute or two
+python3 tools/classify_pcap.py capture.pcap                # home side = private addresses by default
+python3 tools/classify_pcap.py capture.pcap --home 192.168.1.0/24 --json result.json
 ```
-phone (mobile data) --USB tether-- [Ubuntu laptop: VeriQoS, CAKE, dashboard] --Ethernet-- Wi-Fi access point ))) phones, laptops, TVs
-         WAN                                 NAT + DHCP by NetworkManager                    LAN 10.42.0.0/24
-```
 
-Any WAN/LAN pair works (Ethernet, USB tether, or the laptop's own Wi-Fi hotspot).
-Step by step: [LAPTOP_ROUTER.md](LAPTOP_ROUTER.md). In short:
+It prints one line per flow: what the rules and the model called it in most 2-second steps, and after how many
+seconds each would have put it in the priority lane ("no" = never). A call or game should be prioritised within
+seconds; a download, video stream or web page should say "no". Captures from Wireshark (`.pcapng`) work too.
+
+The model only reads packet sizes, timing and direction. It was trained on our devices and apps (Teams calls, Clash
+Royale, YouTube, downloads), so other apps may be labelled differently; that is what this tool lets you check.
+How the model was built and tested: [DATASET_AND_MODEL.md](DATASET_AND_MODEL.md).
+
+## 5. VeriQoS on a real network
+
+VeriQoS runs on the home gateway: the computer between the internet and the home's devices. Our REAL tests used a
+Linux laptop as that gateway, a phone's USB tether as the internet and a Wi-Fi router in access-point mode for the
+home. **Full step-by-step guide, with the architecture and how to build the same bench from any hardware:
+[ARCHITECTURE_AND_SETUP.md](ARCHITECTURE_AND_SETUP.md).** In short:
 
 ```bash
 sudo ./setup.sh
-sudo python3 tools/make_laptop_config.py --wan <WAN iface> --lan <LAN iface> --down <Mbit/s> --up <Mbit/s>
+sudo nmcli connection add type ethernet ifname <LAN> con-name veriqos-lan ipv4.method shared   # share internet to the home side
+sudo python3 tools/make_laptop_config.py --wan <WAN> --lan <LAN> --down <Mbit/s> --up <Mbit/s>
 sudo ./router/veriqos-router.sh preflight configs/laptop-router.json
 sudo ./router/veriqos-router.sh start configs/laptop-router.json     # dashboard: http://10.42.0.1:8080/
 sudo ./router/veriqos-router.sh reset configs/laptop-router.json     # stop and remove all shaping
 ```
-
-The config file is host-specific and git-ignored. `configs/laptop-router.example.json` documents every key, and
-`veriqos/config.py` has the full list.
 
 Dashboard pages (from any device on the home network):
 
@@ -171,13 +203,24 @@ Dashboard pages (from any device on the home network):
 
 To make a line drop repeatable on real internet, `tools/wan_cap.sh` puts an emulated cap on the WAN's download
 (`sudo WAN_DEV=<wan> tools/wan_cap.sh on 50`, `... rate 10`, `... off`). Results taken with it are labelled
-"real internet, emulated line cap". The REAL test procedures and pass rules, fixed before each run, are in `docs/`:
-[EVALUATOR.md](EVALUATOR.md), [ONE_LAPTOP_TEST.md](ONE_LAPTOP_TEST.md),
-[CLOUD_GAME_2P_TEST.md](CLOUD_GAME_2P_TEST.md), [LINE_DROP_TEST.md](LINE_DROP_TEST.md),
-[INTENT_AB_TEST.md](INTENT_AB_TEST.md), [FOUR_ARM_TEST.md](FOUR_ARM_TEST.md), [SLOWLINE_TEST.md](SLOWLINE_TEST.md),
-[IMPACT_TEST_PLAN.md](IMPACT_TEST_PLAN.md).
+"real internet, emulated line cap". The REAL test procedures and pass rules, fixed before each run, are listed in
+[TESTING.md](TESTING.md#real-our-gateway). What each page shows: [DASHBOARD_GUIDE.md](DASHBOARD_GUIDE.md).
 
-Moving from the laptop to a real home router (OpenWrt on a TP-Link Archer C6 v3): [PORTING.md](../PORTING.md).
+Moving from a laptop to a home router (OpenWrt on a TP-Link Archer C6 v3): [PORTING.md](../PORTING.md).
+
+## 6. Retrain the ML model
+
+The training scripts are all here (`ml/`), but our raw recordings are not: they describe team members' devices and
+what they did, so they stay off GitHub. To retrain, record your own sessions with the same tools, then follow the
+same steps and checks we used:
+
+1. Run the gateway (section 5) and record labelled sessions from the dashboard's **Dataset recording** page
+   (`/dataset`): one known activity per device at a time. We recorded about 15 hours in 257 sessions.
+2. On a training computer: `pip install -r ml/requirements-ml.txt`, then the commands in [ml/README.md](../ml/README.md)
+   (`own_steps.py` → `own_cv.py` → `own_cv.py --final`).
+3. Point the gateway at the new file: `"detect": {"ml_model": "<path>"}` in the config, or replace the default.
+
+Recording rules, privacy and the ship rule: [DATASET_AND_MODEL.md](DATASET_AND_MODEL.md), [OWN_DATASET.md](OWN_DATASET.md).
 
 ## Troubleshooting
 

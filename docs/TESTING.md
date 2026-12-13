@@ -6,7 +6,7 @@ Three levels, from cheapest to most realistic. Every result says which level it 
 |---|---|---|---|
 | **Offline** | 270+ unit and replay tests; recorded traffic replayed through the classifier | any machine, `make test` | Recorded logs, fixed fixtures |
 | **LAB** (EMULATED) | Scripted traffic through a namespace lab: home, router, ISP line (netem: 10 ms each way, 1000-packet buffer), internet server | any Ubuntu machine or VM, `run_experiment.py` or the Evaluator | Per-packet one-way delay of a call-like probe, iperf3 throughput, CAKE counters |
-| **REAL** | Real phones and laptops on our gateway's Wi-Fi, real apps, real mobile internet | our Ubuntu gateway | The app's own WebRTC statistics (call or game lag, freezes, bitrate) from `chrome://webrtc-internals`, plus the gateway's counters |
+| **REAL** | Real phones and laptops on our gateway's Wi-Fi, real apps, real mobile internet | our Linux gateway | The app's own WebRTC statistics (call or game lag, freezes, bitrate) from `chrome://webrtc-internals`, plus the gateway's counters |
 
 ## Rules we kept for every test
 
@@ -59,7 +59,7 @@ and download PC), `vq-rtr` (the home router, where CAKE and VeriQoS run), `vq-wa
 
 ## REAL (our gateway)
 
-**Setup.** An Ubuntu laptop is the home router: a phone's USB tether is the internet (WAN), Ethernet to a Wi-Fi
+**Setup.** A Linux laptop is the home router: a phone's USB tether is the internet (WAN), Ethernet to a Wi-Fi
 access point is the home network (LAN, `10.42.0.0/24`). Test devices join that Wi-Fi. Config:
 `configs/laptop-router.json` (host-specific); the line-cap tests used `plan_down_mbit 50`.
 

@@ -1,10 +1,13 @@
-# Ubuntu laptop as the VeriQoS router
+# A Linux laptop as the VeriQoS router
+
+Commands in short. The architecture, why we chose this layout, and a fuller step-by-step guide for any hardware:
+[ARCHITECTURE_AND_SETUP.md](ARCHITECTURE_AND_SETUP.md).
 
 Everything here is REAL: real devices and real internet. Only a line cap you switch on with `tools/wan_cap.sh` is
 emulated.
 
 ```
- phone (mobile data) --USB tether-- [Ubuntu laptop: VeriQoS + CAKE + dashboard] --Ethernet-- Wi-Fi access point ))) devices
+ phone (mobile data) --USB tether-- [Linux laptop: VeriQoS + CAKE + dashboard] --Ethernet-- Wi-Fi access point ))) devices
         WAN = enx... / usb0                NAT + DHCP by NetworkManager                     LAN 10.42.0.1/24
 ```
 

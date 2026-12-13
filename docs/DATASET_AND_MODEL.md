@@ -140,6 +140,9 @@ is measured separately, in A/B tests on the gateway with the app's own WebRTC st
 lag, freezes, bitrate). Those tests and their results are in [TESTING.md](TESTING.md) and on the dashboard's "Tests so
 far" table.
 
+**Try the model on your own traffic:** `python3 tools/classify_pcap.py capture.pcap` replays a `tcpdump` capture
+through the gateway's detector with the rules and with this model ([HOW_TO_USE.md](HOW_TO_USE.md#4-run-our-ml-model-on-your-own-traffic)).
+
 ## 9. Limits
 
 - One home, one gateway, one mobile network, four recording days (3-7 Dec 2026). Not yet tested in other homes, on other ISPs or on fixed

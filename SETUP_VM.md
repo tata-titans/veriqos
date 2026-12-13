@@ -1,7 +1,7 @@
-# Run VeriQoS in an Ubuntu VM (Mac or Windows)
+# Run VeriQoS in a Linux VM (Mac or Windows)
 
 The lab and the Evaluator need Linux with root, because each test builds a pretend home network out of network
-namespaces. On a Mac or Windows PC, an Ubuntu VM does the job. This page is the copy-paste version; the full guide is
+namespaces. On a Mac or Windows PC, a Linux VM does the job. This page is the copy-paste version; the full guide is
 [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md).
 
 Time: about 15 minutes the first time.
@@ -16,7 +16,8 @@ multipass shell veriqos
 ```
 
 Your prompt is now `ubuntu@veriqos:~$`. Everything below runs **inside the VM**. UTM, VirtualBox, VMware or a
-cloud VM with Ubuntu 22.04/24.04 work the same way. WSL2 and containers usually lack the CAKE and netem kernel
+cloud VM with a current Linux work the same way (the commands below use Ubuntu's `apt`; we tested Ubuntu 22.04
+and 24.04). WSL2 and containers usually lack the CAKE and netem kernel
 modules: use a full VM.
 
 ## 2. Get the code and set up (once)

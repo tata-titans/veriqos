@@ -5,7 +5,7 @@ What VeriQoS does not do, what we have not tested, and the known issues we found
 
 ## Scope of the evidence
 
-- **One home, one mobile line.** Every REAL test ran on our Ubuntu laptop gateway, with a phone's USB tether as the
+- **One home, one mobile line.** Every REAL test ran on our Linux laptop gateway, with a phone's USB tether as the
   internet and an access point for Wi-Fi. Devices changed between sessions, but nothing has been tested in other homes,
   on other ISPs or on fixed broadband (fibre, cable, DSL).
 - **Few rounds per test.** Most REAL runs have 1-5 rounds. We report them as examples and counts, not as general
@@ -66,7 +66,8 @@ What VeriQoS does not do, what we have not tested, and the known issues we found
 ## Platform
 
 - Single home, single WAN; no multi-WAN, no PPPoE overhead tuning beyond CAKE's options.
-- Tested on Ubuntu 22.04/24.04 (x86-64 and arm64 VMs, and the laptop gateway). The OpenWrt port is planned
+- Tested on Ubuntu 22.04 and 24.04 (x86-64 and arm64 VMs, and the laptop gateway). Other Linux distributions with
+  CAKE, IFB and nftables should work but were not tested. The OpenWrt port is planned
   ([PORTING.md](PORTING.md)), not done.
 - IPv6 is shaped and marked (lab scenario `drop6`, unit tests), but has not been tested on the real gateway yet. The
   controller's CPU use on the gateway is shown on the dashboard but has not been written up as a result.

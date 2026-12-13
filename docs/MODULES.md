@@ -111,7 +111,7 @@ The same code runs in three places; only the config file changes (`veriqos/confi
 | Place | Config | Shaping | Speed checker |
 |---|---|---|---|
 | Namespace lab | `configs/lab.json` | `tc` u32 filters | Own echo server: exact one-way delays + speed bursts |
-| Ubuntu laptop router (our REAL tests) | `configs/laptop-router.json` from `tools/make_laptop_config.py` | nftables marks in the forward path (sees home addresses before NAT) | Public ICMP-timestamp servers |
+| Linux laptop router (our REAL tests) | `configs/laptop-router.json` from `tools/make_laptop_config.py` | nftables marks in the forward path (sees home addresses before NAT) | Public ICMP-timestamp servers |
 | OpenWrt router (planned) | `configs/openwrt.example.json` | nftables | ICMP timestamps |
 
 ## Files written while running
