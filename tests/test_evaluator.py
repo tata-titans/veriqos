@@ -394,6 +394,26 @@ class RealOneLaptop(unittest.TestCase):
         self.assertEqual(len(off), 4)
         self.assertIn("call_ms", off[0])
 
+    def test_late_dump_and_rating_reach_the_result(self):
+        body = {"test": "t2", "kind": "real", "rounds": 1, "phase_s": 4, "devices": {"call": "10.42.0.23"}}
+        self.assertEqual(self.ev.start(body)[0], 200)
+        rec = self.ev.rec
+        t_end = time.time() + 60
+        while time.time() < t_end and rec["state"] not in ("done", "stopped", "failed"):
+            time.sleep(0.2)
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        self.assertIn("timeline", rec["rounds"]["1"]["auto"])
+        import abtest
+        other = abtest.AbTest(self.base, self.gw.url)         # the gateway restarted since: no run in memory
+        code, r = other.upload("call", json.dumps({"PeerConnections": {}}).encode(), None, rec["id"])
+        self.assertEqual(code, 200, r)
+        self.assertTrue(os.path.exists(os.path.join(rec["dir"], "webrtc-call.txt")))
+        self.assertEqual(other.upload("call", b"{}", None, "test-nope-1")[0], 404)
+        time.sleep(0.05)
+        os.utime(os.path.join(rec["dir"], "webrtc-call.txt"))
+        st = self.ev.state()["active"]                         # recomputed, the timeline kept
+        self.assertIn("timeline", st["rounds"]["1"]["auto"])
+
     def test_separate_download_device_still_works(self):
         body = {"test": "t2", "kind": "real", "rounds": 1, "phase_s": 4,
                 "devices": {"call": "10.42.0.23", "bulk": "10.42.0.12"}}
@@ -436,6 +456,18 @@ class Timeline(unittest.TestCase):
         tl = E.real_timeline(d, ph, [[30, "download starts"]], run)
         self.assertEqual([(p["call_ms"], p["dl_mbit"]) for p in tl], [(40, 0.1), (120, 30.0)])
 
+    def test_right_now(self):
+        t0 = 1000.0
+        run = {"samples": [{"t": t0 + x, "phase": 2, "roles": {"stream": {"down_mbit": 10.0 + x}, "game": {"down_mbit": 0.03}}}
+                           for x in range(0, 30, 2)],
+               "probes": {"call": {"rows": [{"t": t0 + 25, "kind": "http", "value": 61.0, "lost": False}]}}}
+        now = E.real_now(run, 2, {"call": "a", "stream": "b", "game": "c", "bulk": "d"})
+        self.assertEqual(now["call"], {"delay_ms": 61})
+        self.assertEqual(now["stream"]["mbit"], 33.0)          # mean of the last 10 s: 28, 30 ... 38
+        self.assertEqual(now["game"]["mbit"], 0.03)
+        self.assertNotIn("bulk", now)
+        self.assertEqual(E.real_now(run, 9, {"call": "a"}), {})
+
     def test_download_role(self):
         self.assertEqual(E._dl_role({"setup": {"same_device": True, "roles": {"call": "x"}}}), "call")
         self.assertEqual(E._dl_role({"setup": {"roles": {"call": "x", "bulk": "y"}}}), "bulk")
@@ -452,8 +484,8 @@ class HouseholdReal(unittest.TestCase):
         need = [r["role"] for r in spec["roles"] if r["need"]]
         self.assertEqual(need, ["call"])                                    # only the game laptop is required
         self.assertTrue(all(r.get("recommended") for r in spec["roles"] if r["role"] in spec["need_any"]))
-        self.assertFalse(next(r for r in spec["roles"] if r["role"] == "game").get("recommended"))
-        self.assertEqual(spec["primary"], ["game_rtt"])
+        self.assertIn("game", spec["need_any"])                              # the game phone is scored too
+        self.assertEqual(spec["primary"], ["game_rtt", "phone_lag"])
 
     def test_start_needs_something_on_the_line(self):
         import abtest
@@ -468,11 +500,15 @@ class HouseholdReal(unittest.TestCase):
         t0 = 1000.0
         ph = {"phase": 1, "round": 1, "arm": "auto", "t_switch": t0, "t_score_from": t0 + 30, "t_end": t0 + 150}
         samples = [{"t": t0 + x, "phase": 1, "roles": {"stream": {"down_mbit": 12.0}, "stream2": {"down_mbit": 8.0},
+                                                       "game": {"down_mbit": 0.04},
                                                        "bulk": {"down_mbit": 0.5 if x == 60 else 9.0}}}
                    for x in range(0, 150, 2)]
         run = {"dir": "/nonexistent", "setup": {"roles": {"call": "a", "stream": "b", "stream2": "c", "bulk": "d"}},
-               "probes": {"call": {"rows": []}}, "samples": samples, "lineq": {}, "webrtc": {}, "obs": {}}
+               "probes": {"call": {"rows": []}}, "samples": samples, "lineq": {}, "webrtc": {},
+               "obs": {1: {"game_lag_1to5": "2"}}}
         m = E.real_metrics("t3", run, ph, R)
+        self.assertEqual(m["phone_lag"], 2.0)
+        self.assertEqual(m["phone_kbps"], 40.0)
         self.assertIsNone(m["tv3"])                      # TV 3 was not in the test
         self.assertIsNone(m["game_rtt"])                 # no dump yet
         self.assertEqual(m["dl_min"], 0.5)
@@ -499,6 +535,15 @@ class HouseholdReal(unittest.TestCase):
         v = E.verdict(t, "real", rounds)
         self.assertEqual(v["status"], "PASS", v)
         self.assertTrue(any("not measured" in x for x in v["lines"]))
+        self.assertTrue(any("game phone" in x.lower() and "left out" in x for x in v["lines"]), v["lines"])
+        for r in rounds.values():                        # game phone rated: equal counts as no worse
+            r["off"]["metrics"]["phone_lag"], r["cake"]["metrics"]["phone_lag"], r["auto"]["metrics"]["phone_lag"] = 2, 2, 2
+        v = E.verdict(t, "real", rounds)
+        self.assertEqual(v["status"], "PASS", v)
+        self.assertTrue(any("no worse in 2 of 2" in x for x in v["lines"]), v["lines"])
+        rounds["1"]["auto"]["metrics"]["phone_lag"] = rounds["2"]["auto"]["metrics"]["phone_lag"] = 4
+        self.assertEqual(E.verdict(t, "real", rounds)["status"], "NOT MET")
+        rounds["1"]["auto"]["metrics"]["phone_lag"] = rounds["2"]["auto"]["metrics"]["phone_lag"] = 1
         rounds["1"]["auto"]["metrics"]["dl_min"] = 0.0   # the download stopped in both rounds: guardrail fails
         rounds["2"]["auto"]["metrics"]["dl_min"] = 0.0
         self.assertEqual(E.verdict(t, "real", rounds)["status"], "NOT MET")

@@ -224,7 +224,7 @@ TESTS = [
          # rest are recommended, and the results say which devices took part.
          "preset": "ev_home", "setups": ["off", "cake", "auto"], "optional": ["prio"], "rounds": 3, "phase_s": 150,
          "settle_s": 30, "cap": 50, "allow_real_line": True, "fixed": "42.5,5",
-         "need_any": ["stream", "stream2", "stream3", "bulk"],
+         "need_any": ["stream", "stream2", "stream3", "bulk", "game"],
          "roles": [{"role": "call", "label": "Cloud game laptop", "need": True,
                     "do": "Play an Xbox Cloud Gaming (or GeForce NOW) game in Chrome. Open chrome://webrtc-internals "
                           "BEFORE starting the game. Open /test in a second window side by side (not a hidden tab) "
@@ -237,9 +237,10 @@ TESTS = [
                     "do": "Play a 4K YouTube video. Open /test, tap YouTube 3."},
                    {"role": "bulk", "label": "Download device", "need": False, "recommended": True,
                     "do": "Open /test, tap Download, then Start download. Keep the tab open."},
-                   {"role": "game", "label": "Game phone (extra, not scored)", "need": False,
-                    "do": "Play an online game (e.g. a Clash Royale match). It adds real game traffic; its lag is "
-                          "not measured."}],
+                   {"role": "game", "label": "Game phone (Clash Royale)", "need": False, "recommended": True,
+                    "do": "Play a Clash Royale match (or another online game). Open /test, tap Game, then go back to "
+                          "the game. A phone app cannot report its own lag, so the player says how the lag felt and "
+                          "someone taps it (1-5) on this page during each phase."}],
          "metrics": [M("game_rtt", "Game lag (the game's own round trip, WebRTC), typical", "ms", "lower", 0,
                        "from the game laptop's WebRTC dump; appears after the upload"),
                      M("game_rtt_p95", "Game lag at its worst moments (WebRTC, slowest 5%)", "ms", "lower", 0,
@@ -248,6 +249,10 @@ TESTS = [
                      M("game_kbps", "Game video received (WebRTC)", "kbit/s", "higher", 0, "after the dump upload"),
                      M("game_probe", "Game laptop: delay to the internet, typical (browser check)", "ms", "lower", 0,
                        "small HTTPS requests from the /test window; live, before any upload"),
+                     M("phone_lag", "Game phone: lag felt by the player (1 none - 5 unplayable)", "", "lower", 1,
+                       "the player's rating for the phase, tapped on this page during the test (not blind)"),
+                     M("phone_kbps", "Game phone traffic (gateway-seen)", "kbit/s", "higher", 0,
+                       "a game sends little data: this shows it kept flowing, not its lag"),
                      M("tv1", "TV 1 speed (gateway-seen)", "Mbit/s", "higher", 1),
                      M("tv2", "TV 2 speed (gateway-seen)", "Mbit/s", "higher", 1),
                      M("tv3", "TV 3 speed (gateway-seen)", "Mbit/s", "higher", 1),
@@ -257,17 +262,20 @@ TESTS = [
                      M("dl_min", "Download at its slowest moment", "Mbit/s", "higher", 2,
                        "above 0 = the download was never starved"),
                      Q_LINE, Q_CAKE],
-         "primary": ["game_rtt"], "also_vs": "cake",
+         "primary": ["game_rtt", "phone_lag"], "also_vs": "cake", "tie_ok": ["phone_lag"],
          "guard": [{"key": "yt_min", "ratio": 0.75}, {"key": "dl_min", "above": 0.0}],
-         "rule": "PASS if VeriQoS's game lag (the game's own WebRTC round trip) is lower than the normal router's in "
-                 "at least n-1 of n rounds (n >= 2), while the slowest TV keeps at least 75% of its speed under the "
-                 "normal router and the download never stops. Plain CAKE is shown beside both for comparison. A "
-                 "device that was not in the test is left out of the rule.",
+         "rule": "PASS if, in at least n-1 of n rounds (n >= 2), VeriQoS's cloud game lag (the game's own WebRTC round "
+                 "trip) is lower than the normal router's and the game phone's lag rating is no worse, while the "
+                 "slowest TV keeps at least 75% of its speed under the normal router and the download never stops. "
+                 "Plain CAKE is shown beside them for comparison. A device that was not in the test is left out of "
+                 "the rule.",
          "record": ["Turn the emulated cap on first (gateway terminal): sudo tools/wan_cap.sh on 50. At 50 Mbit/s three "
                     "4K TVs, the game and a download really compete, and the phone line can always carry it.",
                     "Gateway config: plan_down_mbit 50 (plain CAKE uses 42.5/5, 85% of the line).",
-                    "Required: the cloud game laptop and at least one TV or the download. Recommended: all three TVs "
-                    "and the download. The game phone is an extra and is not scored.",
+                    "Required: the cloud game laptop and at least one other device. Recommended: all three TVs, the "
+                    "download and the game phone. Every device that takes part is scored.",
+                    "During each phase, ask the game phone's player how the lag feels and tap 1-5 in the live box "
+                    "(the last tap of a phase counts).",
                     "Start the game, the videos and the download BEFORE pressing Start; keep them running.",
                     "At the end, on the game laptop: chrome://webrtc-internals -> Create dump -> Download, then upload "
                     "it on /test (Results). The game's lag and frozen picture then appear in the rounds below."]}},
@@ -535,6 +543,8 @@ def real_metrics(test_id, run, ph, R):
         dl = [x for x in dl if x is not None]
         out = dict(tv, game_rtt=m.get("call.webrtc_rtt_ms"), game_rtt_p95=m.get("call.webrtc_rtt_p95_ms"),
                    game_freeze=m.get("call.webrtc_video_freeze_s"), game_kbps=m.get("call.webrtc_video_kbps"),
+                   phone_lag=m.get("obs.game_lag_1to5"),
+                   phone_kbps=(m["game.gw_down_mean_mbit"] * 1000 if m.get("game.gw_down_mean_mbit") is not None else None),
                    game_probe=m.get("call.http_med_ms"), yt_fair=_jain(tvs) if len(tvs) >= 2 else None,
                    yt_min=min(tvs) if tvs else None, dl_mbit=m.get("bulk.gw_down_mean_mbit"),
                    dl_min=min(dl) if dl else None, q_line=_lineq_p95(run, ph, t0, t1), q_cake=q_cake)
@@ -555,6 +565,25 @@ def real_series(run, ph, t_end=None):
           if row.get("backlog_b") is not None and row.get("line")]
     return {"delay": _bins(calls, 2.0), "mbit": _bins(bulk, 2.0, statistics.mean), "q_line": _bins(lq, 2.0, max),
             "q_cake": [], "game": []}
+
+
+def real_now(run, phase, devices, window_s=10.0):
+    """Live, for the running phase: each device's speed over the last ~10 s (gateway-seen, Mbit/s) and the call or
+    game laptop's typical browser-check delay (ms). Only roles that are in the test."""
+    smp = [x for x in run["samples"] if x.get("phase") == phase]
+    if not smp:
+        return {}
+    t_last = smp[-1]["t"]
+    out = {}
+    for role in devices:
+        v = [((x.get("roles") or {}).get(role) or {}).get("down_mbit") for x in smp if x["t"] >= t_last - window_s]
+        v = [y for y in v if y is not None]
+        if v:
+            out[role] = {"mbit": round(statistics.mean(v), 2)}
+    d = _http(_probe_rows(run, "call"), t_last - window_s, t_last + 5)
+    if d:
+        out.setdefault("call", {})["delay_ms"] = round(statistics.median(d))
+    return out
 
 
 NOTABLE = ("line slower", "not draining", "did not lower", "restored", "line delivers more", "recover", "jump")
@@ -640,7 +669,9 @@ def verdict(test, kind, rounds):
     need = n if kind == "lab" else max(1, n - 1)
     lines, ok = [], True
     better = {mt["key"]: mt for mt in spec["metrics"]}
-    for k in spec["primary"]:
+    tie = set(spec.get("tie_ok") or [])
+    scored = 0
+    for i, k in enumerate(spec["primary"]):
         mt = better[k]
         wins = cmp_n = 0
         for r in full:
@@ -648,13 +679,21 @@ def verdict(test, kind, rounds):
             if b is None or o is None:
                 continue
             cmp_n += 1
-            wins += (o < b) if mt["better"] == "lower" else (o > b)
+            if k in tie:
+                wins += (o <= b) if mt["better"] == "lower" else (o >= b)
+            else:
+                wins += (o < b) if mt["better"] == "lower" else (o > b)
+        if i > 0 and cmp_n == 0 and spec.get("need_any"):     # e.g. no game phone in this test: left out
+            lines.append(f"{mt['label']}: not measured (device not in the test, or no rating), left out")
+            continue
+        scored += 1
         ok = ok and cmp_n == n and wins >= need
-        lines.append(f"{mt['label']}: VeriQoS better in {wins} of {cmp_n} round{'s' if cmp_n != 1 else ''}"
-                     + ("" if cmp_n == n else f" ({n - cmp_n} without a number)"))
+        lines.append(f"{mt['label']}: VeriQoS {'no worse' if k in tie else 'better'} in {wins} of {cmp_n} "
+                     f"round{'s' if cmp_n != 1 else ''}" + ("" if cmp_n == n else f" ({n - cmp_n} without a number)"))
     awaiting = False
-    if any("dump" in (better[k].get("note") or "") for k in spec["primary"]) and \
-            all(_num(rounds[r][x]["metrics"].get(k)) is None for k in spec["primary"] for r in full for x in (base, ours)):
+    k0 = spec["primary"][0]
+    if "dump" in (better[k0].get("note") or "") and \
+            all(_num(rounds[r][x]["metrics"].get(k0)) is None for r in full for x in (base, ours)):
         awaiting = True        # the primary number comes from a WebRTC dump that is not uploaded yet
     guards = spec.get("guard") or []
     for g in (guards if isinstance(guards, list) else [guards]):
@@ -683,10 +722,13 @@ def verdict(test, kind, rounds):
                 if c is None or o is None:
                     continue
                 cmp_n += 1
-                wins += (o < c) if mt["better"] == "lower" else (o > c)
+                if k in tie:
+                    wins += (o <= c) if mt["better"] == "lower" else (o >= c)
+                else:
+                    wins += (o < c) if mt["better"] == "lower" else (o > c)
             if cmp_n:
-                lines.append(f"For comparison, VeriQoS vs {REAL_SETUPS.get(vs, vs).lower()}: "
-                             f"{mt['label'].lower()} better in {wins} of {cmp_n}")
+                lines.append(f"For comparison, VeriQoS vs {REAL_SETUPS.get(vs, vs).lower()}: {mt['label'].lower()} "
+                             f"{'no worse' if k in tie else 'better'} in {wins} of {cmp_n}")
     status = ("PASS" if ok else "NOT MET")
     if awaiting:
         status = "WAITING FOR THE DUMP"
@@ -902,15 +944,19 @@ class RealJob:
             st = self.run.get("state")
             return {"phase": "warmup" if st in ("starting", "running") else st, "round": None, "setup": None,
                     "elapsed_s": None, "total_s": None, "series": {}}
+        now = None
         try:
             r = self.R.load_run(self.rec["dir"])
             ph = {"phase": cur["phase"], "t_switch": cur["t_switch"]}
             series = real_series(r, ph, t_end=time.time() + 5)
+            now = real_now(r, cur["phase"], (self.rec.get("options") or {}).get("devices") or {})
         except (OSError, ValueError):
             series = {}
         el = time.time() - cur["t_switch"]
         return {"round": cur["round"], "setup": cur["arm"], "phase": "scored" if el >= cur["settle_s"] else "settling",
-                "elapsed_s": round(el, 1), "total_s": cur["phase_s"], "settle_s": cur["settle_s"], "series": series}
+                "phase_n": cur["phase"], "elapsed_s": round(el, 1), "total_s": cur["phase_s"],
+                "settle_s": cur["settle_s"], "series": series, "now": now,
+                "rating": ((r.get("obs") or {}).get(cur["phase"]) or {}).get("game_lag_1to5") if now is not None else None}
 
     def refresh_if_new(self):
         pass
@@ -1177,6 +1223,8 @@ class Evaluator:
         with self.lock:
             rec = self.rec
         live = None
+        if rec and rec.get("kind") == "real" and rec.get("state") in ("done", "stopped"):
+            rec = self.refresh_real(rec)              # a dump or rating that arrived after the end
         if rec and self.job and rec["state"] in ("running", "starting"):
             try:
                 live = self.job.live()
@@ -1211,8 +1259,9 @@ class Evaluator:
         if not rid or not _ID.match(rid):
             return None
         with self.lock:
-            if self.rec and self.rec.get("id") == rid:
-                return self.rec
+            cur = self.rec if (self.rec and self.rec.get("id") == rid) else None
+        if cur:
+            return self.refresh_real(cur)
         p = os.path.join(self.base, rid, "eval.json")
         try:
             with open(p) as f:
@@ -1239,9 +1288,11 @@ class Evaluator:
             r = job.R.load_run(rec["dir"])
             for p in r["phases"]:
                 if p.get("round", 0) >= 1 and p["arm"] in rec["setups"]:
-                    rec["rounds"].setdefault(str(p["round"]), {})[p["arm"]] = {
-                        "state": "done", "metrics": real_metrics(rec["test"], r, p, job.R), "series": real_series(r, p),
-                        "phase": p["phase"]}
+                    cell = {"state": "done", "metrics": real_metrics(rec["test"], r, p, job.R),
+                            "series": real_series(r, p), "phase": p["phase"]}
+                    if rec.get("events") and TEST_BY_ID[rec["test"]]["real"].get("events"):
+                        cell["timeline"] = real_timeline(rec["dir"], p, rec["events"], r)
+                    rec["rounds"].setdefault(str(p["round"]), {})[p["arm"]] = cell
             rec["overall"] = overall(TEST_BY_ID[rec["test"]], "real", rec["rounds"], rec["setups"])
             rec["verdict"] = verdict(TEST_BY_ID[rec["test"]], "real", rec["rounds"])
             self.save(rec)
