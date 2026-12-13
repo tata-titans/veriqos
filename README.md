@@ -90,9 +90,14 @@ setup; the line steps 50 → 10 → 50 Mbit/s at 90 s and 150 s. How the test wo
 
 ## 📊 All results so far
 
-Every number below comes from a result file. **LIVE** = real devices, real apps, real internet through our gateway.
-**LAB** = emulated line and scripted traffic in Linux network namespaces. **CODE** = designed into the controller,
-not measured. Each row names what it is compared against and how many rounds it rests on.
+**Our main evidence is LIVE.** We built and tuned VeriQoS on a real gateway with real phones, laptops and apps, and
+most results below come from there. The LAB mode exists so that anyone can rerun the brief's scenarios on their own
+Linux machine without our hardware ([Try it yourself](#-try-it-yourself)).
+
+Every number below comes from a result file. **LIVE** = real devices, real apps, real internet through our gateway
+(the dashboard calls these **REAL** tests). **LAB** = emulated line and scripted traffic in Linux network namespaces.
+**CODE** = designed into the controller, not measured. Each row names what it is compared against and how many rounds
+it rests on.
 
 | What we tested | Result | Compared with | Evidence |
 |---|---|---|---|
@@ -197,6 +202,9 @@ Every page and panel is explained in [docs/DASHBOARD_GUIDE.md](docs/DASHBOARD_GU
 ---
 
 ## 🚀 Try it yourself
+
+Our results come from REAL tests on our gateway, which need real devices and a Linux router. To check VeriQoS
+without our hardware, use **LAB**: the same three scenarios from the brief, on an emulated line, on any Linux machine.
 
 | What | Where it runs | Right after cloning? | Guide |
 |---|---|---|---|
