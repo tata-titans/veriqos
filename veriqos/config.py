@@ -24,7 +24,7 @@ Keys (all optional; missing keys take the lab values below):
               display_s = how often the dashboard's flow labels change (majority of the 2 s detector steps in
               that block; 2-60 s). Display only: decisions still use every 2 s step.
               classifier = which one decides at start ("rules" or the EXPERIMENTAL "ml"; the dashboard can switch it
-              live); ml_model = path of the exported forest (null = veriqos/models/rf_t1.json.gz). auto_protect =
+              live); ml_model = path of the exported forest (null = veriqos/models/own_gw2.json.gz). auto_protect =
               act on it; side = where it listens: "wan" (up_dev, before our own shaper: recommended, measured
               better) or "lan" (lan_dev)
   state_dir   where heartbeat, user corrections and logs live

@@ -236,7 +236,7 @@ def main():
     ap.add_argument("--rec", nargs="*", default=[], help="--final: recording folders (only their lockbox part is used)")
     ap.add_argument("--lockbox-device", nargs="*", default=[])
     ap.add_argument("--lockbox-list", help="--final: CSV with a 'recording' column; those recordings are the lockbox")
-    ap.add_argument("--reference", nargs="*", default=[], help="--final: tag=model file to replay alongside, e.g. shipped=veriqos/models/rf_t1.json.gz")
+    ap.add_argument("--reference", nargs="*", default=[], help="--final: tag=model file to replay alongside, e.g. shipped=veriqos/models/own_gw2.json.gz")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     flows, steps, halves = load(a.steps)

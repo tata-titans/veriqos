@@ -21,17 +21,16 @@ every arm below is measured on a collapsed limit.
 ## Test 1: shadow check on fresh recordings (30-45 min, any time)
 While the gateway runs (rules deciding, `auto_protect: false`), record **new** sessions from the Dataset page on the
 demo devices, ideally mixed (call during a download, game while YouTube plays):
-- 4 calls (Meet and Teams; Mac, iPhone, Jay), 3 games (Clash Royale), 3 YouTube/music, 2 downloads, 2 browsing.
+- 4 calls (Meet and Teams; a Mac and two phones), 3 games (Clash Royale), 3 YouTube/music, 2 downloads, 2 browsing.
 
 Then on the training laptop, with these recordings only:
 ```sh
 python ml/own_cv.py --steps features/own_steps --out results/fresh_check --final \
-    --rec ~/veriqos-data/<new sessions> --lockbox-device mac iphone jay abhijeetsiphone ayush-vivobook nothing-phone-1 \
-    --reference shipped=veriqos/models/rf_t1.json.gz
+    --rec ~/veriqos-data/<new sessions> --lockbox-device <every device alias>
 ```
 (`--lockbox-device` with every alias makes every new session held out: nothing trains on them. `--final` rebuilds
 exactly the `own_gw` model from the same training sessions, so the "candidate" row is `own_gw`.) Same three numbers
-(A false alarms, B games, C calls) for rules, `rf_t1` and `own_gw`. **This is the number to quote in the deck**, labelled
+(A false alarms, B games, C calls) for rules and `own_gw`. **This is the number to quote in the deck**, labelled
 "new sessions, same devices".
 
 ## Test 2: QoE A/B on the gateway (about 60 min per run)
@@ -110,7 +109,7 @@ order:
    ```sh
    RUN=~/veriqos-runs/<run>; NEW=$(python3 -c "import csv,sys; print(' '.join(sys.argv[2] + '/' + r['recording'] for r in csv.DictReader(open(sys.argv[1])) if r['recording']))" $RUN/dataset_sessions.csv ~/veriqos-data)
    python ml/own_cv.py --steps features/own_steps --out results/fresh_check --final --rec $NEW \
-       --lockbox-list $RUN/dataset_sessions.csv --reference shipped=veriqos/models/rf_t1.json.gz
+       --lockbox-list $RUN/dataset_sessions.csv
    ```
    (`features/own_steps` must be the steps built before this run, as for `own_gw`: then `--final` rebuilds exactly
    `own_gw`, and it stops if a new session is also in the training data.)

@@ -25,7 +25,7 @@ protected it. Every training call of `own_gw` carried its media over UDP (see th
 3. **Same recipe**: ExtraTrees `et_smooth`, every gateway second, session-weighted, **gate 0.90 unchanged**. One model:
    it already has `proto_udp` as a feature.
 
-**Checks (MEASURED, own data, same devices).**
+**Checks (MEASURED, own data: about 15 hours of labelled traffic, 257 sessions, one home, one mobile line).**
 
 | Check | False alarms (streaming/download/web) | UDP calls | TCP calls | Games (a game-server flow protected most of the session) |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ a fresh Teams call over TCP on the gateway (rejoin until `webrtc-internals` show
 ```sh
 python ml/own_steps.py --rec ~/veriqos-data/2026-12-0* --out features/own_steps_v2 --clean-labels --include-lockbox
 python ml/own_cv.py --steps features/own_steps_v2 --out results/own_cv_v2 --seeds 4      # CV table (main-flow numbers)
-# config: "detect": {"classifier": "ml", "ml_model": "/home/vanx/veriqos/veriqos/models/own_gw2.json.gz", ...}
+# config: "detect": {"classifier": "ml", "ml_model": "veriqos/models/own_gw2.json.gz", ...}
 ```
 
 ---
@@ -59,10 +59,13 @@ confidence gate, removes the false alarms that held back the laptop's v1/v2 mode
 sessions (scored once): **no streaming, download or browsing flow got priority (0 of 18, rules 2)**, all 3 games were
 protected (rules 0), and 4 of 5 calls were protected for most of the call (rules 3). It passes "replace the ML file".
 It does **not yet** pass "make ML the default": that needs 5 of 5 calls, and one Teams call that ran mostly over TCP
-was missed. All numbers come from the **same devices** we will demo on. They are not evidence for other homes.
+was missed. All numbers come from recordings in one home on one mobile line. The devices changed between recording
+days, so the model was also scored on devices it had not seen in training.
+It has **not yet been tested in other homes or on other ISPs**.
 
 File: `veriqos/models/own_gw.json.gz` (100 trees, 61 features, 250 KB, about 0.1 ms per 1-second window in pure
-Python). The shipped `rf_t1.json.gz` is unchanged; rules stay the default.
+Python). The VNAT/Purdue-trained `rf_t1.json.gz` (shipped at the time; removed from the repository on 13 Dec for
+licence reasons) was unchanged; rules stay the default.
 
 ## What was wrong with v1/v2
 
@@ -130,7 +133,7 @@ Replayed through the real `FlowWatch` (`ml/own_cv.py --final`, which calls `eval
 
 Honesty notes: the lockbox has now been scored for three candidates (v1, v2, this). The failing apps of v1/v2 were
 known before this work started, but nothing here was chosen with lockbox data. Any further model change needs new
-recordings to be tested honestly: the demo rehearsal recordings (same devices, new sessions) are the natural next test.
+recordings to be tested honestly: the demo rehearsal recordings (new sessions) are the natural next test.
 
 ## Reproduce (training laptop)
 
@@ -140,13 +143,13 @@ python ml/own_steps.py --rec ~/veriqos-data/2026-12-0* --lockbox-list ~/veriqos-
 python ml/own_cv.py --steps features/own_steps --out results/own_cv          # CV table above (about 2 min)
 python ml/own_cv.py --steps features/own_steps --out results/own_cv --final \
     --rec ~/veriqos-data/2026-12-0* --lockbox-list ~/veriqos-data/lockbox_selection.csv \
-    --reference shipped=veriqos/models/rf_t1.json.gz # only once per candidate
+    --reference shipped=<previous model file>        # only once per candidate
 ```
 
 ## Use it in the demo
 
 ```sh
-# config: "detect": {"classifier": "ml", "ml_model": "/home/vanx/veriqos/veriqos/models/own_gw.json.gz", ...}
+# config: "detect": {"classifier": "ml", "ml_model": "veriqos/models/own_gw.json.gz", ...}
 # or keep "rules" in the config and switch live on the dashboard (POST /classifier {"mode": "ml"})
 ```
 The dashboard's classifier panel shows the gate as `realtime_min_conf: 0.9`, and a flow held back by it is listed as
@@ -154,7 +157,9 @@ The dashboard's classifier panel shows the gate as `realtime_min_conf: 0.9`, and
 
 ## Limits
 
-- Same devices, same apps, one gateway, one mobile network, two days. Games = Clash Royale on one iPhone.
+- One home, one gateway, one mobile network, two days. Devices changed between recordings, but the apps did not:
+  games = Clash Royale on one iPhone. Not yet tested in other homes or on other ISPs.
 - 5 calls, 3 games and 18 negative flows in the lockbox: report counts, not percentages.
 - The old ship check on VNAT/Purdue (`docs/ML_SHIP_RULE.md`) was not run for this file (those datasets were not
-  available); that is why it is added beside `rf_t1.json.gz` instead of replacing it.
+  available); that is why it was added beside `rf_t1.json.gz` at the time instead of replacing it. On 13 Dec
+  `rf_t1` was removed for licence reasons and `own_gw2` became the default ML file.

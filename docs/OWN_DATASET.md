@@ -1,7 +1,8 @@
 # Our own labelled dataset (plan, fixed 28 Nov 2026, before any recording)
 
 ## Why we need it
-The ML model (`veriqos/models/rf_t1.json.gz`) was trained on two lab datasets (VNAT and Purdue VCA). Neither one
+The first ML model (`rf_t1`, since removed from the repository for licence reasons) was trained on two lab datasets
+(VNAT and Purdue VCA). Neither one
 was recorded on a gateway like ours, neither has **YouTube over QUIC** or **online games**, and Purdue is
 research-use only. Our own recordings fix all three: they are what our detector really sees, they cover the apps
 an Indian home uses, and we own them, so a model trained on them (plus CC BY data) is clean to hand to Tata Elxsi.

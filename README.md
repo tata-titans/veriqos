@@ -1,54 +1,119 @@
 # VeriQoS
 
-VeriQoS is Team Titans’ adaptive home-network QoS prototype. On a Linux gateway, it adjusts CAKE shaping and can grant temporary priority to selected traffic. The controller checks eligible changes against observed delay and loss and records decisions on the dashboard. The dashboard shows throughput, latency, queues, observed fairness, traffic estimates, and SQLite history. See [current validation and next steps](NEXT.md) and the [CTRL-01 live test runbook](docs/CTRL01_LIVE_TEST.md). Whether "Prioritise my call" helps on real networks is tested with [INTENT_AB_TEST.md](docs/INTENT_AB_TEST.md). The dashboard's devices, queue, priority and diagnostics views are mapped to their sources in [DASHBOARD_METRICS.md](docs/DASHBOARD_METRICS.md) and tested with [DASHBOARD_TESTING.md](docs/DASHBOARD_TESTING.md).
+**Adaptive, privacy-preserving QoS for mixed home broadband traffic.**
+Team Titans' entry for Tata Elxsi TELIPORT Season 4, Case Study 3 (Adaptive QoS Engine for Mixed Home Broadband
+Traffic).
 
-The private team repository is [tata-titans/veriqos](https://github.com/tata-titans/veriqos), owned by the `tata-titans` organization. It is the single source of truth: the Ubuntu gateway updates with `git pull`.
+A video call, a cloud game, three 4K TVs and a big download share one home line, and the line's speed changes during
+the evening. A normal router lets the download fill the modem's buffer, so the call and the game lag. Fixed smart-queue
+settings (such as CAKE at a fixed speed) help only while the line stays at the speed they were set for.
 
-## Components
+VeriQoS is a closed control loop around Linux CAKE on the home gateway:
 
-| Path | Purpose |
-| --- | --- |
-| `veriqos/controller.py`, `marker.py`, `watchdog.py` | Apply CAKE limits and priority, verify changes, and provide fail-safe limits. These components change gateway shaping. |
-| `veriqos/linemon.py` | Standalone line monitor. It measures traffic and can send pings and optional speed tests. It does not change CAKE or priority. |
-| `veriqos/flowwatch.py`, `classifier.py` | Observe header metadata and estimate traffic categories from sizes, timing, and direction. |
-| `veriqos/ml_classifier.py`, `veriqos/models/`, `ml/` | Experimental ML classifier (random forest trained on VNAT) that can be switched on live beside the rules, and its training scripts. See `docs/ML_CLASSIFIER.md`. |
-| `veriqos/dashboard.html`, `queueview.py`, `history.py` | Dashboard, queue inspection, and local SQLite history. The dashboard also exposes controller actions. |
-| `veriqos/dashboard-v2.js`, `inventory.py`, `qtelemetry.py`, `priority.py`, `clientprobe.py`, `runctx.py` | Devices, per-device detail and queue view, Queue & Prioritization panel, priority ledger, diagnostics, run context and export. |
-| `tools/dashboard_lab_check.sh`, `dashboard_record.py`, `dashboard_check_report.py`, `dashboard_replay.py`, `vq_client_probe.py` | Dashboard lab check, recorder, PASS/FAIL report, replay for browser checks, and the opt-in client probe. |
-| `router/`, `configs/`, `tools/make_laptop_config.py` | Gateway lifecycle, example configurations, and local configuration generation. |
-| `lab.sh`, `run_experiment.py`, `make_report.py`, `tests/` | Lab experiments, reports, and regression tests. |
+1. It keeps CAKE's speed limit just under the line's **current** speed, so the queue stays in the router, where CAKE
+   keeps real-time traffic fast.
+2. It recognises calls and games from **packet sizes, timing and direction only**. It never reads payloads or
+   decrypts anything.
+3. It gives real-time traffic a bounded priority lane, automatically or through a timed user intent
+   ("Prioritise my call for 30 minutes").
+4. **Every change is verified.** Delay and loss are measured before and after, and a change that makes things worse
+   is rolled back by itself, with a receipt. Guards keep at least 25% of the line for everyone else, and a watchdog
+   puts the router in a safe fixed setting if the controller stops.
 
-## Offline development
-
-Install Git, Python 3, and Make. The offline suite runs without sudo or traffic shaping. Its report test uses Matplotlib. Install the development requirements in a virtual environment if it is missing.
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-make test
-python3 -m compileall -q veriqos tools tests line
-sh -n router/veriqos-router.sh
+```mermaid
+flowchart LR
+    O["Observe<br/>flow watcher<br/>(headers, conntrack)"] --> C["Classify<br/>rules or ML<br/>+ confidence"]
+    C --> E["Estimate<br/>line speed<br/>(delay probes)"]
+    E --> A["Adapt<br/>policy engine<br/>(limits, lanes, intent)"]
+    A --> S["Shape<br/>CAKE + nftables<br/>IPv4 + IPv6"]
+    S --> V["Verify<br/>self-checker<br/>keep or roll back"]
+    V --> O
+    W["Watchdog<br/>safe fixed limit"] -.-> S
 ```
 
-On Ubuntu, install the gateway prerequisites with `sudo ./setup.sh` during a maintenance window. It installs Linux tools including iproute2/CAKE, nftables, conntrack, iperf3 and Python dependencies, loads modules, and runs a privileged self-test. Lab experiments and the real-router A/B harness are separate from CI.
+Module inputs, outputs, failure handling and success checks: [docs/MODULES.md](docs/MODULES.md).
 
-## Ubuntu gateway
+## Try it
 
-Use a separate deployment checkout and keep the active WAN and LAN configured in NetworkManager. During an agreed maintenance window, generate a host-specific configuration with `python3 tools/make_laptop_config.py --wan WAN_IFACE --lan LAN_IFACE --down DOWN_MBPS --up UP_MBPS`, replacing the interface names and measured rates. The script writes the ignored `configs/laptop-router.json`. [Laptop router guide](docs/LAPTOP_ROUTER.md)
+| What | Where it runs | Time | Guide |
+|---|---|---|---|
+| **The brief's 3 test scenarios** in a browser, normal router vs VeriQoS side by side (LAB, emulated line) | any Ubuntu 22.04/24.04 machine or VM, with sudo | 15 min setup, 5-7 min per test | [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md) |
+| Offline test suite (no sudo, no network changes) | any machine with Python 3.10+ | 5 min | [docs/HOW_TO_USE.md#1-offline-tests](docs/HOW_TO_USE.md#1-offline-tests) |
+| Live gateway with real devices (REAL tests, dashboard) | an Ubuntu laptop acting as the home router | 30 min | [docs/HOW_TO_USE.md#4-real-gateway](docs/HOW_TO_USE.md#4-real-gateway) |
 
-```sh
-sudo ./router/veriqos-router.sh preflight configs/laptop-router.json
-sudo ./router/veriqos-router.sh start configs/laptop-router.json
-sudo ./router/veriqos-router.sh status configs/laptop-router.json
+Quick start on Ubuntu:
+
+```bash
+git clone https://github.com/tata-titans/veriqos.git && cd veriqos
+sudo ./setup.sh          # once: iproute2, iperf3, CAKE/netem modules, matplotlib, self-test
+sudo ./evaluate.sh       # then open http://localhost:8080/evaluate
 ```
 
-Use the URL printed at startup. Check `api_bind` and `api_port` in the local config and confirm that address appears in `ip -br addr`. The usual NetworkManager hotspot address is `http://10.42.0.1:8080/`. The laptop and hotspot clients need a route to that address. The dashboard and its controls have no built-in authentication. Keep them on the trusted LAN. The standalone monitor defaults to `http://127.0.0.1:8081/` when launched with `python3 veriqos/linemon.py`.
+Each test builds a small pretend home network out of Linux network namespaces, runs it, and removes it again. It
+changes nothing else on the machine.
 
-Stop the gateway controller and remove its shaping with `sudo ./router/veriqos-router.sh reset configs/laptop-router.json` during an agreed window. The separate monitor stops with Ctrl+C in its terminal. The GitHub repository shares source. Live dashboard access depends on the gateway’s network and binding.
+## How to read our results
 
-Traffic labels are heuristic. UDP downloads can resemble calls. Router-to-device pings measure LAN RTT, and CAKE reports class-level queue statistics. The real mobile-link smoke run reached the minimum download limit after a traffic burst. See [limitations](LIMITATIONS.md), [validation](NEXT.md), and [licenses](LICENSES.md).
+- **LAB** = emulated ISP line (Linux netem) and scripted traffic, in network namespaces. Repeatable on any machine.
+- **REAL** = real phones and laptops, real apps (Teams/Meet, cloud gaming, YouTube), real internet through our
+  Ubuntu gateway. Where the line speed was capped to make a drop repeatable, the cap is labelled "emulated
+  with `tools/wan_cap.sh`".
+- Every real test so far ran in **one home on one mobile line**. Devices changed between recordings, so the
+  classifier also met devices it had not seen, but nothing has been tested in other homes or on other ISPs yet. Those
+  results are examples, not proof for every home. The dashboard's Test page lists every analysed run with its date and verdict, including runs that did not pass
+  (`veriqos/test_history.json`).
+- Numbers are only quoted from result files. One-run numbers are smoke tests.
 
-## Team development
+What VeriQoS cannot do (for example, a flood arriving from the internet has already used the line before the router
+sees it) is listed in [LIMITATIONS.md](LIMITATIONS.md).
 
-See [team workflow](docs/TEAM_WORKFLOW.md) for invitations, fresh clones, feature branches, pull requests, and Live Share.
+## Privacy
+
+- Header fields, packet sizes, timing and byte counters only. No payload is read, stored or decrypted. Ports are not
+  used to decide a traffic class.
+- Our own training recordings stay off GitHub. The recorder keeps header fields only and replaces remote addresses
+  with a keyed hash. Only the trained model files are in the repository.
+- The dashboard and its API have no login. Keep them on the home LAN.
+
+## Repository map
+
+| Path | What it is |
+|---|---|
+| `veriqos/controller.py` | The control loop: line-speed estimate, CAKE limits, priority lane, intent, self-checker, guards, HTTP API |
+| `veriqos/watchdog.py` | Separate process: safe fixed limits if the controller stops |
+| `veriqos/marker.py`, `priority.py` | Priority-lane marking (tc or nftables, IPv4 + IPv6) and the priority ledger with receipts |
+| `veriqos/flowwatch.py`, `classifier.py`, `ml_classifier.py`, `models/` | Header-only flow watcher, rule classifier, and the ML classifier (pure-Python tree walker, model trained on our own recordings) |
+| `veriqos/*.html`, `dashboard-v2.js`, `queueview.py`, `history.py`, `inventory.py`, `qtelemetry.py` | Dashboard: devices, queues, decisions, history, Test / Demo / Evaluator pages |
+| `veriqos/evaluator.py`, `evaluate.sh` | Evaluator page: the brief's three scenarios, LAB and REAL |
+| `veriqos/abtest.py`, `tools/intent_ab*.py`, `tools/wan_cap.sh` | Real-network A/B tests and the emulated line cap |
+| `lab.sh`, `run_experiment.py`, `make_report.py` | Namespace lab, scripted experiments and reports |
+| `router/veriqos-router.sh`, `configs/` | Start, stop and check the gateway; example configurations |
+| `ml/` | Feature extraction, own-dataset recorder, training and evaluation scripts ([ml/README.md](ml/README.md)) |
+| `tests/`, `ml/tests/` | Offline regression tests (no sudo) |
+| `docs/` | How-to guide, module spec, and the plan + rule of every test we ran |
+
+## Documentation
+
+| Read this | For |
+|---|---|
+| [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md) | Every way to run it, step by step, with the exact commands |
+| [docs/MODULES.md](docs/MODULES.md) | How it works: each module's input, output, failure handling, success check; the controller's rules and states |
+| [docs/DASHBOARD_GUIDE.md](docs/DASHBOARD_GUIDE.md) | What every dashboard page and panel shows, and where each number comes from |
+| [docs/DATASET_AND_MODEL.md](docs/DATASET_AND_MODEL.md) | How we chose devices, recorded and labelled our dataset, trained and tested the ML model |
+| [docs/TESTING.md](docs/TESTING.md) | How we tested (offline, LAB, REAL), the rules we kept, and every result so far |
+| [docs/EVALUATOR.md](docs/EVALUATOR.md) | The brief's three scenarios as runnable tests, LAB and REAL |
+| [docs/LAPTOP_ROUTER.md](docs/LAPTOP_ROUTER.md), [SETUP_VM.md](SETUP_VM.md) | Our gateway setup; running in a VM |
+| [LIMITATIONS.md](LIMITATIONS.md) | What it cannot do, what is untested, known issues |
+| `docs/*_TEST.md`, [docs/OWN_MODEL.md](docs/OWN_MODEL.md), [docs/LINE_RECOVERY_FIX.md](docs/LINE_RECOVERY_FIX.md) | The plan, rule and result of each individual test or change |
+
+Background reading: [PORTING.md](PORTING.md) (from the Ubuntu gateway to an OpenWrt router),
+[CHANGES.md](CHANGES.md) (what changed and why, with the measurements that drove it), [LICENSES.md](LICENSES.md).
+
+## Built on
+
+Linux `tc` with CAKE and IFB, nftables, conntrack, network namespaces and netem (lab), Python 3 standard library on the
+gateway, iperf3 and matplotlib for tests and reports. All are used as separate programs; see [LICENSES.md](LICENSES.md).
+
+## Team
+
+Team Titans: Abhi, Vansh and Himanshu.

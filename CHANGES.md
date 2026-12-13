@@ -1,5 +1,20 @@
 # Changes
 
+## Repository clean-up for the judges (13 Dec 2026)
+
+1. **New docs**: `docs/HOW_TO_USE.md`, `docs/MODULES.md` (module contracts, controller rules and states),
+   `docs/DASHBOARD_GUIDE.md`, `docs/DATASET_AND_MODEL.md`, `docs/TESTING.md`; README rewritten; `LIMITATIONS.md`,
+   `LICENSES.md`, `SETUP_VM.md` (clone from GitHub), `docs/LAPTOP_ROUTER.md` and `ml/README.md` brought up to date.
+2. **Licence**: `veriqos/models/rf_t1.json.gz` (trained on VNAT + Purdue VCA, research-use datasets) and the parity
+   fixture made of real VNAT packet timings were removed. The default ML file is now `own_gw2.json.gz` (trained only on
+   our own recordings; the gateway already used it). The parity test now uses synthetic traffic and a small fixture
+   forest (`ml/make_parity.py`) and still checks the pure-Python walker against scikit-learn.
+3. **Removed** (not used by code, tests, dashboard or deck): Round 1 lab guide and change note, `slide_graph.py`,
+   `tools/ns_forward.py`, `tools/publisher/`, `AGENTS.md`, `NEXT.md`, `docs/TEAM_WORKFLOW.md`.
+4. Wording: the dataset was recorded in one home on one mobile line with devices changing between recordings
+   (not "same devices"); not yet tested in other homes or ISPs. Personal paths and device names removed from docs.
+5. `.gitignore` also blocks `configs/laptop-router-capped.json` (host-specific).
+
 ## CTRL-02: no stacked cuts, idle recovery, higher floor (5 Dec 2026; offline-tested only)
 
 Why: CTRL-01 run A on the gateway (main 15a2bea, 5 Dec) collapsed at ~1:10 after a few seconds of traffic from one

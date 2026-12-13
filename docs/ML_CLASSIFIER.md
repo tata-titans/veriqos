@@ -1,5 +1,10 @@
 # ML traffic classifier (experimental)
 
+> **History note (13 Dec 2026).** The VNAT/Purdue-trained model this page talks about (`rf_t1.json.gz`) was removed
+> from the repository because those datasets' licences do not allow shipping a model trained on them. The ML
+> option now uses `veriqos/models/own_gw2.json.gz`, trained only on our own recordings: see
+> [DATASET_AND_MODEL.md](DATASET_AND_MODEL.md). This page is kept as the record of the earlier experiment.
+
 VeriQoS has two traffic classifiers. Both read header metadata only: packet time, direction, protocol and IP length. Neither reads payload, and neither uses ports or addresses as features.
 
 | | Rules (default) | ML (experimental) |
@@ -7,7 +12,7 @@ VeriQoS has two traffic classifiers. Both read header metadata only: packet time
 | Code | `veriqos/classifier.py` `rules_classify()` | `veriqos/ml_classifier.py` |
 | Window | 2 s | two 1 s halves of each 2 s step, probabilities averaged |
 | Output | interactive / video_call / bulk / unknown | same labels (see mapping below) |
-| Needs | Python standard library | Python standard library + `veriqos/models/rf_t1.json.gz` (287 kB) |
+| Needs | Python standard library | Python standard library + `veriqos/models/own_gw2.json.gz` (410 kB) |
 
 ## Switching live
 
@@ -118,4 +123,4 @@ Gateway view: the same 2-second steps, with the ML trained only on other session
 
 ## Retraining with our own data
 
-See `ml/README.md`. In short: record labelled sessions, convert them to feature rows, run `ml/train.py` to compare models, then run `ml/export_model.py` to write a new `veriqos/models/rf_t1.json.gz` and `tests/data/ml_parity.json`. Commit both files together, because the parity test checks that they match.
+See `ml/README.md` and [DATASET_AND_MODEL.md](DATASET_AND_MODEL.md): record labelled sessions on the gateway, build per-second rows with `ml/own_steps.py`, compare candidates with `ml/own_cv.py`, and write the model file with `ml/own_cv.py --final`. After changing features or the exporter, rebuild the parity fixture with `ml/make_parity.py`.
