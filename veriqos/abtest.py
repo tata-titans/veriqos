@@ -47,7 +47,7 @@ PRESETS = {"classifier": ["off", "rules", "ml"], "intent": ["off", "auto", "prio
            # Evaluator page (veriqos/evaluator.py, docs/EVALUATOR.md): the brief's three scenarios. The page picks a
            # subset ("arms" in the start body); normal router (off) and VeriQoS (auto) are always in it.
            "ev_call": ["off", "auto", "prio"], "ev_drop": ["off", "cake", "auto", "prio"],
-           "ev_home": ["off", "auto", "prio"]}
+           "ev_home": ["off", "cake", "auto", "prio"]}
 EV_PRESETS = ("ev_call", "ev_drop", "ev_home")
 ONE_LAPTOP_ARMS = ("off", "cake", "auto", "ml", "prio")
 ONE_LAPTOP_ACTS = ("download", "upload", "youtube")   # besides the call; the page runs download/upload itself
@@ -166,6 +166,10 @@ class AbTest:
         elif "call" not in devices:
             return 400, {"error": "pick the call device"}
         acts = []
+        ev_one = preset in EV_PRESETS and body.get("same_device") is True   # Evaluator: the call laptop also downloads
+        if ev_one:
+            devices = {"call": devices["call"]}
+            acts = [x for x in ONE_LAPTOP_ACTS if x in (body.get("activities") or [])] or ["download"]
         if one:                       # only the call laptop is in the test; everything runs on it
             devices = {"call": devices["call"]}
             want = body.get("arms") or arms
@@ -214,7 +218,7 @@ class AbTest:
             settle_s=settle_s, idle_s=0, warmup_s=warmup_s, poll_s=POLL_S, show_arms=False, fixed=fixed,
             fixed_low=fixed_low, fixed_mid=fixed_mid, line_steps=steps, wan_cap=self.wan_cap,
             line=str(body.get("line") or "real")[:120], allow_auto_protect=False, yes=True, out=None,
-            same_device=one or cg, activities=["call"] + acts if one else [],
+            same_device=one or cg or ev_one, activities=["call"] + acts if (one or ev_one) else [],
             players=list(devices) if cg else [], player_activities=pacts)
         api = O.Api(self.api_url, timeout=10)
         roles = O.parse_devices(a.device)
@@ -251,6 +255,8 @@ class AbTest:
                "started": self.clock(), "state": "starting", "warnings": warn, "runner": None, "report": None,
                "stop": threading.Event(), "n_phases": rounds * len(arms), "record": record, "apps": apps, "names": names,
                "rec": [], "rec_live": {}, "activities": acts,
+               # Evaluator, one laptop: the call laptop's page starts its download this many s into every phase
+               "dl_at_s": max(0, int(body.get("dl_at_s") or 0)) if ev_one else None,
                # cloud game test: players, their activities, live download/page checks, uploaded dumps
                "players": list(devices) if cg else [], "player_acts": pacts, "dl_seen": {}, "page": {},
                "checks": [], "dumps": {}}
@@ -263,6 +269,7 @@ class AbTest:
 
     def _work(self, run, api, info, warn, roles):
         a = run["args"]
+        final = None
         try:
             runner, _ = O.prepare(a, api, run["arms"], run["dir"], info, warn, a.prioritise.split(","), roles,
                                   log=self._log)
@@ -277,8 +284,7 @@ class AbTest:
             self._own(run["dir"])
             O.execute(runner, a, run["arms"], ask=lambda msg: self._log(msg.split("\n")[0]))
             self._flush_obs(run)
-            with self.lock:
-                run["state"] = "stopped" if run["stop"].is_set() else "done"
+            final = "stopped" if run["stop"].is_set() else "done"
         except Exception as e:                          # noqa: BLE001  the page must show why, not hang
             with self.lock:
                 run["state"], run["error"] = "failed", f"{type(e).__name__}: {e}"
@@ -288,6 +294,9 @@ class AbTest:
             self._record_stop_all(run, "test ended")
             self._write_rec(run, with_arms=True)
             self.build_report(run)
+            if final:                                   # "done" only once report.md exists (a reader may open it at once)
+                with self.lock:
+                    run["state"] = final
 
     # ---------------------------------------------------------------- cloud game test (two players)
     @staticmethod
@@ -833,7 +842,7 @@ class AbTest:
                                      for k, v in (run.get("probe_seen") or {}).items()},
                       "rated": sorted(self.obs), "record": run.get("record", False),
                       "recorded": sum(1 for x in run.get("rec", []) if x.get("recording")),
-                      "activities": run.get("activities") or []}
+                      "activities": run.get("activities") or [], "dl_at_s": run.get("dl_at_s")}
                 if run.get("players"):            # cloud game test: each player's live state (never the arm)
                     pl = {}
                     for p in run["players"]:

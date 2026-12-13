@@ -1,6 +1,6 @@
 {
   "_about": "Every test run so far, for the Test page's 'Tests so far' table. Edit this file when a new run is analysed. kind: real = real devices on the gateway; lab = network-namespace lab, emulated line; offline = recorded traffic replayed through the classifier. Same devices throughout: results are not proof for other homes.",
-  "updated": "2026-12-12",
+  "updated": "2026-12-13",
   "rows": [
     {"date": "5 Dec", "kind": "real", "test": "Classifier: off / rules / ML",
      "setup": "Hotspot, limit 8.5/3, 4 devices",
@@ -71,6 +71,13 @@
      "detection": "ML put both games in the priority lane all of round 1; in round 2 the intent guard switched it off 16 s into the slow minute (lane loss 3.3%)",
      "priority": "-",
      "wrong": "Only 1 of 4 needed player-rounds: P1 game stats stopped after the mid-run dump save, P2 game sat in a menu, no P2 dumps. VeriQoS kept the limit at 25-37 when the line was 50 (ping fallback), so downloads got about a third of plain CAKE by the rule (guardrail FAIL). Run 2 abandoned (game would not load).",
-     "verdict": "no verdict (too few player-rounds); guardrail FAIL; one real example: ML game far smoother than plain CAKE"}
+     "verdict": "no verdict (too few player-rounds); guardrail FAIL; one real example: ML game far smoother than plain CAKE"},
+    {"date": "13 Dec 15:26", "kind": "real", "test": "Cloud game + download, line 50 -> 10 -> 50 (cg-demo, 1 player)",
+     "setup": "Gateway, phone hotspot, emulated line 50 -> 10 -> 50; Player 1 cloud game (Xbox Cloud, Chrome) with the page's download; off / plain CAKE 42.5/5 / VeriQoS / VeriQoS + ML, 1 round x 3 min",
+     "vs_off": "Player 1, slow minute: game lag off 462 / CAKE 454 / VeriQoS 112 / ML 364 ms; frozen 34.5 / 28.6 / 26.3 / 32.2 s; picture 1.8 / 1.7 / 2.1 / 2.3 Mbit/s",
+     "detection": "ML phase: game called 'video call' (0.94-1.0) 98% of samples, i.e. real-time, and put in the fast lane from 3 s; in other phases often called 'bulk'",
+     "priority": "-",
+     "wrong": "Intent guard switched the game's protection off 19 s into the slow minute (lane loss 2.3%); the limit then fell to 2.4-3.6 Mbit/s, below the game's own stream, until the stuck-cut check restored 9.2. After the line came back the limit stayed about 12 (2% probes undone by +6-9 ms delay bumps), so the ML download got 21% of plain CAKE (guardrail FAIL). Fix for the switch-off: 30 s grace after a line drop (PR 23).",
+     "verdict": "no verdict (1 player-round); guardrail FAIL; ML lost because protection was switched off, not because of the label"}
   ]
 }

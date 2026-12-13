@@ -449,12 +449,17 @@ function stopUpload() {
 }
 // One-laptop test: on the call laptop, the download/upload chosen at setup start with the test and stop with it,
 // so a phase never runs without them. Started here = stopped here; one started by hand is left alone.
+// Evaluator Test 2 on one laptop (r.dl_at_s set): the download runs only from dl_at_s into each phase to its end,
+// so every phase starts with the call alone.
 function oneLaptop() {
-  const r = st && st.run, mine = r && r.preset === 'onelaptop' && myRole === 'call' && r.your_role === 'call';
+  const r = st && st.run, acts = (r && r.activities) || [];
+  const mine = r && (r.preset === 'onelaptop' || acts.length > 0) && myRole === 'call' && r.your_role === 'call';
   document.querySelectorAll('.ol-me').forEach(el => { el.hidden = !(myRole === 'call'); });
-  const acts = (r && r.activities) || [];
+  const sched = r && r.dl_at_s != null;
+  const dlWant = !sched || (r.phase && r.phase.elapsed_s >= r.dl_at_s && r.phase.left_s > 1);
   if (mine && running()) {
-    if (acts.includes('download') && !dlOn) { startDownload(); autoRun = r.name; }
+    if (acts.includes('download') && dlWant && !dlOn) { startDownload(); autoRun = r.name; }
+    if (acts.includes('download') && !dlWant && dlOn && autoRun === r.name) stopDownload();
     if (acts.includes('upload') && !ulOn) { startUpload(); autoRun = r.name; }
   } else if (autoRun && (!r || r.name !== autoRun || !running())) {
     if (dlOn) stopDownload();

@@ -166,6 +166,8 @@ SAFE_MODE_ROLLBACKS = 3   # 3 rollbacks within 60 s = stop accepting changes
 AUTO_MIN_CONF = 0.60      # detector: act only on flows seen as call/game with confidence >= 0.6 in 2 windows in a row
 AUTO_MAX_FLOWS = 4        # at most 4 flows protected automatically at once
 AUTO_PAUSE_S = 60.0       # after a guard switched the priority off, no automatic priority for 60 s
+LINE_DROP_GRACE_S = 30.0  # for 30 s after a "line slower" cut, priority-lane loss is blamed on the line (the game's
+                          # stream briefly does not fit the new speed), not on the priority: guards keep it on
 FLOOR_SHARE = 0.25        # bulk floor: everyone else keeps >= 25% of the speed limit while a priority is on...
 FLOOR_BAD_S = 2           # ...checked every second; 2 bad seconds in a row (while they had data waiting) = switch off
 FLOOR_MIN_BACKLOG_B = 3028  # "data waiting" = at least 2 full packets queued in the other classes...
@@ -1197,6 +1199,9 @@ class Controller:
                 loss = 100 * drops / (sent + drops)
         lossy = loss is not None and loss > LOSS_LIMIT_PCT
         loss_txt = f", priority-lane loss {loss:.1f}%" if loss is not None else ""
+        if lossy and self.line_dropped_recently(now):    # see line_dropped_recently: the line, not the change
+            lossy = False
+            loss_txt += f" (within {LINE_DROP_GRACE_S:.0f} s of a line drop: not counted)"
         if not busy:
             loss_txt += " (line idle: delay not judged, guard keeps watching)"
         clock = time.strftime("%H:%M:%S", time.localtime(p["t"]))
@@ -1224,6 +1229,13 @@ class Controller:
                                   before_ms=round(p["before"], 1), after_ms=round(after, 1), loss_pct=loss)
         self.pending = None
 
+    def line_dropped_recently(self, now):
+        """True within LINE_DROP_GRACE_S of a "line slower" cut in either direction. Then CAKE drops some of the
+        prioritised packets because the real-time stream itself is briefly bigger than the new line (it adapts in
+        10-20 s); switching the priority off would only add the download's queue on top (cloud game runs cg50-10a
+        and 13 Dec: switched off ~17 s into the drop, unprotected for the rest of the slow minute)."""
+        return any(now - d.slower_t < LINE_DROP_GRACE_S for d in self.dirs.values())
+
     def intent_guard(self, now, every_s=5.0):
         """While an intent is on, check it every 5 s: if CAKE drops more than 10% of the
         prioritised traffic in one check, or more than 2% in two checks in a row, the intent
@@ -1245,6 +1257,12 @@ class Controller:
         if sent + drops < 50:
             return
         loss = 100 * drops / (sent + drops)
+        if self.line_dropped_recently(now):
+            if loss > GUARD_SOFT_PCT:
+                self.decide("guard_hold", f"intent guard: priority-lane loss {loss:.1f}% within "
+                                          f"{LINE_DROP_GRACE_S:.0f} s of a line drop: kept (the line, not the priority)")
+            self.guard_strikes = 0
+            return
         self.guard_strikes = self.guard_strikes + 1 if loss > GUARD_SOFT_PCT else 0
         if loss > GUARD_HARD_PCT or self.guard_strikes >= 2:
             hosts = ", ".join(([f"prioritise {', '.join(self.intent['hosts'])}"] if self.intent else [])
@@ -1721,7 +1739,7 @@ class Controller:
         g = globals()
         names = ["TICK_S", "VERIFY_S", "ROLLBACK_MARGIN_MS", "FAST_ABORT_MS", "LOSS_LIMIT_PCT", "GUARD_SOFT_PCT",
                  "GUARD_HARD_PCT", "MAX_INTENT_MIN", "SAFE_MODE_ROLLBACKS", "AUTO_MIN_CONF", "AUTO_MAX_FLOWS",
-                 "AUTO_PAUSE_S", "FLOOR_SHARE", "FLOOR_BAD_S", "FLOOR_MIN_BACKLOG_B", "FLOOR_WAIT_MS", "BLOAT_MS", "MILD_MS",
+                 "AUTO_PAUSE_S", "LINE_DROP_GRACE_S", "FLOOR_SHARE", "FLOOR_BAD_S", "FLOOR_MIN_BACKLOG_B", "FLOOR_WAIT_MS", "BLOAT_MS", "MILD_MS",
                  "CLEAR_MS", "INTENT_LANE",
                  "START_FRACTION", "CEILING_FRACTION", "VERIFY_BUSY_LOAD", "SLOWER_BUSY_TICKS", "SLOWER_HOLD_S",
                  "MIN_OF_START", "RECOVER_STEP", "RECOVER_AFTER_CUT_S"]

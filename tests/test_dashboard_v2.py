@@ -401,6 +401,37 @@ class ControllerLedgerTests(unittest.TestCase):
         c.drop_priority(time.time(), "intent guard: x", "receipt text")
         self.assertEqual(c.ledger.snapshot()["entries"][0]["state"], "switched_off")
 
+    def _guard_run(self, slower_ago):
+        """Automatic protection on, the lane drops 5% of its packets in every 5 s check; the line got slower
+        slower_ago seconds before the first check. Returns the controller after 3 checks."""
+        c = fake_ctl()
+        c.guard = None
+        for d in c.dirs.values():
+            d.slower_t = -1e9
+        now = time.time()
+        c.dirs["down"].slower_t = now - slower_ago
+        c.auto = [{"host": "10.42.0.54", "proto": 17, "port": 54910, "label": "interactive"}]
+        counts = iter([(1000, 0), (1950, 50), (2900, 100), (3850, 150)])
+        c.lane_counters = lambda: next(counts)
+        for k in range(4):
+            c.intent_guard(now + 5.0 * k)
+        return c
+
+    def test_guard_keeps_protection_right_after_a_line_drop(self):
+        c = self._guard_run(slower_ago=2.0)             # 3 checks within 30 s of the drop: lane loss = the line
+        self.assertTrue(c.auto)
+        self.assertTrue(any(d["event"] == "guard_hold" for d in c.decisions))
+        self.assertLess(c.auto_pause_until, time.time())
+
+    def test_guard_still_switches_off_without_a_line_drop(self):
+        c = self._guard_run(slower_ago=600.0)
+        self.assertEqual(c.auto, [])
+        self.assertTrue(any("SWITCHED OFF" in (d.get("receipt") or "") for d in c.decisions))
+
+    def test_guard_switches_off_once_the_grace_is_over(self):
+        c = self._guard_run(slower_ago=25.0)            # grace ends at the 2nd check: two lossy checks after it
+        self.assertEqual(c.auto, [])
+
     def test_client_probe_attributed_by_source_address(self):
         c = fake_ctl()
         code, _ = c.api_client_probe("8.8.8.8", {})

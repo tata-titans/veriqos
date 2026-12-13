@@ -66,6 +66,13 @@ two runs with a fresh Xbox session each; the report joins runs given together
 - **Watch items (not scored):** VeriQoS's limit back to >= 30 Mbit/s within 10 s of the line returning to 50;
   whether the intent guard switches the games' automatic protection off in the slow minute (lane loss); the
   phase-7 "not our queue" autorate stall after a probe coincides with a drop (seen 12 Dec, not fixed here).
+- **Change 13 Dec 2026 (after cg50-10a and the 13 Dec run):** the guard switched the games' protection off
+  ~17 s into the drop (lane loss 3-6%: the game stream briefly bigger than the 10 Mbit/s line) and the 60 s pause
+  covered the rest of the slow minute (cg50-10a round 2: game in the fast lane 49-56% of the ML phase, vs 100% in
+  round 1). Now, for 30 s after a "line slower" cut (`LINE_DROP_GRACE_S`), lane loss neither switches protection
+  off nor rolls back a new protection; after that the guard works as before. The page now counts a game as
+  detected when it is called real-time ("game" or "video call": both get the fast lane) and shows the time in the
+  fast lane during VeriQoS + ML. Runs before this change are not re-scored.
 
 ## Lab check (EMULATED, 12 Dec 2026)
 `sudo tools/cg2_lab_check.sh /tmp/cg2out` (or `tools/userns.sh tools/cg2_lab_check.sh ...`): namespace lab, the

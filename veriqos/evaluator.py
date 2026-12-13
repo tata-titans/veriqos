@@ -152,15 +152,22 @@ TESTS = [
                     "The line's speed changes at fixed seconds (netem), the same in every round and setup.",
                     "Queue numbers cover the slow part (30-60 s): that is where a normal router's buffer fills."]},
      "real": {
-         "preset": "ev_drop", "setups": ["off", "auto"], "optional": ["prio", "cake"], "rounds": 3, "phase_s": 180,
-         "settle_s": 30, "steps": "0:20,60:3,120:20", "allow_real_line": False, "fixed": "17,3",
+         "preset": "ev_drop", "setups": ["off", "auto"], "optional": ["prio", "cake"], "rounds": 3, "phase_s": 210,
+         "settle_s": 30, "steps": "0:50,90:10,150:50", "allow_real_line": False, "fixed": "42.5,5",
+         # 13 Dec (Abhi): the call laptop also runs the download. Its /test page starts the download by itself
+         # dl_at_s into every phase and stops it at the phase's end, so each phase shows call alone -> download
+         # -> line drop -> line back, and what VeriQoS changed in each part.
+         "dl_at_s": 30,
+         "events": [[30, "download starts"], [90, "line 50 -> 10"], [150, "line back to 50"]],
          "roles": [{"role": "call", "label": "Call laptop", "need": True,
                     "do": "Join a Meet or Teams call with someone who is NOT on this Wi-Fi. Open /test, tap Call. "
-                          "Open chrome://webrtc-internals before joining."},
-                   {"role": "bulk", "label": "Download device", "need": True,
-                    "do": "Open /test, tap Download, then Start download."}],
+                          "Open chrome://webrtc-internals before joining. Turn QUIC off "
+                          "(chrome://flags/#enable-quic = Disabled) if you add Prioritise my call."},
+                   {"role": "bulk", "label": "Download device", "need": False, "same_as": "call",
+                    "do": "Default: the call laptop itself (its /test page starts and stops the download). Or pick "
+                          "another device: open /test there, tap Download, then Start download."}],
          "metrics": [M("call_p95_slow", "Call laptop: delay p95 while the line is slow", "ms", "lower", 0),
-                     M("call_p95_before", "Call laptop: delay p95 before the drop", "ms", "lower", 0),
+                     M("call_p95_before", "Call laptop: delay p95 before the drop (download running)", "ms", "lower", 0),
                      M("call_med_slow", "Call laptop: delay median while slow", "ms", "lower", 0),
                      M("call_loss_slow", "Call laptop: requests failed while slow", "%", "lower", 1),
                      M("dl_slow", "Download while slow (gateway-seen)", "Mbit/s", "higher", 2),
@@ -174,12 +181,13 @@ TESTS = [
          "rule": "PASS if VeriQoS's call-laptop delay p95 while the line is slow is lower than the normal router's "
                  "in at least n-1 of n rounds (n >= 2), while the download after the line returns keeps at least "
                  "75% of the normal router's speed.",
-         "record": ["Turn the emulated line on first (gateway terminal): sudo tools/wan_cap.sh on 20. The phone line "
-                    "cannot reach 100 Mbit/s, so the brief's 100 -> 20 is scaled to 20 -> 3 -> 20 Mbit/s.",
-                    "Every phase the gateway steps the line: 20 Mbit/s, 3 Mbit/s from 60 s, 20 again from 120 s.",
-                    "VeriQoS's lowest limit must be below 3 Mbit/s (config: min_down_mbit about 1, floor_of_start "
-                    "0.05); Start checks it.",
-                    "Start the call and the download before pressing Start. Upload the WebRTC dump at the end (/test)."]}},
+         "record": ["Turn the emulated line on first (gateway terminal): sudo tools/wan_cap.sh on 50. The brief's "
+                    "100 -> 20 is run as 50 -> 10 -> 50 Mbit/s: the same 5x drop, well inside what the phone line carries.",
+                    "Every phase (3.5 min): call alone; 30 s: the download starts on the call laptop; 90 s: the line "
+                    "drops to 10 Mbit/s; 150 s: back to 50; the download stops at the phase's end.",
+                    "Gateway config: plan_down_mbit 50, min_down_mbit about 1, floor_of_start 0.05; Start checks it.",
+                    "Start the call before pressing Start and keep the call laptop's /test page open (Call tapped). "
+                    "Upload the WebRTC dump at the end (/test)."]}},
 
     {"id": "t3", "n": 3, "title": "Three TVs stream while a game needs low lag",
      "brief": "Three televisions stream video while a gaming device requires low latency; the system balances "
@@ -210,37 +218,59 @@ TESTS = [
                     "TVs and a download PC (each its own address), runs the story, removes it.",
                     "TVs fetch real chunks over TCP; the game is UDP packets 60 times a second, both ways."]},
      "real": {
-         "preset": "ev_home", "setups": ["off", "auto"], "optional": ["prio"], "rounds": 3, "phase_s": 150,
-         "settle_s": 30, "cap": 10, "allow_real_line": True,
-         "roles": [{"role": "call", "label": "Delay meter (stands in for the game)", "need": True,
-                    "do": "A laptop or phone with /test open, tapped Call (no call needed). It measures the delay "
-                          "a game would feel. Keep the screen on."},
-                   {"role": "stream", "label": "TV 1 (YouTube)", "need": True,
+         # 13 Dec 2026 (Abhi): the real game replaces the delay meter: a cloud game laptop scored on the game's own
+         # lag and frozen picture (its WebRTC dump), three 4K TVs and a download load a 50 Mbit/s line, and plain
+         # CAKE gets its own column. Only the game laptop and one device that loads the line are required: the
+         # rest are recommended, and the results say which devices took part.
+         "preset": "ev_home", "setups": ["off", "cake", "auto"], "optional": ["prio"], "rounds": 3, "phase_s": 150,
+         "settle_s": 30, "cap": 50, "allow_real_line": True, "fixed": "42.5,5",
+         "need_any": ["stream", "stream2", "stream3", "bulk"],
+         "roles": [{"role": "call", "label": "Cloud game laptop", "need": True,
+                    "do": "Play an Xbox Cloud Gaming (or GeForce NOW) game in Chrome. Open chrome://webrtc-internals "
+                          "BEFORE starting the game. Open /test in a second window side by side (not a hidden tab) "
+                          "and tap Call. Turn QUIC off (chrome://flags/#enable-quic) if you add Prioritise my call."},
+                   {"role": "stream", "label": "TV 1 (YouTube)", "need": False, "recommended": True,
                     "do": "Play a 4K YouTube video. Open /test, tap YouTube."},
-                   {"role": "stream2", "label": "TV 2 (YouTube)", "need": False,
+                   {"role": "stream2", "label": "TV 2 (YouTube)", "need": False, "recommended": True,
                     "do": "Play a 4K YouTube video. Open /test, tap YouTube 2."},
-                   {"role": "stream3", "label": "TV 3 (YouTube)", "need": False,
+                   {"role": "stream3", "label": "TV 3 (YouTube)", "need": False, "recommended": True,
                     "do": "Play a 4K YouTube video. Open /test, tap YouTube 3."},
-                   {"role": "game", "label": "Game phone", "need": False,
-                    "do": "Play an online game (e.g. a Clash Royale match). Optional: rate the lag on /test."},
-                   {"role": "bulk", "label": "Download device", "need": False,
-                    "do": "Open /test, tap Download, then Start download."}],
-         "metrics": [M("meter_p95", "Delay meter: delay to the internet, p95", "ms", "lower", 0),
-                     M("meter_med", "Delay meter: delay, median", "ms", "lower", 0),
-                     M("meter_jitter", "Delay meter: jitter", "ms", "lower", 1),
-                     M("meter_loss", "Delay meter: requests failed", "%", "lower", 1),
-                     M("yt_fair", "YouTube fairness (Jain over the TVs, 1.0 = equal)", "", "higher", 2,
-                       "gateway-seen download of each TV; needs 2+ TVs"),
-                     M("yt_min", "Slowest TV (gateway-seen)", "Mbit/s", "higher", 2),
-                     M("dl_mbit", "Download device speed (gateway-seen)", "Mbit/s", "higher", 1), Q_LINE, Q_CAKE],
-         "primary": ["meter_p95"], "guard": {"key": "yt_min", "ratio": 0.75},
-         "rule": "PASS if VeriQoS's delay-meter p95 is lower than the normal router's in at least n-1 of n rounds "
-                 "(n >= 2), while the slowest TV keeps at least 75% of its speed under the normal router.",
-         "record": ["Turn the emulated cap on first: sudo tools/wan_cap.sh on 10 (so three TVs, a game and a "
-                    "download really compete), or pick 'Real line, no cap'.",
-                    "Start the videos, the game and the download before pressing Start.",
-                    "A phone running a game cannot measure in the browser at the same time, so a separate 'delay "
-                    "meter' device measures the lag a game would feel; the game phone's own lag can be rated on /test."]}},
+                   {"role": "bulk", "label": "Download device", "need": False, "recommended": True,
+                    "do": "Open /test, tap Download, then Start download. Keep the tab open."},
+                   {"role": "game", "label": "Game phone (extra, not scored)", "need": False,
+                    "do": "Play an online game (e.g. a Clash Royale match). It adds real game traffic; its lag is "
+                          "not measured."}],
+         "metrics": [M("game_rtt", "Game lag (the game's own round trip, WebRTC), typical", "ms", "lower", 0,
+                       "from the game laptop's WebRTC dump; appears after the upload"),
+                     M("game_rtt_p95", "Game lag at its worst moments (WebRTC, slowest 5%)", "ms", "lower", 0,
+                       "after the dump upload"),
+                     M("game_freeze", "Game picture frozen (WebRTC)", "s", "lower", 1, "after the dump upload"),
+                     M("game_kbps", "Game video received (WebRTC)", "kbit/s", "higher", 0, "after the dump upload"),
+                     M("game_probe", "Game laptop: delay to the internet, typical (browser check)", "ms", "lower", 0,
+                       "small HTTPS requests from the /test window; live, before any upload"),
+                     M("tv1", "TV 1 speed (gateway-seen)", "Mbit/s", "higher", 1),
+                     M("tv2", "TV 2 speed (gateway-seen)", "Mbit/s", "higher", 1),
+                     M("tv3", "TV 3 speed (gateway-seen)", "Mbit/s", "higher", 1),
+                     M("yt_fair", "TVs share fairly (1.0 = equal)", "", "higher", 2, "Jain index over the TVs; needs 2+ TVs"),
+                     M("yt_min", "Slowest TV (gateway-seen)", "Mbit/s", "higher", 1),
+                     M("dl_mbit", "Download speed, average (gateway-seen)", "Mbit/s", "higher", 1),
+                     M("dl_min", "Download at its slowest moment", "Mbit/s", "higher", 2,
+                       "above 0 = the download was never starved"),
+                     Q_LINE, Q_CAKE],
+         "primary": ["game_rtt"], "also_vs": "cake",
+         "guard": [{"key": "yt_min", "ratio": 0.75}, {"key": "dl_min", "above": 0.0}],
+         "rule": "PASS if VeriQoS's game lag (the game's own WebRTC round trip) is lower than the normal router's in "
+                 "at least n-1 of n rounds (n >= 2), while the slowest TV keeps at least 75% of its speed under the "
+                 "normal router and the download never stops. Plain CAKE is shown beside both for comparison. A "
+                 "device that was not in the test is left out of the rule.",
+         "record": ["Turn the emulated cap on first (gateway terminal): sudo tools/wan_cap.sh on 50. At 50 Mbit/s three "
+                    "4K TVs, the game and a download really compete, and the phone line can always carry it.",
+                    "Gateway config: plan_down_mbit 50 (plain CAKE uses 42.5/5, 85% of the line).",
+                    "Required: the cloud game laptop and at least one TV or the download. Recommended: all three TVs "
+                    "and the download. The game phone is an extra and is not scored.",
+                    "Start the game, the videos and the download BEFORE pressing Start; keep them running.",
+                    "At the end, on the game laptop: chrome://webrtc-internals -> Create dump -> Download, then upload "
+                    "it on /test (Results). The game's lag and frozen picture then appear in the rounds below."]}},
 ]
 TEST_BY_ID = {t["id"]: t for t in TESTS}
 
@@ -445,7 +475,15 @@ def _http(rows, t0, t1):
             if x["kind"] == "http" and t0 <= x["t"] < t1 and not x["lost"]]
 
 
+def _dl_role(run):
+    """The device whose download is measured: "bulk", or the call laptop when it runs the download itself."""
+    st = run["setup"]
+    return "call" if st.get("same_device") and "bulk" not in (st.get("roles") or {}) else "bulk"
+
+
 def _samples_role(run, role, ph, t0, t1, key="down_mbit"):
+    if role == "bulk":
+        role = _dl_role(run)
     v = [((s.get("roles") or {}).get(role) or {}).get(key) for s in run["samples"]
          if s.get("phase") == ph["phase"] and t0 <= s["t"] < t1]
     v = [x for x in v if x is not None]
@@ -490,12 +528,16 @@ def real_metrics(test_id, run, ph, R):
         if "after" in win:
             out["dl_after"] = _samples_role(run, "bulk", ph, *win["after"])
     elif test_id == "t3":
-        tvs = [m.get(f"{r}.gw_down_mean_mbit") for r in ("stream", "stream2", "stream3")]
-        tvs = [x for x in tvs if x is not None]
-        out = {"meter_p95": m.get("call.http_p95_ms"), "meter_med": m.get("call.http_med_ms"),
-               "meter_jitter": _jitter(_http(calls, t0, t1)), "meter_loss": m.get("call.http_loss_pct"),
-               "yt_fair": _jain(tvs), "yt_min": min(tvs) if tvs else None, "dl_mbit": m.get("bulk.gw_down_mean_mbit"),
-               "q_line": _lineq_p95(run, ph, t0, t1), "q_cake": q_cake}
+        tv = {k: m.get(f"{r}.gw_down_mean_mbit") for k, r in (("tv1", "stream"), ("tv2", "stream2"), ("tv3", "stream3"))}
+        tvs = [x for x in tv.values() if x is not None]
+        dl = [((s.get("roles") or {}).get("bulk") or {}).get("down_mbit") for s in run["samples"]
+              if s.get("phase") == ph["phase"] and t0 <= s["t"] < t1]
+        dl = [x for x in dl if x is not None]
+        out = dict(tv, game_rtt=m.get("call.webrtc_rtt_ms"), game_rtt_p95=m.get("call.webrtc_rtt_p95_ms"),
+                   game_freeze=m.get("call.webrtc_video_freeze_s"), game_kbps=m.get("call.webrtc_video_kbps"),
+                   game_probe=m.get("call.http_med_ms"), yt_fair=_jain(tvs) if len(tvs) >= 2 else None,
+                   yt_min=min(tvs) if tvs else None, dl_mbit=m.get("bulk.gw_down_mean_mbit"),
+                   dl_min=min(dl) if dl else None, q_line=_lineq_p95(run, ph, t0, t1), q_cake=q_cake)
     return _round(out)
 
 
@@ -506,12 +548,71 @@ def real_series(run, ph, t_end=None):
     t1 = t_end or ph.get("t_end") or (t0 + 3600)
     calls = [(x["t"] - t0, x["value"]) for x in _probe_rows(run, "call")
              if x["kind"] == "http" and t0 <= x["t"] < t1 and not x["lost"]]
-    bulk = [(s["t"] - t0, ((s.get("roles") or {}).get("bulk") or {}).get("down_mbit")) for s in run["samples"]
+    dl = _dl_role(run)
+    bulk = [(s["t"] - t0, ((s.get("roles") or {}).get(dl) or {}).get("down_mbit")) for s in run["samples"]
             if s.get("phase") == ph["phase"]]
     lq = [(row["t"] - t0, row["backlog_b"] * 8 / (row["line"] * 1e6) * 1000) for row in run["lineq"].get(ph["phase"], [])
           if row.get("backlog_b") is not None and row.get("line")]
     return {"delay": _bins(calls, 2.0), "mbit": _bins(bulk, 2.0, statistics.mean), "q_line": _bins(lq, 2.0, max),
             "q_cake": [], "game": []}
+
+
+NOTABLE = ("line slower", "not draining", "did not lower", "restored", "line delivers more", "recover", "jump")
+
+
+def real_timeline(rundir, ph, events, run=None):
+    """What VeriQoS changed in one REAL phase, part by part: events = [[second, "what happens"], ...] split the
+    phase (e.g. call alone | download running | line slow | line back). Per part: the download limit at its start
+    and end, how many changes, the notable ones (cuts for a slower line, restores, jumps) and every priority
+    change (on, kept, rolled back, switched off). From the run's metrics_NN_arm.json and priority_NN_arm.json.
+    With `run` (intent_ab_report.load_run) each part also gets the call laptop's typical delay (median of its HTTP
+    probes, ms) and the download speed (gateway-seen, Mbit/s), so the normal router's column reads the same way."""
+    tag = f"{ph['phase']:02d}_{ph['arm']}"
+    t0, t1 = ph["t_switch"], ph.get("t_end") or (ph["t_switch"] + 3600)
+    try:
+        with open(os.path.join(rundir, f"metrics_{tag}.json")) as f:
+            pts = (json.load(f) or {}).get("points") or []
+    except (OSError, ValueError):
+        pts = []
+    try:
+        with open(os.path.join(rundir, f"priority_{tag}.json")) as f:
+            entries = (json.load(f) or {}).get("entries") or []
+    except (OSError, ValueError):
+        entries = []
+    lim = [(p["t"] - t0, (p.get("limit_mbit") or {}).get("down")) for p in pts if t0 <= p.get("t", 0) <= t1]
+    changes = []
+    for p in pts:
+        lc = (p.get("limit_change") or {}).get("down")
+        if lc and t0 <= p.get("t", 0) <= t1:
+            changes.append((p["t"] - t0, str(lc.get("trigger") or "").replace("autorate: ", ""), lc.get("from"), lc.get("to")))
+    prio = []
+    words = {"kept": "priority ON (checked, kept)", "rolled_back": "priority rolled back by the self-check",
+             "switched_off": "priority switched OFF by a guard", "released": "priority released", "expired": "priority expired"}
+    for e in entries:
+        who = "the call (automatic)" if e.get("source") == "auto" else "the call (Prioritise my call)"
+        for stg in e.get("stages") or []:
+            if stg.get("stage") in words and t0 <= stg.get("t", 0) <= t1:
+                prio.append((stg["t"] - t0, f"{words[stg['stage']]}: {who}"))
+    bounds = [[0, "start of the phase"]] + [list(x) for x in events if 0 < x[0] < t1 - t0]
+    out = []
+    for i, (a, what) in enumerate(bounds):
+        b = bounds[i + 1][0] if i + 1 < len(bounds) else t1 - t0
+        inside = [x for x in lim if a <= x[0] < b and x[1] is not None]
+        ch = [x for x in changes if a <= x[0] < b]
+        notable = [{"s": round(x[0]), "what": x[1]} for x in ch if any(k in x[1] for k in NOTABLE)][:6]
+        part = {"from_s": round(a), "to_s": round(b), "label": what,
+                "limit_start": round(inside[0][1], 1) if inside else None,
+                "limit_end": round(inside[-1][1], 1) if inside else None,
+                "limit_min": round(min(x[1] for x in inside), 1) if inside else None,
+                "n_changes": len(ch), "notable": notable,
+                "priority": [{"s": round(t), "what": w} for t, w in prio if a <= t < b]}
+        if run is not None:
+            d = _http(_probe_rows(run, "call"), t0 + a, t0 + b)
+            dl = _samples_role(run, "bulk", ph, t0 + a, t0 + b)
+            part["call_ms"] = round(statistics.median(d)) if d else None
+            part["dl_mbit"] = round(dl, 1) if dl is not None else None
+        out.append(part)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ rounds -> verdict
@@ -551,8 +652,12 @@ def verdict(test, kind, rounds):
         ok = ok and cmp_n == n and wins >= need
         lines.append(f"{mt['label']}: VeriQoS better in {wins} of {cmp_n} round{'s' if cmp_n != 1 else ''}"
                      + ("" if cmp_n == n else f" ({n - cmp_n} without a number)"))
-    g = spec.get("guard")
-    if g:
+    awaiting = False
+    if any("dump" in (better[k].get("note") or "") for k in spec["primary"]) and \
+            all(_num(rounds[r][x]["metrics"].get(k)) is None for k in spec["primary"] for r in full for x in (base, ours)):
+        awaiting = True        # the primary number comes from a WebRTC dump that is not uploaded yet
+    guards = spec.get("guard") or []
+    for g in (guards if isinstance(guards, list) else [guards]):
         mt = better[g["key"]]
         held = cmp_n = 0
         for r in full:
@@ -561,11 +666,32 @@ def verdict(test, kind, rounds):
                 continue
             cmp_n += 1
             held += (o >= g["ratio"] * b) if "ratio" in g else (o > g["above"])
-        ok = ok and cmp_n == n and held >= need
         what = (f"at least {g['ratio'] * 100:.0f}% of the normal router's" if "ratio" in g else f"above {g['above']:g}")
+        if cmp_n == 0 and spec.get("need_any"):     # that device was not in the test: left out of the rule
+            lines.append(f"Guardrail, {mt['label'].lower()}: not measured (device not in the test), left out")
+            continue
+        ok = ok and cmp_n == n and held >= need
         lines.append(f"Guardrail, {mt['label'].lower()} {what}: held in {held} of {cmp_n}")
+    vs = spec.get("also_vs")
+    if vs:                     # shown for comparison; not part of the pass rule
+        for k in spec["primary"]:
+            mt = better[k]
+            wins = cmp_n = 0
+            for r in full:
+                c, o = (_num(((rounds[r].get(vs) or {}).get("metrics") or {}).get(k)),
+                        _num(rounds[r][ours]["metrics"].get(k)))
+                if c is None or o is None:
+                    continue
+                cmp_n += 1
+                wins += (o < c) if mt["better"] == "lower" else (o > c)
+            if cmp_n:
+                lines.append(f"For comparison, VeriQoS vs {REAL_SETUPS.get(vs, vs).lower()}: "
+                             f"{mt['label'].lower()} better in {wins} of {cmp_n}")
     status = ("PASS" if ok else "NOT MET")
-    if kind == "real" and n < 2:
+    if awaiting:
+        status = "WAITING FOR THE DUMP"
+        lines.append("Upload the game laptop's WebRTC dump on /test (Results): the game's lag is the pass rule's number.")
+    elif kind == "real" and n < 2:
         status = "INDICATIVE"
         lines.append("Only 1 complete round: the rule needs 2 or more on a real line.")
     return {"status": status, "rounds": n, "need": need, "lines": lines}
@@ -762,6 +888,8 @@ class RealJob:
             try:
                 cell = {"state": "done", "metrics": real_metrics(self.rec["test"], r, p, self.R),
                         "series": real_series(r, p), "phase": p["phase"]}
+                if self.test["real"].get("events"):
+                    cell["timeline"] = real_timeline(self.rec["dir"], p, self.rec.get("events") or [], r)
             except Exception as e:                        # noqa: BLE001
                 cell = {"state": "error", "error": f"{type(e).__name__}: {e}"[:200]}
             self.done.add(p["phase"])
@@ -962,6 +1090,21 @@ class Evaluator:
         for role in [r["role"] for r in spec["roles"] if r["need"]]:
             if not ab["devices"].get(role):
                 return 400, {"error": f"pick the {next(r['label'] for r in spec['roles'] if r['role'] == role)}"}
+        if spec.get("need_any") and not any(ab["devices"].get(r) for r in spec["need_any"]):
+            return 400, {"error": "pick at least one of: " + ", ".join(
+                r["label"] for r in spec["roles"] if r["role"] in spec["need_any"]) + " (something must load the line)"}
+        one = False
+        for r in spec["roles"]:          # "same as the call laptop": that device runs this part itself
+            same = r.get("same_as")
+            if same and ab["devices"].get(r["role"], "same") in ("same", "", ab["devices"].get(same)):
+                ab["devices"].pop(r["role"], None)
+                ab["names"].pop(r["role"], None)
+                one = True
+        if one:
+            ab["same_device"] = True
+            ab["activities"] = ["download"]
+            ab["dl_at_s"] = int(spec.get("dl_at_s") or 0)
+        rec["events"] = [e for e in (spec.get("events") or []) if one or "download" not in e[1]]
         if spec.get("steps"):
             ab["line_steps"] = spec["steps"]
             ab["line"] = f"emulated line stepping {spec['steps']} (wan_cap.sh)"
@@ -985,7 +1128,13 @@ class Evaluator:
         rec["labels"] = ["REAL", "Real devices on the gateway's Wi-Fi, real internet",
                          ab["line"].replace("wan_cap.sh", "line cap EMULATED with tools/wan_cap.sh")]
         rec["options"] = {"line": ab["line"], "phase_s": ab["phase_s"], "settle_s": ab["settle_s"],
-                          "devices": ab["devices"]}
+                          "devices": ab["devices"], "one_device": one}
+        took = [r["label"] for r in spec["roles"] if ab["devices"].get(r["role"])]
+        left = [r["label"] for r in spec["roles"] if not ab["devices"].get(r["role"]) and not r.get("same_as")]
+        rec["labels"].append("Devices in this test: " + ", ".join(took) + (" (not in it: " + ", ".join(left) + ")" if left else ""))
+        if one:
+            rec["labels"].append("Call and download on the same laptop; the download starts "
+                                 f"{ab['dl_at_s']} s into every phase")
         rec["est_min"] = rep.get("minutes")
         rec["state"] = "running"
         with self.lock:
@@ -1018,7 +1167,7 @@ class Evaluator:
     def view(self, rec, live=None):
         v = {k: rec.get(k) for k in ("id", "test", "n", "title", "kind", "setups", "names", "rounds_n", "created",
                                      "ended", "state", "error", "rounds", "overall", "verdict", "rule", "labels",
-                                     "options", "est_min", "report_error", "command")}
+                                     "options", "est_min", "report_error", "command", "events")}
         v["files"] = [f for f in FILES if rec.get("dir") and os.path.exists(os.path.join(rec["dir"], f))]
         if live is not None:
             v["live"] = live
