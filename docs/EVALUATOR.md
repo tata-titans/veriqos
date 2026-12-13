@@ -8,7 +8,7 @@ router** (left column) with **VeriQoS** (right column). Plain CAKE can be added 
 |---|---|---|---|
 | 1 | A large download starts during a video conference | `call_dl`: steady 100/20 Mbit/s line, call + 2.5 Mbit/s video, 8-stream download from 10 s (60 s per run) | call laptop (Meet/Teams) + download device, line capped at 10 Mbit/s with `wan_cap.sh` (or the real line) |
 | 2 | WAN drops from 100 to 20 Mbit/s | `drop`: 100 → 20 Mbit/s at 30 s, back at 60 s, call + 8-stream download (80 s) | ONE call laptop that also runs the download (it starts 30 s into each phase), emulated line 50 → 10 → 50 Mbit/s: the brief's 5× drop at a speed the phone line can carry (see below) |
-| 3 | Three TVs stream while a game needs low lag | `household`: call, game, 3 TVs (3 Mbit/s chunks), PC download, 100 → 20 → 100 (80 s) | cloud game laptop (scored on its own WebRTC lag) + up to 3 4K YouTube TVs + a download (recommended) + an unscored game phone, line capped at 50 Mbit/s; normal router, plain CAKE and VeriQoS |
+| 3 | Three TVs stream while a game needs low lag | `household`: call, game, 3 TVs (3 Mbit/s chunks), PC download, 100 → 20 → 100 (80 s) | cloud game laptop (scored on its own WebRTC lag) + up to 3 4K YouTube TVs, a download and a Clash Royale phone (recommended; each scored when present), line capped at 50 Mbit/s; normal router, plain CAKE and VeriQoS |
 
 **LAB** = emulated line and scripted traffic in Linux network namespaces (`lab.sh`, `run_experiment.py`). Every LAB
 number is labelled EMULATED: the ISP line is netem (10 ms each way, 1000-packet modem buffer).
@@ -99,12 +99,18 @@ every priority change (kept, rolled back, switched off). Read from the run's `me
   50, and the phone line can always carry it. Gateway config `plan_down_mbit 50`; plain CAKE uses 42.5/5.
 * Setups: normal router, plain CAKE (fixed 42.5/5) and VeriQoS; "VeriQoS + Prioritise my call" is optional.
 * Devices: the **cloud game laptop** is required (Xbox Cloud or GeForce NOW in Chrome, `chrome://webrtc-internals`
-  open before the game, `/test` in a second visible window, tapped Call). At least one TV or the download must load
-  the line. TV 1-3 and the download are recommended, the game phone is an unscored extra. The result card lists
-  which devices took part; metrics of missing devices show "–".
-* Numbers: the game's lag (typical and worst moments) and frozen picture from the uploaded WebRTC dump, the game
-  laptop's browser check (live), each TV's speed, TV fairness, the slowest TV, and the download's average and its
-  slowest moment (above 0 = never starved).
+  open before the game, `/test` in a second visible window, tapped Call), plus at least one other device. TV 1-3, the
+  download and the game phone are recommended. Every device that takes part is scored; the result card lists them,
+  and a missing device's numbers show "–" and are left out of the rule.
+* Numbers: the game's lag (typical and worst moments) and frozen picture from the WebRTC dump; the game phone's lag
+  as the player felt it (1 none to 5 unplayable, tapped in the live box during each phase; not blind) and its
+  traffic; each TV's speed, TV fairness and the slowest TV; the download's average and its slowest moment.
+* During the test the live box shows every device's numbers right now (last ~10 s) next to the charts, and each
+  finished phase fills its column in the round card, so the setups can be compared as the test runs.
+* After the test, upload the game laptop's dump on the result card itself ("Upload the cloud game laptop's WebRTC
+  dump"). Only that laptop has one: YouTube, a phone game app and downloads do not use WebRTC.
+* Rule: in n − 1 of n rounds, VeriQoS's cloud game lag is lower than the normal router's and the game phone's
+  rating is no worse; the slowest TV keeps 75% and the download never stops.
 
 The REAL runs use the Test page's runner (`veriqos/abtest.py`, `tools/intent_ab.py`). Each run folder
 (`~/veriqos-runs/test-eval-t…`) holds `eval.json` next to the usual files, and the Test page's report
@@ -142,8 +148,8 @@ Pass rules (in `veriqos/evaluator.py`, shown on every card):
   behaviour, not a home's exact figures. A VM's timers add a few ms of noise: compare setups within a run, not
   against another machine.
 * REAL tests ran on our devices, our gateway and one phone line. Another home will give other numbers.
-* In REAL test 3 the game phone (e.g. Clash Royale) cannot report its own lag, so it only adds traffic; the cloud
-  game laptop is the scored game. Cloud games adapt their picture to the line, so a bad setup can show as lower
+* In REAL test 3 the game phone (e.g. Clash Royale) cannot report its own lag, so its lag is the player's own
+  rating (subjective, not blind); the cloud game laptop's lag is measured. Cloud games adapt their picture to the line, so a bad setup can show as lower
   bitrate or frozen picture rather than only as lag.
 * The Evaluator's own server (`evaluate.sh`) has no login and runs as root to build the namespaces. Use it on a
   test machine or VM.

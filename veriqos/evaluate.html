@@ -128,12 +128,20 @@ header a.back { font-weight: 600; text-decoration: none; }
         <div class="chart"><div class="ttl"><span>Queue delay</span><b id="c3-now">–</b></div><canvas id="c3"></canvas></div>
       </div>
       <div class="legend" id="l-legend"></div>
+      <div class="small" id="l-now"></div>
+      <div class="small" id="l-rate" hidden></div>
       <div class="small" id="l-sees" hidden></div>
     </div>
     <div id="verdict"></div>
     <div id="overall"></div>
     <div id="round-cards"></div>
     <div id="report"></div>
+    <div id="up-box" class="small" hidden style="margin-top:10px">
+      <b id="up-title">Upload the WebRTC dump</b>
+      <div class="muted" id="up-help"></div>
+      <div class="btns" style="margin-top:6px"><input type="file" id="up-file" accept=".txt,.json,.gz,application/json">
+        <button class="act" id="up-go">Upload</button> <span id="up-msg"></span></div>
+    </div>
   </section>
 
   <!-- 3. saved runs -->
@@ -380,6 +388,33 @@ function drawSees() {
   const html = '<b>VeriQoS sees, live:</b> ' + Object.entries(devs).map(([role, ip]) => esc(ROLE_NAME[role] || role) + ' ' + seesHtml(ip, role)).join(' &nbsp; ');
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
+// REAL: every device's numbers right now (last ~10 s), and the game phone's lag rating for this phase.
+function drawNow(rec, lv, t) {
+  const now = rec.kind === 'real' ? lv.now : null, devs = (rec.options && rec.options.devices) || {};
+  const label = role => ((t.real.roles || []).find(r => r.role === role) || {}).label || role;
+  let h = '';
+  if (now && Object.keys(now).length) {
+    h = '<b>Right now, ' + esc(rec.names[lv.setup] || lv.setup) + ':</b> ' + Object.keys(devs).filter(r => now[r]).map(r =>
+      esc(label(r)) + ' ' + (now[r].delay_ms != null ? now[r].delay_ms + ' ms, ' : '') +
+      (now[r].mbit != null ? (now[r].mbit < 1 ? Math.round(now[r].mbit * 1000) + ' kbit/s' : now[r].mbit.toFixed(1) + ' Mbit/s') : '')).join(' · ');
+  }
+  if ($('l-now').dataset.html !== h) { $('l-now').innerHTML = h; $('l-now').dataset.html = h; }
+  const rate = $('l-rate'), want = rec.kind === 'real' && rec.test === 't3' && devs.game && lv.phase_n;
+  rate.hidden = !want;
+  if (!want) return;
+  const cur = lv.rating || '';
+  const rh = '<b>Game phone, ask the player: how is the lag right now?</b> (1 none – 5 unplayable; the last tap of a phase counts) ' +
+    '<span class="seg">' + ['1', '2', '3', '4', '5'].map(v => '<button type="button" data-v="' + v + '"' + (cur === v ? ' class="on"' : '') + '>' + v + '</button>').join('') + '</span>' +
+    ' <span class="muted" id="l-rate-msg">' + (cur ? 'Saved ' + cur + ' for this phase.' : 'Not rated yet this phase.') + '</span>';
+  if (rate.dataset.html === rh + lv.phase_n) return;
+  rate.innerHTML = rh; rate.dataset.html = rh + lv.phase_n;
+  rate.querySelectorAll('button[data-v]').forEach(b => b.onclick = async () => {
+    try { await post('/abtest/rate', {phase: lv.phase_n, game_lag_1to5: b.dataset.v});
+      rate.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      $('l-rate-msg').textContent = 'Saved ' + b.dataset.v + ' for this phase.';
+    } catch (e) { $('l-rate-msg').textContent = 'Not saved: ' + e.message; }
+  });
+}
 function drawLive(rec) {
   const lv = rec.live, box = $('live');
   box.hidden = !lv || !lv.round;
@@ -410,6 +445,7 @@ function drawLive(rec) {
   $('c1-now').textContent = d == null ? '–' : Math.round(d) + ' ms';
   $('c2-now').textContent = m == null ? '–' : m.toFixed(1) + ' Mbit/s';
   $('c3-now').textContent = (q1 == null && q2 == null) ? '–' : (q1 != null ? 'line ' + Math.round(q1) : '') + (q2 != null ? (q1 != null ? ' · ' : '') + 'router ' + q2.toFixed(1) : '') + ' ms';
+  drawNow(rec, lv, t);
   $('l-legend').innerHTML = '<span><i style="background:' + col + '"></i>' + esc(name) + ' (now)</span>' +
     ghosts.map(gh => '<span><i style="background:' + COLORS[gh.s] + ';opacity:.5"></i>' + esc(rec.names[gh.s]) + ' (finished)</span>').join('') +
     '<span>Queue: solid = line buffer, dashed = router (CAKE)</span>';
@@ -520,10 +556,37 @@ function drawReport(rec) {
     if (fig) h += '<img class="fig" alt="Median over all rounds, every setup" src="/eval/file?' + q + '&name=' + fig + '">';
     if (rec.report_error) h += '<p class="small warn">Report: ' + esc(rec.report_error) + '</p>';
     if (rec.command) h += '<p class="small muted">Same test from a terminal: <code>' + esc(rec.command) + '</code></p>';
-    if (rec.kind === 'real') h += '<p class="small muted">Upload the call\'s WebRTC dump on <a href="/test">/test</a> (Results): the call\'s own round trip, video and freezes then appear in the rounds above.</p>';
   }
   if ($('report').dataset.html !== h) { $('report').innerHTML = h; $('report').dataset.html = h; }
+  drawUpload(rec);
 }
+// REAL: the call or game laptop's chrome://webrtc-internals dump, straight into this run. Only that laptop has one:
+// YouTube, a phone game app and downloads do not use WebRTC (they are scored on the gateway's numbers).
+let upRec = null;
+function drawUpload(rec) {
+  const box = $('up-box'), show = rec && rec.kind === 'real' && ['done', 'stopped'].includes(rec.state);
+  box.hidden = !show;
+  if (!show) return;
+  upRec = rec;
+  const t = tests.find(x => x.id === rec.test), who = ((t && t.real.roles) || [])[0] || {label: 'Call laptop'};
+  $('up-title').textContent = 'Upload the ' + who.label.toLowerCase() + '\'s WebRTC dump';
+  $('up-help').textContent = 'On the ' + who.label.toLowerCase() + ': chrome://webrtc-internals → Create dump → Download the PeerConnection updates and stats data, then pick that file here. ' +
+    (rec.test === 't3' ? 'Only this laptop has a WebRTC dump: the TVs (YouTube), the game phone app and the download do not use WebRTC, so they are scored on what the gateway sees and the phone player\'s rating.' :
+     'The other devices do not use WebRTC; they are scored on what the gateway sees.');
+}
+$('up-go').onclick = async () => {
+  const f = $('up-file').files[0], msg = $('up-msg');
+  if (!f || !upRec) { msg.className = 'bad'; msg.textContent = 'Choose the dump file first.'; return; }
+  msg.className = 'muted'; msg.textContent = 'Uploading…';
+  try {
+    const r = await fetch('/abtest/upload?role=call&run=' + encodeURIComponent(upRec.id), {method: 'POST', body: f});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(d.error || r.statusText);
+    msg.className = 'ok'; msg.textContent = 'Saved (' + Math.round(d.bytes / 1024) + ' KB). The rounds above now include its numbers.';
+    $('up-file').value = '';
+    setTimeout(() => openRun(upRec.id), 500);
+  } catch (e) { msg.className = 'bad'; msg.textContent = e.message; }
+};
 
 // ------------------------------------------------------------------ 3. saved
 async function loadRuns() {

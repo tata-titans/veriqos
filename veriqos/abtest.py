@@ -562,7 +562,7 @@ class AbTest:
                 players = json.load(f).get("players") or []
         except (OSError, ValueError, AttributeError):
             return None
-        if not players:
+        if not players and not name.startswith("test-eval-"):     # Evaluator REAL runs: the call/game laptop's dump
             return None
         return {"dir": d, "name": name, "state": "done", "players": list(players), "dumps": {}, "past": True}
 
@@ -574,7 +574,7 @@ class AbTest:
         if run_name and not (run and run["name"] == run_name):
             run = self._past_run(run_name)
             if not run:
-                return 404, {"error": "no such cloud game run"}
+                return 404, {"error": "no such test run"}
         if not run:
             return 409, {"error": "no test yet"}
         if run_name and run.get("state") in ("starting", "running"):
