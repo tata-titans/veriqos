@@ -48,7 +48,7 @@ makes the call compete for its own share:
    continuous battles (real-time, UDP 9339), not Clash of Clans.
 4. Open `chrome://webrtc-internals` **before** joining and keep the tab open the whole run; download the dump before
    hanging up and upload it on the Test page.
-5. Blind ratings every phase. Keep "Also record as dataset" on (detection is scored from those recordings once).
+5. Blind ratings every phase. (Until 13 Dec 2026 "Also record as dataset" was on here; tests no longer record dataset sessions.)
 6. 6 rounds x 4 arms x 3 min = 72 min + 30 s warm-up.
 
 ## Very slow line (1 Mbit/s) notes

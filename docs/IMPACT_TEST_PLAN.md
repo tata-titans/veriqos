@@ -101,7 +101,7 @@ commands below, and keeps everything of a run in `~/veriqos-runs/test-<network>-
    dump"; compressed or not both work), and upload it on the page. The report rebuilds with it.
    Then "Download results (.zip)" and `sudo tools/wan_cap.sh off`.
 
-**Also record as dataset (on by default).** The gateway records each role's device once per scored phase as an
+**Also record as dataset (off since 13 Dec 2026: tests no longer record; the Test page hides the box and `POST /abtest/start` records only with `"record": true`).** The gateway records each role's device once per scored phase as an
 ordinary dataset session (same format and folder as the Dataset page; label from the role: call, interactive,
 streaming, bulk; condition "busy"; device names as on the dashboard). One 6-round run gives 18 sessions per device.
 The run folder's `dataset_sessions.csv` lists them (the arm is filled in only when the run is over). Use them in this

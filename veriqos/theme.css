@@ -131,3 +131,13 @@ label.check, #term .phase { font-size: 14px; }
   .tile { padding-right: 14px; }
   .tile[data-ic]::after { display: none; }
 }
+
+/* collapsed sections ("click to open"), shared by every page */
+details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "\25B8"; color: var(--ink2); }
+details.fold[open] > summary::before { content: "\25BE"; }
+details.fold > summary h2 { margin: 0; display: inline; }
+details.fold.card:not([open]) { align-self: start; }
+details.fold > summary .cnt { color: var(--ink2); font-size: 13px; }
+details.fold[open] > summary { margin-bottom: 10px; }

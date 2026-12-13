@@ -135,15 +135,15 @@ header a.back { font-weight: 600; text-decoration: none; }
   </section>
 
   <!-- 3. saved runs -->
-  <section class="card">
-    <h2>Saved results</h2>
-    <p class="small muted" style="margin:-4px 0 8px">Every evaluator run is kept with its raw data. <b>LAB</b> = emulated line and traffic,
+  <details class="card fold" id="saved-box">
+    <summary><h2>Previous results</h2><span class="cnt" id="runs-n"></span><span class="muted small">click to open</span></summary>
+    <p class="small muted" style="margin:0 0 8px">Earlier runs of the test picked above, kept with their raw data. <b>LAB</b> = emulated line and traffic,
       <b>REAL</b> = real devices on the gateway's Wi-Fi and the real internet.</p>
     <div class="tablewrap"><table>
       <thead><tr><th>When</th><th>Test</th><th>Where</th><th>Setups</th><th>Rounds</th><th>Result</th><th></th></tr></thead>
       <tbody id="runs"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
     </table></div>
-  </section>
+  </details>
 </main>
 
 <script>
@@ -497,14 +497,16 @@ function drawReport(rec) {
 async function loadRuns() {
   try {
     const d = await (await fetch('/eval/runs', {cache: 'no-store'})).json();
-    const rows = (d.runs || []).map(r => {
+    const mine = (d.runs || []).filter(r => r.test === pickTest);
+    $('runs-n').textContent = '(' + mine.length + ' for test ' + pickTest.slice(1) + ')';
+    const rows = mine.map(r => {
       const v = r.verdict;
       return '<tr class="' + (viewId === r.id ? 'sel' : '') + '"><td class="small">' + esc(new Date(r.created * 1000).toLocaleString()) + '</td><td>Test ' + r.n + ' · ' + esc(r.title) + '</td>' +
         '<td><span class="tag ' + r.kind + '">' + r.kind.toUpperCase() + '</span></td><td class="small">' + esc(r.setups.map(s => r.names[s]).join(' vs ')) + '</td>' +
         '<td>' + r.rounds_n + '</td><td>' + (v ? '<span class="tag ' + (v.status === 'PASS' ? 'pass' : v.status === 'NOT MET' ? 'fail' : 'ind') + '">' + esc(v.status) + '</span> <span class="small muted">' + v.rounds + ' rounds</span>' : '<span class="muted small">' + esc(r.state) + '</span>') + '</td>' +
         '<td><button class="act" data-open="' + esc(r.id) + '" style="padding:3px 10px">Open</button> <a class="small" href="/eval/zip?id=' + encodeURIComponent(r.id) + '">zip</a></td></tr>';
     }).join('');
-    $('runs').innerHTML = rows || '<tr><td colspan="7" class="muted">No evaluator runs yet</td></tr>';
+    $('runs').innerHTML = rows || '<tr><td colspan="7" class="muted">No runs of this test yet</td></tr>';
     $('runs').querySelectorAll('button[data-open]').forEach(b => b.onclick = () => openRun(b.dataset.open));
   } catch (e) { $('runs').innerHTML = '<tr><td colspan="7" class="muted">Could not load saved results</td></tr>'; }
 }
@@ -518,7 +520,7 @@ async function openRun(id) {
 }
 
 // ------------------------------------------------------------------ loop
-let busy = false, lastState = null;
+let busy = false, lastState;          // undefined: the first poll always loads the saved runs
 async function poll() {
   if (busy) return; busy = true;
   try { st = await (await fetch('/eval/state', {cache: 'no-store'})).json(); } catch (e) {}
@@ -531,7 +533,7 @@ async function poll() {
   const s = st.active ? st.active.id + st.active.state : null;
   if (s !== lastState) { lastState = s; loadRuns(); }
 }
-$('test').onchange = () => { pickTest = $('test').value; store.set('vq-ev-test', pickTest); extra = {}; drawCard(); };
+$('test').onchange = () => { pickTest = $('test').value; store.set('vq-ev-test', pickTest); extra = {}; drawCard(); loadRuns(); };
 document.querySelectorAll('#kind button').forEach(b => b.onclick = () => { pickKind = b.dataset.k; store.set('vq-ev-kind', pickKind); extra = {}; poll(); });
 $('start').onclick = start; $('stop').onclick = stop;
 poll().then(() => { if (st && st.lab_error && !st.real_error && pickKind === 'lab' && !store.get('vq-ev-kind')) { pickKind = 'real'; poll(); } loadDevices(); });

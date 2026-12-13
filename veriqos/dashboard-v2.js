@@ -86,10 +86,9 @@ function renderDevices() {
       <td class="hide-sm"><span class="dot ${dot}"></span>${esc(st)}${d.wifi && d.wifi.signal_dbm != null ? `<div class="muted small">${d.wifi.signal_dbm} dBm</div>` : ""}</td>
       <td class="hide-sm">${esc(ls)}<div class="muted small">${esc(d.last_seen_source || "")}</div></td>
       <td class="num">${rate(r.down_mbit)}</td><td class="num">${rate(r.up_mbit)}</td>
-      <td class="small">${esc(pr.summary || "–")}</td>
-      <td><button data-q="${esc(d.id)}" aria-label="Queue view for ${esc(d.name)}">Queue</button></td></tr>`;
+      <td class="small">${esc(pr.summary || "–")}</td></tr>`;
   });
-  el("dev-rows").innerHTML = rows.join("") || `<tr><td colspan="8" class="muted">No device connected or seen in the last 10 minutes.</td></tr>`;
+  el("dev-rows").innerHTML = rows.join("") || `<tr><td colspan="7" class="muted">No device connected or seen in the last 10 minutes.</td></tr>`;
   for (const tr of el("dev-rows").querySelectorAll("tr[data-id]")) tr.onclick = () => select(tr.dataset.id);
   for (const b of el("dev-rows").querySelectorAll("button[data-q]")) b.onclick = ev => { ev.stopPropagation(); openQueue(b.dataset.q); };
   const notes = [];
@@ -523,11 +522,18 @@ function setupControls() {
 }
 
 // ---------------------------------------------------------------- comparison (baseline vs VeriQoS, from A/B test runs)
-const ARM = {off: ["Off", "--ink2"], cake: ["Plain CAKE", "--warn"], rules: ["Rules", "--down"], ml: ["ML", "--good"], auto: ["Auto", "--down"], prio: ["+ priority", "--up"]};
-const ARM_LONG = {off: "VeriQoS off (normal router queue)", cake: "Plain CAKE, fixed limit (no VeriQoS)", rules: "VeriQoS, rules classifier", ml: "VeriQoS, ML classifier",
-  auto: "VeriQoS, automatic protection", prio: "VeriQoS + 'prioritise my call'"};
-// [column, title, unit, lower is better?, what it is, 1 = in the main grid (the rest fold under "More metrics")]
+const ARM = {off: ["Off", "--ink2"], cake: ["Plain CAKE", "--warn"], rules: ["VeriQoS+rules", "--down"], ml: ["VeriQoS+ML", "--good"], auto: ["VeriQoS", "--down"], prio: ["VeriQoS+prio", "--up"]};
+// Fallback names; a run's own setup.json names (arm_names) win. "auto" = VeriQoS with no priority, "ml" = VeriQoS + automatic protection by the ML classifier.
+const ARM_LONG = {off: "VeriQoS off (normal router queue)", cake: "Plain CAKE, fixed limit (no VeriQoS)", rules: "VeriQoS + automatic protection (rules)",
+  ml: "VeriQoS + automatic protection (ML)", auto: "VeriQoS, no priority", prio: "VeriQoS + 'prioritise my call'"};
+// [column, title, unit, lower is better?, what it is, 1 = in the main grid (2 = main only when the run has no game players; the rest fold under "More metrics")]
+// "players.x" = column x of every player (p1.x, p2.x, ...): one dot per player per round.
 const CMP = [
+  ["players.webrtc_slow_rtt_ms", "Game lag while the line is slow", "ms", true, "each player's own WebRTC stats, in the slow minute", 1],
+  ["players.webrtc_video_freeze_s", "Game picture frozen", "s", true, "each player's WebRTC stats, per phase", 1],
+  ["players.webrtc_video_kbps", "Game picture bitrate", "kbit/s", false, "each player's WebRTC stats: higher = sharper picture", 1],
+  ["players.webrtc_rtt_p95_ms", "Game lag, worst moments", "ms", true, "each player's WebRTC stats, whole phase", 1],
+  ["players.dl_med_mbit", "Each player's background download", "Mbit/s", false, "median: the download keeps making progress", 1],
   ["call.webrtc_rtt_ms", "Call round trip", "ms", true, "the call's own WebRTC stats", 1],
   ["call.webrtc_audio_jitter_ms", "Call audio jitter", "ms", true, "WebRTC", 1],
   ["call.webrtc_video_loss_pct", "Call video packet loss", "%", true, "WebRTC", 1],
@@ -535,13 +541,16 @@ const CMP = [
   ["call.http_p95_ms", "Call device to internet, p95", "ms", true, "small HTTPS requests from the call device"],
   ["call.hop_p95_ms", "Call device to gateway, p95", "ms", true, "through the download queue and Wi-Fi"],
   ["game.hop_p95_ms", "Game device to gateway, p95", "ms", true, "through the download queue and Wi-Fi", 1],
-  ["gw.lane_down_delay_ms", "Priority lane queue delay", "ms", true, "CAKE, download", 1],
-  ["gw.other_down_delay_ms", "Other traffic queue delay", "ms", true, "CAKE, download", 1],
+  ["gw.lane_down_delay_ms", "Priority lane queue delay", "ms", true, "inside the router's CAKE queue only, download", 2],
+  ["gw.other_down_delay_ms", "Other traffic queue delay", "ms", true, "inside the router's CAKE queue only, download", 2],
   ["bulk.gw_down_med_mbit", "Download device throughput", "Mbit/s", false, "median: bulk traffic keeps making progress", 1],
   ["bulk.gw_down_p10_mbit", "Download device, slowest 10% of seconds", "Mbit/s", false, "starvation check", 1],
   ["stream.gw_down_med_mbit", "Video streaming throughput", "Mbit/s", false, "median"],
   ["gw.total_down_med_mbit", "Total download through the gateway", "Mbit/s", false, "median", 1],
 ];
+// values of one column in one row: a plain column gives one value, a "players." column one per player
+const cmpVals = (d, r, k) => (k.startsWith("players.") ? (d.players || []).map(p => r[`${p}.${k.slice(8)}`]) : [r[k]]).filter(v => v != null);
+const armShort = a => ARM[a] ? ARM[a][0] : a, armLong = (d, a) => (d.arm_names && d.arm_names[a]) || ARM_LONG[a] || a;
 const median = a => { const b = a.slice().sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; };
 function dotChart(canvas, groups, unit) {
   const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
@@ -561,7 +570,11 @@ function dotChart(canvas, groups, unit) {
   g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText(unit, 2, 11);
   groups.forEach((gr, i) => {
     const cx = L + cw * (i + .5), col = css(gr.color), m = median(gr.vals);
-    g.fillStyle = css("--ink2"); g.textAlign = "center"; g.fillText(`${gr.label} · ${gr.vals.length}`, cx, h - 6);
+    g.fillStyle = css("--ink2"); g.textAlign = "center";
+    let lab = `${gr.label} · ${gr.vals.length}`;                 // narrow column: drop the count, then shrink the font
+    if (g.measureText(lab).width > cw - 6) lab = gr.label;
+    if (g.measureText(lab).width > cw - 6) g.font = "10.5px " + chartFont();
+    g.fillText(lab, cx, h - 6); g.font = "12px " + chartFont();
     if (m == null) { g.fillText("no data", cx, Y(ymax / 2)); return; }
     const bw = Math.min(44, cw * .5);
     g.globalAlpha = .22; g.fillStyle = col; g.fillRect(cx - bw / 2, Y(m), bw, Y(0) - Y(m)); g.globalAlpha = 1;
@@ -598,16 +611,18 @@ function renderCompare() {
   if (!C.name) { head.innerHTML = `<p class="note">No finished A/B test on this gateway yet. Run one from the <a href="/test">A/B test</a> page; its graphs appear here when it ends.</p>`; grid.innerHTML = ""; return; }
   if (C.err) { head.innerHTML = `<p class="note bad">${esc(C.err)}</p>`; grid.innerHTML = ""; return; }
   const d = C.data; if (!d) return;
-  const s = d.setup || {};
+  const s = d.setup || {}, isP = !!(d.players && d.players.length);
   const rounds = new Set(d.rows.map(r => r.round)).size;
   head.innerHTML = (d.notes ? `<p class="note bad"><b>Setup problems noted for this run, so don't quote it:</b> ${esc(d.notes.split("\n").slice(0, 3).join(" "))}</p>` : "")
-    + `<p class="note">${esc([s.network && `network ${s.network}`, s.line, s.fixed && `VeriQoS limit fixed at ${s.fixed} Mbit/s`, `${rounds} round(s)`, s.phase_s && `${s.phase_s} s phases (first ${s.settle_s} s not scored)`].filter(Boolean).join(" · "))}`
+    + `<p class="note">${esc([s.network && `network ${s.network}`, s.line, s.fixed && (d.arms.includes("cake") ? `plain CAKE fixed at ${String(s.fixed).replace(",", "/")} Mbit/s` : `VeriQoS limit fixed at ${s.fixed} Mbit/s`), `${rounds} round(s)`, s.phase_s && `${s.phase_s} s phases (first ${s.settle_s} s not scored)`].filter(Boolean).join(" · "))}`
     + (d.report.length ? `<br>${d.report.map(esc).join("<br>")}` : "") + `</p>`
-    + `<div class="legend">${d.arms.map(a => `<span><i style="background:var(${ARM[a][1]});height:8px"></i>${esc(ARM_LONG[a] || a)}</span>`).join("")}</div>`;
-  const shown = CMP.map((m, i) => [m, i]).filter(([[k]]) => d.rows.some(r => r[k] != null));
+    + (isP ? `<p class="note">Cloud game run: the game charts come from each player's own WebRTC stats (one dot per player per round). The queue-delay charts under "More metrics" only measure the router's internal CAKE queue, not the lag the game feels: when the line drops, the lag builds up in the line's own buffer, outside that queue.</p>` : "")
+    + `<div class="legend">${d.arms.map(a => `<span><i style="background:var(${ARM[a] ? ARM[a][1] : "--ink2"});height:8px"></i><b>${esc(armShort(a))}</b>: ${esc(armLong(d, a))}</span>`).join("")}</div>`;
+  const shown = CMP.map((m, i) => [m, i]).filter(([[k]]) => d.rows.some(r => cmpVals(d, r, k).length));
   const cell = ([[k, t, u, low, what], i]) => `<div><h3>${esc(t)} <span class="muted">${low ? "lower is better" : "higher is better"}</span></h3>
     <canvas id="cmp-c${i}" class="cmp" aria-label="${esc(t)} by arm"></canvas><div class="muted">${esc(what)}</div></div>`;
-  const main = shown.filter(([m]) => m[5]), more = shown.filter(([m]) => !m[5]);
+  const isMain = m => m[5] === 1 || (m[5] === 2 && !isP);
+  const main = shown.filter(([m]) => isMain(m)), more = shown.filter(([m]) => !isMain(m));
   grid.innerHTML = main.map(cell).join("") || `<p class="muted">This run has no per-phase numbers to compare.</p>`;
   el("cmp-more").innerHTML = more.map(cell).join("");
   el("cmp-more-box").hidden = !more.length; el("cmp-more-sum").textContent = `More metrics (${more.length})`;
@@ -617,8 +632,8 @@ function drawCompare() {
   const d = C.data; if (!d || !el("cmp-grid")) return;
   CMP.forEach(([k, t, u], i) => {
     const c = el(`cmp-c${i}`); if (!c) return;
-    dotChart(c, d.arms.map(a => ({label: ARM[a] ? ARM[a][0] : a, color: ARM[a] ? ARM[a][1] : "--ink2",
-      vals: d.rows.filter(r => r.arm === a && r[k] != null).map(r => r[k])})), u);
+    dotChart(c, d.arms.map(a => ({label: armShort(a), color: ARM[a] ? ARM[a][1] : "--ink2",
+      vals: d.rows.filter(r => r.arm === a).flatMap(r => cmpVals(d, r, k))})), u);
   });
 }
 
