@@ -78,6 +78,13 @@
      "detection": "ML phase: game called 'video call' (0.94-1.0) 98% of samples, i.e. real-time, and put in the fast lane from 3 s; in other phases often called 'bulk'",
      "priority": "-",
      "wrong": "Intent guard switched the game's protection off 19 s into the slow minute (lane loss 2.3%); the limit then fell to 2.4-3.6 Mbit/s, below the game's own stream, until the stuck-cut check restored 9.2. After the line came back the limit stayed about 12 (2% probes undone by +6-9 ms delay bumps), so the ML download got 21% of plain CAKE (guardrail FAIL). Fix for the switch-off: 30 s grace after a line drop (PR 23).",
-     "verdict": "no verdict (1 player-round); guardrail FAIL; ML lost because protection was switched off, not because of the label"}
+     "verdict": "no verdict (1 player-round); guardrail FAIL; ML lost because protection was switched off, not because of the label"},
+    {"date": "13 Dec 18:09", "kind": "real", "test": "Demo test 3: three TVs + a game (Evaluator, test-eval-t3-20261213-180929)",
+     "setup": "Gateway, phone hotspot, emulated line 50; cloud game laptop (Xbox Cloud), 3 YouTube TVs, a download (Edge), Clash Royale phone; off / plain CAKE 42.5/5 / VeriQoS / VeriQoS + Prioritise, 2.5-min phases; stopped in round 3",
+     "vs_off": "Line buffer queue: off 92 / CAKE 38 / VeriQoS 11 / VeriQoS + Prioritise 12 ms. Game measured only from 18:26 (2 phases): VeriQoS + Prioritise lag 62 ms (worst 106), frozen 0.85 s vs normal router 101 ms (worst 159), frozen 6.7 s (31 freezes). Download never starved (slowest moment 3.5-7.6 Mbit/s in every setup)",
+     "detection": "Not measured: automatic protection is off in Evaluator tests; Clash Royale not rated",
+     "priority": "Prioritise my call on the game laptop: kept, no switch-off",
+     "wrong": "Game started at 18:26, so no game numbers for plain CAKE or VeriQoS alone; /test Call not running on the game laptop (no browser check); no phone ratings tapped. VeriQoS limit settled ~30 Mbit/s on the 50 line (small delay bumps on the phone line), so the download got 7 Mbit/s vs 14 plain CAKE and 24 normal router; slowest TV 3.1 vs 5.3 in round 1 (guardrail held 1 of 2)",
+     "verdict": "no verdict (game missing in the VeriQoS and CAKE phases); one pair shows Prioritise beat the normal router on game lag and freezing"}
   ]
 }
