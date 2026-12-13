@@ -162,7 +162,7 @@ figure.chart .slow { fill: rgba(255, 92, 108, .12); }
         <div id="l-hop"><span class="small muted">Wi-Fi to the gateway</span><b>–</b></div>
         <div id="l-send"><span class="small muted">Sending to the gateway</span><b>–</b></div>
         <div id="l-vis"><span class="small muted">This window</span><b>–</b></div>
-        <div id="l-sees" class="sees"><span class="small muted">VeriQoS sees this device as</span><b>–</b></div>
+        <div id="l-sees" class="sees" style="display:none"><span class="small muted">VeriQoS sees this device as</span><b>–</b></div>
       </div>
     </div>
   </section>
@@ -332,6 +332,9 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&
 const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }};
 const PLAYERS = ['p1', 'p2', 'p3', 'p4'];
+// Abhi, 13 Dec: no live labels / detection score on the demo pages (a game shown as "video call" looks wrong,
+// although both get the same fast lane). The detector still runs and the report keeps its numbers.
+const SHOW_LABELS = false;
 const NAME = {p1: 'Player 1', p2: 'Player 2', p3: 'Player 3', p4: 'Player 4', watch: 'Just watching'};
 const ARM_NAME = {off: 'No QoS', cake: 'Plain CAKE', auto: 'VeriQoS', ml: 'VeriQoS + ML'};
 const ARM_COLOR = {off: '#ff5c6c', cake: '#ffb547', auto: '#4c9bff', ml: '#01b574'};
@@ -468,7 +471,7 @@ function drawStatus() {
     const page = !running() ? '' : okPage ? (x.hidden ? '<span class="bad">page hidden</span>' : '<span class="ok">page open</span>') : '<span class="bad">page not sending</span>';
     return '<div class="pl"><b>' + NAME[k] + '</b> <span class="muted small">' + esc(x.ip) + ' · ' + esc((x.acts || []).join(', ')) + '</span><br>' +
       (running() ? dl + ' · ' + page + (x.hidden_s ? ' · <span class="warn">hidden ' + x.hidden_s + ' s so far</span>' : '') : '') +
-      (running() ? '<div class="seesrow">VeriQoS sees: ' + (seesHtml(x.ip) || '<span class="muted">nothing busy yet</span>') + '</div>' :
+      (running() ? seesRow(x.ip) :
         'game stats: ' + ((x.dumps || []).length ? esc(x.dumps.join(', ')) : '<span class="muted">none yet</span>')) + '</div>';
   }).join('');
 }
@@ -478,7 +481,7 @@ function drawMe() {
   document.querySelectorAll('#roles button').forEach(b => b.classList.toggle('on', b.dataset.role === myRole));
   $('me-player').hidden = !isPlayer();
   drawRoles();
-  if (isPlayer()) { const sw = seesHtml(st && st.you); setLiveHtml('l-sees', sw || '<span class="muted">nothing busy yet</span>'); }
+  if (isPlayer() && SHOW_LABELS) { const sw = seesHtml(st && st.you); setLiveHtml('l-sees', sw || '<span class="muted">nothing busy yet</span>'); }
   const lk = running() && mine();
   document.querySelectorAll('input[name=act], #dl-url').forEach(e => { e.disabled = lk; });
   $('dl-try').disabled = lk || $('dl-try').dataset.busy === '1' && !$('dl-try-msg').textContent.startsWith('The');
@@ -503,7 +506,7 @@ function drawSetup() {
       const x = lob[p];
       return '<div class="pl"><b>' + NAME[p] + '</b>: ' + (x ? esc(x.ip) + ' <span class="muted small">· game' +
         (x.acts.length ? ' + ' + esc(x.acts.join(' + ')) : ' only') + ' · seen ' + Math.round(x.age_s) + ' s ago</span>' +
-        '<div class="seesrow">VeriQoS sees: ' + (seesHtml(x.ip) || '<span class="muted">nothing busy yet</span>') + '</div>'
+        seesRow(x.ip)
         : '<span class="warn">not joined yet: open this page on that device and tap ' + NAME[p] + '</span>') + '</div>';
     }).join('');
   }
@@ -540,6 +543,7 @@ function drawRoles() {
 // ---------------------------------------------------------------- what VeriQoS's detector sees on each device (GET /flows)
 let flowsByIp = {}, flowsNote = '';
 async function pollFlows() {
+  if (!SHOW_LABELS) return;
   try {
     const r = await fetch('/flows', {cache: 'no-store'});
     const d = await r.json().catch(() => ({}));
@@ -549,7 +553,11 @@ async function pollFlows() {
     flowsByIp = by; flowsNote = '';
   } catch (e) { flowsNote = 'no answer'; }
 }
+function seesRow(ip) {
+  return SHOW_LABELS ? '<div class="seesrow">VeriQoS sees: ' + (seesHtml(ip) || '<span class="muted">nothing busy yet</span>') + '</div>' : '';
+}
 function seesHtml(ip) {
+  if (!SHOW_LABELS) return '';
   const fl = (ip && flowsByIp[ip]) || [];
   if (!fl.length) return flowsNote ? '<span class="muted">' + esc(flowsNote) + '</span>' : '';
   const out = [], kb = (f) => +f.kbit_s || 0;
@@ -651,7 +659,7 @@ const METRICS = [
   {key: 'webrtc_video_freeze_s', name: 'Frozen picture per phase', unit: 's', better: 'lower', dp: 1},
   {key: 'webrtc_video_kbps', name: 'Game picture quality', unit: 'Mbit/s', better: 'higher', dp: 1, scale: 0.001},
   {key: 'dl_med_mbit', name: 'Background download, each device', unit: 'Mbit/s', better: 'higher', dp: 1},
-  {key: 'game_seen_pct', name: 'Game recognised as a game', unit: '% of time', better: 'higher', dp: 0},
+  ...(SHOW_LABELS ? [{key: 'game_seen_pct', name: 'Game recognised as a game', unit: '% of time', better: 'higher', dp: 0}] : []),
 ];
 const ORDER = ['off', 'cake', 'auto', 'ml'];
 function fmt(v, dp) { return v == null ? '–' : (+v).toFixed(dp); }
@@ -705,6 +713,7 @@ function lineChart(title, unit, series, arms, d) {
   return '<figure class="chart"><figcaption>' + title + ' <span class="muted">(' + unit + ')</span></figcaption><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">' + g + '</svg></figure>';
 }
 function detection(d) {
+  if (!SHOW_LABELS) return '';
   // A game called a "video call" still goes into the same fast lane (both are real-time), so "correct" here means
   // recognised as real-time; the exact label and the time in the fast lane during VeriQoS + ML are shown beside it.
   const players = d.players || [];

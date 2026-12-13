@@ -334,10 +334,12 @@ function ghostFor(rec, live) {
   return [];
 }
 // ------------------------------------------------------------------ what VeriQoS's detector sees on each device (GET /flows)
+const SHOW_LABELS = false;   // Abhi, 13 Dec: no live labels on the demo pages
 const SEES = {interactive: 'Game', video_call: 'Video call', bulk: 'Download / bulk', streaming: 'Streaming', web: 'Browsing', unknown: 'Not sure yet'};
 const EXPECT = {call: 'video_call', game: 'interactive', bulk: 'bulk'};
 let flowsByIp = {};
 async function pollFlows() {
+  if (!SHOW_LABELS) { drawSees(); return; }
   if (st && st.standalone) return;
   try {
     const r = await fetch('/flows', {cache: 'no-store'});
@@ -357,6 +359,11 @@ function seesHtml(ip, role) {
          (conf != null ? ' · ' + Math.round(conf * 100) + '% sure' : '') + ' · ' + ((+f.kbit_s || 0) / 1000).toFixed(1) + ' Mbit/s</span>';
 }
 function drawSees() {
+  if (!SHOW_LABELS) {
+    document.querySelectorAll('#card-body span[data-sees]').forEach(sp => { sp.innerHTML = ''; sp.dataset.html = ''; });
+    if ($('l-sees')) $('l-sees').hidden = true;
+    return;
+  }
   document.querySelectorAll('#card-body span[data-sees]').forEach(sp => {
     const sel = document.querySelector('#card-body select.dev[data-role="' + sp.dataset.sees + '"]');
     const html = sel && sel.value ? 'VeriQoS sees: ' + seesHtml(sel.value, sp.dataset.sees) : '';
