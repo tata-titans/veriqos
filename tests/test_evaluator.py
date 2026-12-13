@@ -339,6 +339,109 @@ class RealNumbers(unittest.TestCase):
         self.assertTrue(R.is_line_drop({"phases": [ph]}))
 
 
+class RealOneLaptop(unittest.TestCase):
+    """Test 2 REAL with the call laptop also running the download (13 Dec 2026)."""
+
+    def setUp(self):
+        import abtest
+        from test_intent_ab import FakeGateway
+        self.abtest = abtest
+        self.old = abtest.MIN_PHASE_S, abtest.POLL_S, E.POLL_S, copy.deepcopy(E.TEST_BY_ID["t2"]["real"])
+        abtest.MIN_PHASE_S, abtest.POLL_S, E.POLL_S = 1, 0.2, 0.2
+        E.TEST_BY_ID["t2"]["real"].update({"settle_s": 0, "phase_s": 4, "steps": "0:50,2:10,3:50", "dl_at_s": 1,
+                                           "events": [[1, "download starts"], [2, "line 50 -> 10"],
+                                                      [3, "line back to 50"]]})
+        self.gw = FakeGateway()
+        self.base = tempfile.mkdtemp()
+        self.t = abtest.AbTest(self.base, self.gw.url)
+        from test_line_drop import fake_wan_cap
+        self.t.wan_cap = fake_wan_cap(os.path.join(self.base, "wan_cap.log"))
+        self.ev = E.Evaluator(self.base, self.t)
+
+    def tearDown(self):
+        self.abtest.MIN_PHASE_S, self.abtest.POLL_S, E.POLL_S, spec = self.old
+        E.TEST_BY_ID["t2"]["real"] = spec
+        self.gw.srv.shutdown()
+
+    def test_same_laptop_by_default(self):
+        spec = self.old[3]
+        bulk = next(r for r in spec["roles"] if r["role"] == "bulk")
+        self.assertFalse(bulk["need"])
+        self.assertEqual(bulk["same_as"], "call")
+        self.assertEqual(spec["steps"], "0:50,90:10,150:50")       # same 5x drop as the brief's 100 -> 20
+        self.assertLess(spec["dl_at_s"], 90)                         # download runs before the drop
+        body = {"test": "t2", "kind": "real", "rounds": 1, "phase_s": 4,
+                "devices": {"call": "10.42.0.23", "bulk": "same"}}
+        code, r = self.ev.start(body)
+        self.assertEqual(code, 200, r)
+        rec = self.ev.rec
+        self.assertTrue(rec["options"]["one_device"])
+        self.assertEqual(list(rec["options"]["devices"]), ["call"])
+        self.assertEqual([e[1] for e in rec["events"]], ["download starts", "line 50 -> 10", "line back to 50"])
+        st = self.t.state()["run"]
+        self.assertEqual(st["dl_at_s"], 1)
+        self.assertEqual(st["activities"], ["download"])        # the Test page on the call laptop starts it
+        t_end = time.time() + 60
+        while time.time() < t_end and rec["state"] not in ("done", "stopped", "failed"):
+            time.sleep(0.2)
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        with open(os.path.join(rec["dir"], "setup.json")) as f:
+            self.assertTrue(json.load(f)["same_device"])
+        cell = rec["rounds"]["1"]["auto"]
+        self.assertEqual([p["label"] for p in cell["timeline"]],
+                         ["start of the phase", "download starts", "line 50 -> 10", "line back to 50"])
+        off = rec["rounds"]["1"]["off"]["timeline"]                   # the normal router reads the same way
+        self.assertEqual(len(off), 4)
+        self.assertIn("call_ms", off[0])
+
+    def test_separate_download_device_still_works(self):
+        body = {"test": "t2", "kind": "real", "rounds": 1, "phase_s": 4,
+                "devices": {"call": "10.42.0.23", "bulk": "10.42.0.12"}}
+        code, r = self.ev.start(body)
+        self.assertEqual(code, 200, r)
+        self.assertFalse(self.ev.rec["options"]["one_device"])
+        self.assertEqual([e[1] for e in self.ev.rec["events"]], ["line 50 -> 10", "line back to 50"])
+        self.assertIsNone(self.t.state()["run"]["dl_at_s"])
+        self.ev.stop()
+
+
+class Timeline(unittest.TestCase):
+    def test_parts_limits_and_priority(self):
+        d = tempfile.mkdtemp()
+        t0 = 1000.0
+        ph = {"phase": 3, "arm": "auto", "t_switch": t0, "t_end": t0 + 210}
+        pts = [{"t": t0 + s, "limit_mbit": {"down": 47.5 if s < 90 else (9.0 if s < 150 else 45.0)}} for s in range(0, 210, 2)]
+        pts[46]["limit_change"] = {"down": {"from": 47.5, "to": 9.0, "trigger": "autorate: line slower: cut to 9"}}
+        pts[76]["limit_change"] = {"down": {"from": 9.0, "to": 45.0, "trigger": "autorate: line back: jump to 45"}}
+        with open(os.path.join(d, "metrics_03_auto.json"), "w") as f:
+            json.dump({"points": pts}, f)
+        ent = [{"source": "auto", "stages": [{"stage": "requested", "t": t0 + 5}, {"stage": "kept", "t": t0 + 12},
+                                              {"stage": "switched_off", "t": t0 + 400}]}]
+        with open(os.path.join(d, "priority_03_auto.json"), "w") as f:
+            json.dump({"entries": ent}, f)
+        tl = E.real_timeline(d, ph, [[30, "download starts"], [90, "line 50 -> 10"], [150, "line back to 50"]])
+        self.assertEqual([(p["from_s"], p["to_s"]) for p in tl], [(0, 30), (30, 90), (90, 150), (150, 210)])
+        self.assertEqual(tl[0]["priority"][0]["s"], 12)
+        self.assertIn("kept", tl[0]["priority"][0]["what"])
+        self.assertEqual((tl[1]["limit_start"], tl[1]["limit_end"]), (47.5, 47.5))
+        self.assertEqual(tl[2]["limit_min"], 9.0)
+        self.assertEqual(tl[2]["n_changes"], 1)
+        self.assertEqual(tl[3]["limit_end"], 45.0)
+        self.assertTrue(all(not p["priority"] for p in tl[1:]))      # the switch-off came after the phase
+        self.assertEqual(E.real_timeline("/nonexistent", ph, [])[0]["n_changes"], 0)
+        calls = [{"t": t0 + x, "kind": "http", "value": 40.0 if x < 30 else 120.0, "lost": False} for x in range(210)]
+        samples = [{"t": t0 + x, "phase": 3, "roles": {"call": {"down_mbit": 0.1 if x < 30 else 30.0}}} for x in range(0, 210, 2)]
+        run = {"setup": {"same_device": True, "roles": {"call": "10.42.0.23"}}, "probes": {"call": {"rows": calls}},
+               "samples": samples}
+        tl = E.real_timeline(d, ph, [[30, "download starts"]], run)
+        self.assertEqual([(p["call_ms"], p["dl_mbit"]) for p in tl], [(40, 0.1), (120, 30.0)])
+
+    def test_download_role(self):
+        self.assertEqual(E._dl_role({"setup": {"same_device": True, "roles": {"call": "x"}}}), "call")
+        self.assertEqual(E._dl_role({"setup": {"roles": {"call": "x", "bulk": "y"}}}), "bulk")
+        self.assertEqual(E._dl_role({"setup": {"roles": {}}}), "bulk")
+
+
 class Catalogue(unittest.TestCase):
     def test_three_brief_tests_both_kinds(self):
         self.assertEqual([t["n"] for t in E.TESTS], [1, 2, 3])

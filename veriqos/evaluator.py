@@ -152,15 +152,22 @@ TESTS = [
                     "The line's speed changes at fixed seconds (netem), the same in every round and setup.",
                     "Queue numbers cover the slow part (30-60 s): that is where a normal router's buffer fills."]},
      "real": {
-         "preset": "ev_drop", "setups": ["off", "auto"], "optional": ["prio", "cake"], "rounds": 3, "phase_s": 180,
-         "settle_s": 30, "steps": "0:20,60:3,120:20", "allow_real_line": False, "fixed": "17,3",
+         "preset": "ev_drop", "setups": ["off", "auto"], "optional": ["prio", "cake"], "rounds": 3, "phase_s": 210,
+         "settle_s": 30, "steps": "0:50,90:10,150:50", "allow_real_line": False, "fixed": "42.5,5",
+         # 13 Dec (Abhi): the call laptop also runs the download. Its /test page starts the download by itself
+         # dl_at_s into every phase and stops it at the phase's end, so each phase shows call alone -> download
+         # -> line drop -> line back, and what VeriQoS changed in each part.
+         "dl_at_s": 30,
+         "events": [[30, "download starts"], [90, "line 50 -> 10"], [150, "line back to 50"]],
          "roles": [{"role": "call", "label": "Call laptop", "need": True,
                     "do": "Join a Meet or Teams call with someone who is NOT on this Wi-Fi. Open /test, tap Call. "
-                          "Open chrome://webrtc-internals before joining."},
-                   {"role": "bulk", "label": "Download device", "need": True,
-                    "do": "Open /test, tap Download, then Start download."}],
+                          "Open chrome://webrtc-internals before joining. Turn QUIC off "
+                          "(chrome://flags/#enable-quic = Disabled) if you add Prioritise my call."},
+                   {"role": "bulk", "label": "Download device", "need": False, "same_as": "call",
+                    "do": "Default: the call laptop itself (its /test page starts and stops the download). Or pick "
+                          "another device: open /test there, tap Download, then Start download."}],
          "metrics": [M("call_p95_slow", "Call laptop: delay p95 while the line is slow", "ms", "lower", 0),
-                     M("call_p95_before", "Call laptop: delay p95 before the drop", "ms", "lower", 0),
+                     M("call_p95_before", "Call laptop: delay p95 before the drop (download running)", "ms", "lower", 0),
                      M("call_med_slow", "Call laptop: delay median while slow", "ms", "lower", 0),
                      M("call_loss_slow", "Call laptop: requests failed while slow", "%", "lower", 1),
                      M("dl_slow", "Download while slow (gateway-seen)", "Mbit/s", "higher", 2),
@@ -174,12 +181,13 @@ TESTS = [
          "rule": "PASS if VeriQoS's call-laptop delay p95 while the line is slow is lower than the normal router's "
                  "in at least n-1 of n rounds (n >= 2), while the download after the line returns keeps at least "
                  "75% of the normal router's speed.",
-         "record": ["Turn the emulated line on first (gateway terminal): sudo tools/wan_cap.sh on 20. The phone line "
-                    "cannot reach 100 Mbit/s, so the brief's 100 -> 20 is scaled to 20 -> 3 -> 20 Mbit/s.",
-                    "Every phase the gateway steps the line: 20 Mbit/s, 3 Mbit/s from 60 s, 20 again from 120 s.",
-                    "VeriQoS's lowest limit must be below 3 Mbit/s (config: min_down_mbit about 1, floor_of_start "
-                    "0.05); Start checks it.",
-                    "Start the call and the download before pressing Start. Upload the WebRTC dump at the end (/test)."]}},
+         "record": ["Turn the emulated line on first (gateway terminal): sudo tools/wan_cap.sh on 50. The brief's "
+                    "100 -> 20 is run as 50 -> 10 -> 50 Mbit/s: the same 5x drop, well inside what the phone line carries.",
+                    "Every phase (3.5 min): call alone; 30 s: the download starts on the call laptop; 90 s: the line "
+                    "drops to 10 Mbit/s; 150 s: back to 50; the download stops at the phase's end.",
+                    "Gateway config: plan_down_mbit 50, min_down_mbit about 1, floor_of_start 0.05; Start checks it.",
+                    "Start the call before pressing Start and keep the call laptop's /test page open (Call tapped). "
+                    "Upload the WebRTC dump at the end (/test)."]}},
 
     {"id": "t3", "n": 3, "title": "Three TVs stream while a game needs low lag",
      "brief": "Three televisions stream video while a gaming device requires low latency; the system balances "
@@ -445,7 +453,15 @@ def _http(rows, t0, t1):
             if x["kind"] == "http" and t0 <= x["t"] < t1 and not x["lost"]]
 
 
+def _dl_role(run):
+    """The device whose download is measured: "bulk", or the call laptop when it runs the download itself."""
+    st = run["setup"]
+    return "call" if st.get("same_device") and "bulk" not in (st.get("roles") or {}) else "bulk"
+
+
 def _samples_role(run, role, ph, t0, t1, key="down_mbit"):
+    if role == "bulk":
+        role = _dl_role(run)
     v = [((s.get("roles") or {}).get(role) or {}).get(key) for s in run["samples"]
          if s.get("phase") == ph["phase"] and t0 <= s["t"] < t1]
     v = [x for x in v if x is not None]
@@ -506,12 +522,71 @@ def real_series(run, ph, t_end=None):
     t1 = t_end or ph.get("t_end") or (t0 + 3600)
     calls = [(x["t"] - t0, x["value"]) for x in _probe_rows(run, "call")
              if x["kind"] == "http" and t0 <= x["t"] < t1 and not x["lost"]]
-    bulk = [(s["t"] - t0, ((s.get("roles") or {}).get("bulk") or {}).get("down_mbit")) for s in run["samples"]
+    dl = _dl_role(run)
+    bulk = [(s["t"] - t0, ((s.get("roles") or {}).get(dl) or {}).get("down_mbit")) for s in run["samples"]
             if s.get("phase") == ph["phase"]]
     lq = [(row["t"] - t0, row["backlog_b"] * 8 / (row["line"] * 1e6) * 1000) for row in run["lineq"].get(ph["phase"], [])
           if row.get("backlog_b") is not None and row.get("line")]
     return {"delay": _bins(calls, 2.0), "mbit": _bins(bulk, 2.0, statistics.mean), "q_line": _bins(lq, 2.0, max),
             "q_cake": [], "game": []}
+
+
+NOTABLE = ("line slower", "not draining", "did not lower", "restored", "line delivers more", "recover", "jump")
+
+
+def real_timeline(rundir, ph, events, run=None):
+    """What VeriQoS changed in one REAL phase, part by part: events = [[second, "what happens"], ...] split the
+    phase (e.g. call alone | download running | line slow | line back). Per part: the download limit at its start
+    and end, how many changes, the notable ones (cuts for a slower line, restores, jumps) and every priority
+    change (on, kept, rolled back, switched off). From the run's metrics_NN_arm.json and priority_NN_arm.json.
+    With `run` (intent_ab_report.load_run) each part also gets the call laptop's typical delay (median of its HTTP
+    probes, ms) and the download speed (gateway-seen, Mbit/s), so the normal router's column reads the same way."""
+    tag = f"{ph['phase']:02d}_{ph['arm']}"
+    t0, t1 = ph["t_switch"], ph.get("t_end") or (ph["t_switch"] + 3600)
+    try:
+        with open(os.path.join(rundir, f"metrics_{tag}.json")) as f:
+            pts = (json.load(f) or {}).get("points") or []
+    except (OSError, ValueError):
+        pts = []
+    try:
+        with open(os.path.join(rundir, f"priority_{tag}.json")) as f:
+            entries = (json.load(f) or {}).get("entries") or []
+    except (OSError, ValueError):
+        entries = []
+    lim = [(p["t"] - t0, (p.get("limit_mbit") or {}).get("down")) for p in pts if t0 <= p.get("t", 0) <= t1]
+    changes = []
+    for p in pts:
+        lc = (p.get("limit_change") or {}).get("down")
+        if lc and t0 <= p.get("t", 0) <= t1:
+            changes.append((p["t"] - t0, str(lc.get("trigger") or "").replace("autorate: ", ""), lc.get("from"), lc.get("to")))
+    prio = []
+    words = {"kept": "priority ON (checked, kept)", "rolled_back": "priority rolled back by the self-check",
+             "switched_off": "priority switched OFF by a guard", "released": "priority released", "expired": "priority expired"}
+    for e in entries:
+        who = "the call (automatic)" if e.get("source") == "auto" else "the call (Prioritise my call)"
+        for stg in e.get("stages") or []:
+            if stg.get("stage") in words and t0 <= stg.get("t", 0) <= t1:
+                prio.append((stg["t"] - t0, f"{words[stg['stage']]}: {who}"))
+    bounds = [[0, "start of the phase"]] + [list(x) for x in events if 0 < x[0] < t1 - t0]
+    out = []
+    for i, (a, what) in enumerate(bounds):
+        b = bounds[i + 1][0] if i + 1 < len(bounds) else t1 - t0
+        inside = [x for x in lim if a <= x[0] < b and x[1] is not None]
+        ch = [x for x in changes if a <= x[0] < b]
+        notable = [{"s": round(x[0]), "what": x[1]} for x in ch if any(k in x[1] for k in NOTABLE)][:6]
+        part = {"from_s": round(a), "to_s": round(b), "label": what,
+                "limit_start": round(inside[0][1], 1) if inside else None,
+                "limit_end": round(inside[-1][1], 1) if inside else None,
+                "limit_min": round(min(x[1] for x in inside), 1) if inside else None,
+                "n_changes": len(ch), "notable": notable,
+                "priority": [{"s": round(t), "what": w} for t, w in prio if a <= t < b]}
+        if run is not None:
+            d = _http(_probe_rows(run, "call"), t0 + a, t0 + b)
+            dl = _samples_role(run, "bulk", ph, t0 + a, t0 + b)
+            part["call_ms"] = round(statistics.median(d)) if d else None
+            part["dl_mbit"] = round(dl, 1) if dl is not None else None
+        out.append(part)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ rounds -> verdict
@@ -762,6 +837,8 @@ class RealJob:
             try:
                 cell = {"state": "done", "metrics": real_metrics(self.rec["test"], r, p, self.R),
                         "series": real_series(r, p), "phase": p["phase"]}
+                if self.test["real"].get("events"):
+                    cell["timeline"] = real_timeline(self.rec["dir"], p, self.rec.get("events") or [], r)
             except Exception as e:                        # noqa: BLE001
                 cell = {"state": "error", "error": f"{type(e).__name__}: {e}"[:200]}
             self.done.add(p["phase"])
@@ -962,6 +1039,18 @@ class Evaluator:
         for role in [r["role"] for r in spec["roles"] if r["need"]]:
             if not ab["devices"].get(role):
                 return 400, {"error": f"pick the {next(r['label'] for r in spec['roles'] if r['role'] == role)}"}
+        one = False
+        for r in spec["roles"]:          # "same as the call laptop": that device runs this part itself
+            same = r.get("same_as")
+            if same and ab["devices"].get(r["role"], "same") in ("same", "", ab["devices"].get(same)):
+                ab["devices"].pop(r["role"], None)
+                ab["names"].pop(r["role"], None)
+                one = True
+        if one:
+            ab["same_device"] = True
+            ab["activities"] = ["download"]
+            ab["dl_at_s"] = int(spec.get("dl_at_s") or 0)
+        rec["events"] = [e for e in (spec.get("events") or []) if one or "download" not in e[1]]
         if spec.get("steps"):
             ab["line_steps"] = spec["steps"]
             ab["line"] = f"emulated line stepping {spec['steps']} (wan_cap.sh)"
@@ -985,7 +1074,10 @@ class Evaluator:
         rec["labels"] = ["REAL", "Real devices on the gateway's Wi-Fi, real internet",
                          ab["line"].replace("wan_cap.sh", "line cap EMULATED with tools/wan_cap.sh")]
         rec["options"] = {"line": ab["line"], "phase_s": ab["phase_s"], "settle_s": ab["settle_s"],
-                          "devices": ab["devices"]}
+                          "devices": ab["devices"], "one_device": one}
+        if one:
+            rec["labels"].append("Call and download on the same laptop; the download starts "
+                                 f"{ab['dl_at_s']} s into every phase")
         rec["est_min"] = rep.get("minutes")
         rec["state"] = "running"
         with self.lock:
@@ -1018,7 +1110,7 @@ class Evaluator:
     def view(self, rec, live=None):
         v = {k: rec.get(k) for k in ("id", "test", "n", "title", "kind", "setups", "names", "rounds_n", "created",
                                      "ended", "state", "error", "rounds", "overall", "verdict", "rule", "labels",
-                                     "options", "est_min", "report_error", "command")}
+                                     "options", "est_min", "report_error", "command", "events")}
         v["files"] = [f for f in FILES if rec.get("dir") and os.path.exists(os.path.join(rec["dir"], f))]
         if live is not None:
             v["live"] = live

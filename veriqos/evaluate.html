@@ -81,6 +81,8 @@ code { background: var(--chip); padding: 1px 5px; border-radius: 4px; overflow-w
 #msg { min-height: 18px; margin-top: 8px; }
 tr.sel td { background: rgba(76, 155, 255, .10); }
 header a.back { font-weight: 600; text-decoration: none; }
+.tl { margin-top: 8px; } .tl summary { cursor: pointer; } .tlgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 6px; }
+.tl ol { margin: 4px 0 0; padding-left: 18px; } .tl ol ul { margin: 2px 0 4px; padding-left: 16px; color: var(--ink2); }
 </style>
 <link rel="stylesheet" href="/theme.css">
 </head>
@@ -205,7 +207,7 @@ function drawCard() {
     h += '<h3>Devices (each one opens <a href="/test" target="_blank">/test</a> on this gateway and taps its role)</h3><div class="roles">';
     for (const r of s.roles) {
       h += '<div class="r"><b>' + esc(r.label) + (r.need ? '' : ' <span class="muted">(optional)</span>') + '</b><span>' + esc(r.do) + '</span>' +
-           '<select data-role="' + r.role + '" class="dev"></select><span class="small sees" data-sees="' + r.role + '"></span></div>';
+           '<select data-role="' + r.role + '" class="dev"' + (r.same_as ? ' data-same="' + r.same_as + '"' : '') + '></select><span class="small sees" data-sees="' + r.role + '"></span></div>';
     }
     h += '</div>';
     if (s.steps) h += '<div class="small" style="margin-top:8px"><b>Line:</b> emulated, steps ' + esc(s.steps) + ' (second:Mbit/s) in every phase</div>';
@@ -250,9 +252,11 @@ async function loadDevices() {
 }
 function fillDevices() {
   document.querySelectorAll('#card-body select.dev').forEach(sel => {
-    const role = sel.dataset.role, keep = sel.value || store.get('vq-ev-dev-' + role) || '';
-    const opts = ['<option value="">none</option>'].concat(devices.map(x => '<option value="' + esc(x.ip) + '">' + esc(x.name) + ' · ' + esc(x.ip) + '</option>'));
-    if (keep && !devices.some(x => x.ip === keep)) opts.push('<option value="' + esc(keep) + '">' + esc(keep) + ' (not seen now)</option>');
+    const role = sel.dataset.role, same = sel.dataset.same;
+    const keep = sel.value || store.get('vq-ev-dev-' + role) || (same ? 'same' : '');
+    const first = same ? '<option value="same">Same laptop as the call (download starts by itself)</option>' : '<option value="">none</option>';
+    const opts = [first].concat(devices.map(x => '<option value="' + esc(x.ip) + '">' + esc(x.name) + ' · ' + esc(x.ip) + '</option>'));
+    if (keep && keep !== 'same' && !devices.some(x => x.ip === keep)) opts.push('<option value="' + esc(keep) + '">' + esc(keep) + ' (not seen now)</option>');
     const html = opts.join('');
     if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
     sel.value = keep;
@@ -393,7 +397,7 @@ function drawLive(rec) {
   const frac = Math.min(1, (done + (lv.elapsed_s && lv.total_s ? Math.min(1, lv.elapsed_s / lv.total_s) : 0)) / total);
   $('l-bar').style.width = (100 * frac) + '%';
   const s = lv.series || {}, ghosts = ghostFor(rec, lv), col = COLORS[lv.setup];
-  const t = tests.find(x => x.id === rec.test), ev = rec.kind === 'lab' ? (t.lab.events || []) : [];
+  const t = tests.find(x => x.id === rec.test), ev = rec.kind === 'lab' ? (t.lab.events || []) : (rec.events || []);
   const xmax = lv.total_s || 60;
   const g1 = ghosts.map(gh => ({pts: gh.series.delay, color: COLORS[gh.s], ghost: true}));
   const gGame = rec.test === 't3' && rec.kind === 'lab';
@@ -450,6 +454,26 @@ function table(rec, getCell, nowSetup, title) {
   }
   return h + '</tbody></table></div>';
 }
+// What VeriQoS changed in each part of a phase (call alone | download running | line slow | line back), per VeriQoS
+// setup of one round: the limit at the start and end of the part, how many changes, the notable ones and priority.
+function timeline(rec, rd) {
+  const cols = rec.setups.filter(s => rd[s] && rd[s].timeline && rd[s].timeline.length);
+  if (!cols.length) return '';
+  let h = '<details class="tl" open><summary class="small"><b>Before and after the download started: what the call felt and what VeriQoS changed</b> (call delay = typical, limit = VeriQoS download limit in Mbit/s)</summary><div class="tlgrid">';
+  for (const s of cols) {
+    h += '<div><div class="small"><span style="color:' + COLORS[s] + '">●</span> <b>' + esc(rec.names[s]) + '</b></div><ol class="small">';
+    for (const p of rd[s].timeline) {
+      const seen = [p.call_ms != null ? 'call delay ' + p.call_ms + ' ms' : '', p.dl_mbit != null ? 'download ' + p.dl_mbit + ' Mbit/s' : ''].filter(Boolean).join(', ');
+      const lim = s === 'off' ? 'no limit (normal router)' : (p.limit_start == null ? 'no limit data' : (p.limit_start === p.limit_end ? 'limit ' + p.limit_start :
+        'limit ' + p.limit_start + ' → ' + p.limit_end) + (p.limit_min != null && p.limit_min < Math.min(p.limit_start, p.limit_end) ? ' (lowest ' + p.limit_min + ')' : '') +
+        ', ' + p.n_changes + ' change' + (p.n_changes === 1 ? '' : 's'));
+      h += '<li><b>' + mmss(p.from_s) + '–' + mmss(p.to_s) + ' · ' + esc(p.label) + '</b>: ' + (seen ? seen + '; ' : '') + lim +
+        (s !== 'off' && (p.notable.length || p.priority.length) ? '<ul>' + p.priority.concat(p.notable).sort((a, b) => a.s - b.s).map(x => '<li>' + mmss(x.s) + ' ' + esc(x.what) + '</li>').join('') + '</ul>' : '') + '</li>';
+    }
+    h += '</ol></div>';
+  }
+  return h + '</div></details>';
+}
 function drawResults(rec) {
   $('res-card').hidden = !rec;
   if (!rec) return;
@@ -477,7 +501,8 @@ function drawResults(rec) {
     const any = Object.keys(rd).length || now;
     if (!any && rec.state !== 'running') continue;
     const head = all ? 'Round ' + r + ' result' : now ? 'Round ' + r + ' · test in progress' : any ? 'Round ' + r + ' · partly measured' : 'Round ' + r + ' · waiting';
-    rh += '<div class="round"><h3>' + head + (all ? ' <span class="tag pass">complete</span>' : '') + '</h3>' + table(rec, s => rd[s], now, 'Round ' + r) + '</div>';
+    rh += '<div class="round"><h3>' + head + (all ? ' <span class="tag pass">complete</span>' : '') + '</h3>' + table(rec, s => rd[s], now, 'Round ' + r) +
+          timeline(rec, rd) + '</div>';
   }
   $('round-cards').innerHTML = rh;
   drawReport(rec);
