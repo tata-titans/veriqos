@@ -705,16 +705,25 @@ function lineChart(title, unit, series, arms, d) {
   return '<figure class="chart"><figcaption>' + title + ' <span class="muted">(' + unit + ')</span></figcaption><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + '">' + g + '</svg></figure>';
 }
 function detection(d) {
+  // A game called a "video call" still goes into the same fast lane (both are real-time), so "correct" here means
+  // recognised as real-time; the exact label and the time in the fast lane during VeriQoS + ML are shown beside it.
   const players = d.players || [];
   const per = players.map(p => {
-    const g = median(d.rows.map(r => r[p + '.game_seen_pct'])), dl = median(d.rows.map(r => r[p + '.dl_seen_pct']));
-    return {p, g, dl, ok: g != null && g >= 50 && (dl == null || dl >= 50)};
+    const med = k => median(d.rows.map(r => r[p + '.' + k]));
+    const g = med('game_seen_pct'), rt = med('game_rt_pct'), dl = med('dl_seen_pct');
+    const lane = median(d.rows.filter(r => r.arm === 'ml').map(r => r[p + '.auto_lane_pct']));
+    const rtv = rt != null ? rt : g;
+    return {p, g, rt: rtv, dl, lane, ok: rtv != null && rtv >= 50 && (dl == null || dl >= 50)};
   });
   const known = per.filter(x => x.g != null);
   if (!known.length) return '<div class="detect muted small">What VeriQoS detected on each device was not recorded in this run (recorded from 13 Dec).</div>';
   return '<div class="detect"><b>Devices detected correctly: ' + known.filter(x => x.ok).length + ' of ' + known.length + '</b>' +
+    ' <span class="small muted">(game counted as real-time: "game" or "video call", both get the fast lane)</span>' +
     '<ul>' + per.map(x => '<li>' + NAME[x.p] + ': ' + (x.g == null ? '<span class="muted">no game stream seen</span>' :
-      'game recognised as a game ' + Math.round(x.g) + '% of the time') + (x.dl != null ? ', download recognised as a download ' + Math.round(x.dl) + '%' : '') +
+      'game recognised as real-time ' + Math.round(x.rt) + '% of the time (as a game ' + Math.round(x.g) + '%, as a video call ' +
+      Math.max(0, Math.round(x.rt - x.g)) + '%)') +
+      (x.dl != null ? ', download recognised as a download ' + Math.round(x.dl) + '%' : '') +
+      (x.lane != null ? ', in the fast lane during VeriQoS + ML ' + Math.round(x.lane) + '% of the time' : '') +
       ' ' + (x.g == null ? '' : x.ok ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>') + '</li>').join('') + '</ul></div>';
 }
 function uploadBox(name, d) {
